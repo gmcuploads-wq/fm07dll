@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#pragma comment(linker, "/export:DirectSoundCreate=C:\\Windows\\System32\\dsound.DirectSoundCreate")
 #include <cstdint>
 #include <cstring>
 #include "MinHook.h"
@@ -299,6 +300,19 @@ bool __fastcall Hooked_ReadCompressed(
 
     ZSTD_freeDCtx(dctx);
     return success;
+}
+
+extern "C" __declspec(dllexport) HRESULT WINAPI DirectSoundCreate(
+    LPCGUID pcGuidDevice,
+    void** ppDS,
+    LPUNKNOWN pUnkOuter)
+{
+    static HMODULE realDsound = LoadLibraryW(L"C:\\Windows\\System32\\dsound.dll");
+    using DirectSoundCreate_t = HRESULT(WINAPI*)(LPCGUID, void**, LPUNKNOWN);
+    static auto realFn = realDsound
+        ? reinterpret_cast<DirectSoundCreate_t>(GetProcAddress(realDsound, "DirectSoundCreate"))
+        : nullptr;
+    return realFn ? realFn(pcGuidDevice, ppDS, pUnkOuter) : E_FAIL;
 }
 
 // ============================================================================
