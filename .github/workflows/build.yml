@@ -1,0 +1,24 @@
+name: Build 32-bit FM2007 Zstd DLL
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install x86 MinHook and Zstd via vcpkg
+        run: |
+          vcpkg install minhook:x86-windows-static zstd:x86-windows-static
+      - name: Compile dsound.dll (32-bit)
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x86
+        run: |
+          cl /O2 /MT /LD /EHsc dllmain.cpp dsound.def ^
+            /I "C:\vcpkg\installed\x86-windows-static\include" ^
+            /link /LIBPATH:"C:\vcpkg\installed\x86-windows-static\lib" ^
+            libMinHook.x86.lib zstd_static.lib /OUT:dsound.dll
+      - name: Upload compiled dsound.dll
+        uses: actions/upload-artifact@v4
+        with:
+          name: fm2007-zstd-dll
+          path: dsound.dll
