@@ -131,10 +131,12 @@ ReadCompressed_t  Original_ReadCompressed  = nullptr;
 // ============================================================================
 uint32_t __fastcall Hooked_WriteCompressed(
     SI_CompressorContext* thisPtr,
-    void* /*edx*/,
+    void* edx,
     SI_Stream* dstStream,
     SI_Stream* srcStream)
 {
+    (void)edx;
+
     if (thisPtr->isCompressed == 0) {
         return Original_WriteCompressed(thisPtr, dstStream, srcStream);
     }
@@ -215,10 +217,12 @@ uint32_t __fastcall Hooked_WriteCompressed(
 // ============================================================================
 bool __fastcall Hooked_ReadCompressed(
     SI_CompressorContext* thisPtr,
-    void* /*edx*/,
+    void* edx,
     SI_Stream* srcStream,
     SI_Stream* dstStream)
 {
+    (void)edx;
+
     if (thisPtr->isCompressed == 0) {
         return Original_ReadCompressed(thisPtr, srcStream, dstStream);
     }
@@ -283,39 +287,45 @@ bool __fastcall Hooked_ReadCompressed(
             }
 
             if (output.pos > 0) {
-if (!Stream_Write(dstStream, thisPtr->outBuffer, static_cast<int32_t>(output.pos))) {
-success = false;
-break;
+                if (!Stream_Write(dstStream, thisPtr->outBuffer, static_cast<int32_t>(output.pos))) {
+                    success = false;
+                    break;
+                }
+            }
+        }
+
+        if (!success) break;
+    }
+
+    ZSTD_freeDCtx(dctx);
+    return success;
 }
-}
-}
-if (!success) break;
-}
-ZSTD_freeDCtx(dctx);
-return success;
-}
+
 // ============================================================================
 // DLL Entry Point
 // ============================================================================
-BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID /reserved/) {
-if (reason == DLL_PROCESS_ATTACH) {
-DisableThreadLibraryCalls(hModule);
-if (MH_Initialize() == MH_OK) {
-MH_CreateHook(
-reinterpret_cast(ADDR_WRITE_COMPRESSED),
-reinterpret_cast(&Hooked_WriteCompressed),
-reinterpret_cast<LPVOID*>(&Original_WriteCompressed)
-);
-MH_CreateHook(
-reinterpret_cast(ADDR_READ_COMPRESSED),
-reinterpret_cast(&Hooked_ReadCompressed),
-reinterpret_cast<LPVOID*>(&Original_ReadCompressed)
-);
-MH_EnableHook(MH_ALL_HOOKS);
-}
-} else if (reason == DLL_PROCESS_DETACH) {
-MH_DisableHook(MH_ALL_HOOKS);
-MH_Uninitialize();
-}
-return TRUE;
+BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
+    (void)reserved;
+
+    if (reason == DLL_PROCESS_ATTACH) {
+        DisableThreadLibraryCalls(hModule);
+
+        if (MH_Initialize() == MH_OK) {
+            MH_CreateHook(
+                reinterpret_cast<LPVOID>(ADDR_WRITE_COMPRESSED),
+                reinterpret_cast<LPVOID>(&Hooked_WriteCompressed),
+                reinterpret_cast<LPVOID*>(&Original_WriteCompressed)
+            );
+            MH_CreateHook(
+                reinterpret_cast<LPVOID>(ADDR_READ_COMPRESSED),
+                reinterpret_cast<LPVOID>(&Hooked_ReadCompressed),
+                reinterpret_cast<LPVOID*>(&Original_ReadCompressed)
+            );
+            MH_EnableHook(MH_ALL_HOOKS);
+        }
+    } else if (reason == DLL_PROCESS_DETACH) {
+        MH_DisableHook(MH_ALL_HOOKS);
+        MH_Uninitialize();
+    }
+    return TRUE;
 }
