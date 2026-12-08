@@ -1,0 +1,3 @@
+LIBRARY dsound
+EXPORTS
+    DirectSoundCreate=C:\Windows\System32\dsound.DirectSoundCreate
