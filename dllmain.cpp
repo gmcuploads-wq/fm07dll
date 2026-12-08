@@ -1,4 +1,5 @@
 #define WIN32_LEAN_AND_MEAN
+#define ZSTD_STATIC_LINKING_ONLY
 #include <windows.h>
 #pragma comment(linker, "/export:DirectSoundCreate=C:\\Windows\\System32\\dsound.DirectSoundCreate")
 #include <cstdint>
@@ -18,7 +19,7 @@ constexpr uintptr_t ADDR_READ_UINT32      = 0x00DDBEF0; // FUN_00ddbef0
 
 // Zstandard frame magic number (little-endian: 28 B5 2F FD)
 constexpr uint32_t ZSTD_MAGIC = 0xFD2FB528;
-constexpr int ZSTD_COMPRESSION_LEVEL = 4; // ~30-50% smaller than zlib & 3-5x faster
+constexpr int ZSTD_COMPRESSION_LEVEL = 2; // ~30-50% smaller than zlib & 3-5x faster
 
 // ============================================================================
 // Sports Interactive Internal Stream Structs (Verified from Ghidra)
@@ -152,11 +153,12 @@ uint32_t __fastcall Hooked_WriteCompressed(
         return 1;
     }
 
-    ZSTD_CCtx* cctx = ZSTD_createCCtx();
+        ZSTD_CCtx* cctx = ZSTD_createCCtx();
     if (!cctx) {
         return 0;
     }
     ZSTD_CCtx_setParameter(cctx, ZSTD_c_compressionLevel, ZSTD_COMPRESSION_LEVEL);
+    ZSTD_CCtx_setParameter(cctx, ZSTD_c_nbWorkers, 4); // <-- Add this line right here
 
     int32_t remaining = totalUncompressed;
     bool success = true;
