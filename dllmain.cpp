@@ -324,6 +324,9 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
 
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(hModule);
+        DeleteFileA("zstd_loaded.txt");
+        HANDLE f = CreateFileA("zstd_loaded.txt", GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
 
         if (MH_Initialize() == MH_OK) {
             MH_CreateHook(
