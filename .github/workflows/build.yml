@@ -5,18 +5,19 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+
       - name: Install x86 MinHook and Zstd via vcpkg
-        run: |
-          vcpkg install minhook:x86-windows-static zstd:x86-windows-static
-      - name: Compile dsound.dll (32-bit)
+        run: vcpkg install minhook:x86-windows-static zstd:x86-windows-static
+
+      - name: Setup 32-bit MSVC environment
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x86
-        run: |
-          cl /O2 /MT /LD /EHsc dllmain.cpp dsound.def ^
-            /I "C:\vcpkg\installed\x86-windows-static\include" ^
-            /link /LIBPATH:"C:\vcpkg\installed\x86-windows-static\lib" ^
-            libMinHook.x86.lib zstd_static.lib /OUT:dsound.dll
+
+      - name: Compile dsound.dll
+        shell: cmd
+        run: cl /O2 /MT /LD /EHsc dllmain.cpp dsound.def /I "C:\vcpkg\installed\x86-windows-static\include" /link /LIBPATH:"C:\vcpkg\installed\x86-windows-static\lib" libMinHook.x86.lib zstd_static.lib /OUT:dsound.dll
+
       - name: Upload compiled dsound.dll
         uses: actions/upload-artifact@v4
         with:
