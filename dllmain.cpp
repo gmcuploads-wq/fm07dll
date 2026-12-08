@@ -1,7 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #define ZSTD_STATIC_LINKING_ONLY
 #include <windows.h>
-#pragma comment(linker, "/export:DirectSoundCreate=C:\\Windows\\System32\\dsound.DirectSoundCreate")
 #include <cstdint>
 #include <cstring>
 #include "MinHook.h"
@@ -19,7 +18,8 @@ constexpr uintptr_t ADDR_READ_UINT32      = 0x00DDBEF0; // FUN_00ddbef0
 
 // Zstandard frame magic number (little-endian: 28 B5 2F FD)
 constexpr uint32_t ZSTD_MAGIC = 0xFD2FB528;
-constexpr int ZSTD_COMPRESSION_LEVEL = 2; // ~30-50% smaller than zlib & 3-5x faster
+constexpr int ZSTD_COMPRESSION_LEVEL = 2; // Fast & compact speed-to-size sweet spot
+constexpr int ZSTD_WORKER_THREADS    = 4; // Parallel compression across 4 CPU threads
 
 // ============================================================================
 // Sports Interactive Internal Stream Structs (Verified from Ghidra)
@@ -129,16 +129,14 @@ WriteCompressed_t Original_WriteCompressed = nullptr;
 ReadCompressed_t  Original_ReadCompressed  = nullptr;
 
 // ============================================================================
-// Hook 1: FUN_00e1b030 -> Zstandard Stream Compression
+// Hook 1: FUN_00e1b030 -> Fast Multi-Threaded Zstandard Stream Compression
 // ============================================================================
 uint32_t __fastcall Hooked_WriteCompressed(
     SI_CompressorContext* thisPtr,
-    void* edx,
+    void* /*edx*/,
     SI_Stream* dstStream,
     SI_Stream* srcStream)
 {
-    (void)edx;
-
     if (thisPtr->isCompressed == 0) {
         return Original_WriteCompressed(thisPtr, dstStream, srcStream);
     }
@@ -153,14 +151,15 @@ uint32_t __fastcall Hooked_WriteCompressed(
         return 1;
     }
 
-        ZSTD_CCtx* cctx = ZSTD_createCCtx();
+    ZSTD_CCtx* cctx = ZSTD_createCCtx();
     if (!cctx) {
         return 0;
     }
     ZSTD_CCtx_setParameter(cctx, ZSTD_c_compressionLevel, ZSTD_COMPRESSION_LEVEL);
-    ZSTD_CCtx_setParameter(cctx, ZSTD_c_nbWorkers, 4); // <-- Add this line right here
+    ZSTD_CCtx_setParameter(cctx, ZSTD_c_nbWorkers, ZSTD_WORKER_THREADS);
 
     int32_t remaining = totalUncompressed;
+    int chunkCounter = 0;
     bool success = true;
 
     while (remaining > 0) {
@@ -191,14 +190,15 @@ uint32_t __fastcall Hooked_WriteCompressed(
                 }
             }
 
-            if (thisPtr->progressCallback) {
-                thisPtr->progressCallback();
-            }
-
             finished = (mode == ZSTD_e_end) ? (ret == 0) : (input.pos == input.size);
         }
 
         if (!success) break;
+
+        // Throttle UI progress bar updates to every 16 chunks to avoid GDI repaint bottlenecks
+        if (thisPtr->progressCallback && ((++chunkCounter & 15) == 0 || remaining == 0)) {
+            thisPtr->progressCallback();
+        }
     }
 
     ZSTD_freeCCtx(cctx);
@@ -220,12 +220,10 @@ uint32_t __fastcall Hooked_WriteCompressed(
 // ============================================================================
 bool __fastcall Hooked_ReadCompressed(
     SI_CompressorContext* thisPtr,
-    void* edx,
+    void* /*edx*/,
     SI_Stream* srcStream,
     SI_Stream* dstStream)
 {
-    (void)edx;
-
     if (thisPtr->isCompressed == 0) {
         return Original_ReadCompressed(thisPtr, srcStream, dstStream);
     }
@@ -304,6 +302,9 @@ bool __fastcall Hooked_ReadCompressed(
     return success;
 }
 
+// ============================================================================
+// DirectSoundCreate Proxy Forwarder (Loads 32-bit SysWOW64/System32 dsound.dll)
+// ============================================================================
 extern "C" __declspec(dllexport) HRESULT WINAPI DirectSoundCreate(
     const void* pcGuidDevice,
     void** ppDS,
@@ -317,18 +318,12 @@ extern "C" __declspec(dllexport) HRESULT WINAPI DirectSoundCreate(
     return realFn ? realFn(pcGuidDevice, ppDS, pUnkOuter) : E_FAIL;
 }
 
-
 // ============================================================================
 // DLL Entry Point
 // ============================================================================
-BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
-    (void)reserved;
-
+BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID /*reserved*/) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(hModule);
-        DeleteFileA("zstd_loaded.txt");
-        HANDLE f = CreateFileA("zstd_loaded.txt", GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
 
         if (MH_Initialize() == MH_OK) {
             MH_CreateHook(
