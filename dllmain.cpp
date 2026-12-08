@@ -303,17 +303,18 @@ bool __fastcall Hooked_ReadCompressed(
 }
 
 extern "C" __declspec(dllexport) HRESULT WINAPI DirectSoundCreate(
-    LPCGUID pcGuidDevice,
+    const void* pcGuidDevice,
     void** ppDS,
-    LPUNKNOWN pUnkOuter)
+    void* pUnkOuter)
 {
     static HMODULE realDsound = LoadLibraryW(L"C:\\Windows\\System32\\dsound.dll");
-    using DirectSoundCreate_t = HRESULT(WINAPI*)(LPCGUID, void**, LPUNKNOWN);
+    using DirectSoundCreate_t = HRESULT(WINAPI*)(const void*, void**, void*);
     static auto realFn = realDsound
         ? reinterpret_cast<DirectSoundCreate_t>(GetProcAddress(realDsound, "DirectSoundCreate"))
         : nullptr;
     return realFn ? realFn(pcGuidDevice, ppDS, pUnkOuter) : E_FAIL;
 }
+
 
 // ============================================================================
 // DLL Entry Point
