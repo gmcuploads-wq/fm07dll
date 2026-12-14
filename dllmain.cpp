@@ -475,6 +475,24 @@ static int16_t Native_GetClubReputation(void* outerClub) {
     return fn(outerClub);
 }
 
+static NATION* Native_GetCompNation(void* outerComp, COMP* baseComp) {
+    if (IsReadablePtr(baseComp->nation, 0x20) &&
+        baseComp->nation->reputation >= 1 && baseComp->nation->reputation <= 10000 &&
+        baseComp->nation->youth_rating >= 1 && baseComp->nation->youth_rating <= 200) {
+        return baseComp->nation;
+    }
+    if (!IsReadablePtr(outerComp, 0x120)) return nullptr;
+    for (int off = 0x80; off <= 0x118; off += 4) {
+        NATION* cand = *reinterpret_cast<NATION**>(reinterpret_cast<uint8_t*>(outerComp) + off);
+        if (IsReadablePtr(cand, 0x20) &&
+            cand->reputation >= 500 && cand->reputation <= 10000 &&
+            cand->youth_rating >= 15 && cand->youth_rating <= 200) {
+            return cand;
+        }
+    }
+    return nullptr;
+}
+
 static COMP* ResolveCompBase(void* outer) {
     if (!IsReadablePtr(outer, 0x112)) return nullptr;
 
@@ -643,8 +661,8 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
             int oldYouth     = 0;
             int newYouth     = 0;
 
-            if (divLevel == 1 && IsReadablePtr(comp->nation, 0x20)) {
-                NATION* nat = comp->nation;
+            NATION* nat = (divLevel == 1) ? Native_GetCompNation(outerDiv, comp) : nullptr;
+            if (nat != nullptr) {
 
                 // 1. Sync Nation Reputation (100..10000, 10% annual shift)
                 if (nat->reputation > 0 && nat->reputation <= 10000) {
