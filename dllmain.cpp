@@ -390,11 +390,17 @@ static bool IsReadablePtr(const void* ptr, size_t bytes = 4) {
     return !IsBadReadPtr(ptr, bytes);
 }
 
+static DWORD g_StartupTick = GetTickCount();
+
 static float GetClubLatestUefaCoeff(const CLUB* club) {
     if (!IsReadablePtr(club, sizeof(CLUB)) || !club->uefa_coeff_list || club->uefa_coeff_cnt == 0 || club->uefa_coeff_cnt > 5) {
         return 0.0f;
     }
-    if (!IsReadablePtr(club->uefa_coeff_list, 4)) return 0.0f;
+    // Check that the SI_Array actually has >= 1 element at (+0x08) before calling get(0)!
+    if (!IsReadablePtr(club->uefa_coeff_list, 12)) return 0.0f;
+    int arrayCount = *reinterpret_cast<const int*>(reinterpret_cast<const uint8_t*>(club->uefa_coeff_list) + 0x08);
+    if (arrayCount <= 0 || arrayCount > 5) return 0.0f;
+
     void** vtable = *reinterpret_cast<void***>(club->uefa_coeff_list);
     if (!IsReadablePtr(vtable, 0x30)) return 0.0f;
 
@@ -577,8 +583,9 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
 void __fastcall Hooked_FinanceTick(void* thisPtr, void* edx) {
     Original_FinanceTick(thisPtr, edx);
 
-    // Do not run during initial new-game database creation (0x0183FFEC == 0)
+    // Do not run during initial database load or new-game competition setup
     if (*reinterpret_cast<uint8_t*>(ADDR_DB_INITIALIZED) == 0) return;
+    if (GetTickCount() - g_StartupTick < 15000) return;
 
     int16_t currentYear = *reinterpret_cast<int16_t*>(ADDR_CURRENT_YEAR);
     int16_t dayOfYear   = *reinterpret_cast<int16_t*>(ADDR_DAY_OF_YEAR);
@@ -589,6 +596,7 @@ void __fastcall Hooked_FinanceTick(void* thisPtr, void* edx) {
         RecalculateLeagueReputations(currentYear);
     }
 }
+
 
 // ============================================================================
 // DirectSoundCreate Proxy Forwarder (Loads 32-bit SysWOW64/System32 dsound.dll)
