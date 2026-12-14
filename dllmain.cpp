@@ -631,13 +631,19 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
             comp->reputation = static_cast<int16_t>(finalRep);
             ++updatedCount;
 
+            void* outerDiv  = compToOuter[comp];
+            int32_t realUid = Native_GetCompUID(outerDiv);
+            int8_t divLevel = IsReadablePtr(outerDiv, 0xE5)
+                ? *reinterpret_cast<int8_t*>(reinterpret_cast<uint8_t*>(outerDiv) + 0xE4)
+                : comp->division_level;
+
             // Sync Nation Reputation (+0x1C) & Dynamic Youth Rating (+0x1E) for top-flight leagues
             int oldNationRep = 0;
             int newNationRep = 0;
             int oldYouth     = 0;
             int newYouth     = 0;
 
-            if (comp->division_level == 1 && IsReadablePtr(comp->nation, 0x20)) {
+            if (divLevel == 1 && IsReadablePtr(comp->nation, 0x20)) {
                 NATION* nat = comp->nation;
 
                 // 1. Sync Nation Reputation (100..10000, 10% annual shift)
@@ -675,9 +681,6 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
             }
 
             if (logFile) {
-                void* outerDiv  = compToOuter[comp];
-                int32_t realUid = Native_GetCompUID(outerDiv);
-
                 if (oldYouth > 0 && newYouth != oldYouth) {
                     fprintf(
                         logFile,
