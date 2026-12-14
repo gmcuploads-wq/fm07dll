@@ -631,23 +631,83 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
             comp->reputation = static_cast<int16_t>(finalRep);
             ++updatedCount;
 
-            if (logFile) {
-                void* outerDiv       = compToOuter[comp];
-                int32_t realUid      = Native_GetCompUID(outerDiv);
-                std::string compName = Native_GetCompName(outerDiv);
+            // Sync Nation Reputation (+0x1C) & Dynamic Youth Rating (+0x1E) for top-flight leagues
+            int oldNationRep = 0;
+            int newNationRep = 0;
+            int oldYouth     = 0;
+            int newYouth     = 0;
 
-                fprintf(
-                    logFile,
-                    "  [UID %6d | %2d clubs] %4d -> %4d (%+d, UEFA +%d) | 1-20: %.2f -> %.2f\n",
-                    realUid,
-                    count,
-                    oldRep,
-                    finalRep,
-                    finalRep - oldRep,
-                    euroBonus,
-                    oldRep / 500.0,
-                    finalRep / 500.0
-                );
+            if (comp->division_level == 1 && IsReadablePtr(comp->nation, 0x20)) {
+                NATION* nat = comp->nation;
+
+                // 1. Sync Nation Reputation (100..10000, 10% annual shift)
+                if (nat->reputation > 0 && nat->reputation <= 10000) {
+                    oldNationRep = nat->reputation;
+                    double targetNat  = static_cast<double>(finalRep);
+                    double updatedNat = static_cast<double>(oldNationRep) + (targetNat - static_cast<double>(oldNationRep)) * 0.10;
+                    newNationRep = static_cast<int>(updatedNat + 0.5);
+                    if (newNationRep < 100)   newNationRep = 100;
+                    if (newNationRep > 10000) newNationRep = 10000;
+                    nat->reputation = static_cast<int16_t>(newNationRep);
+                }
+
+                // 2. Dynamic Youth Rating (NATION + 0x1E, 15..165 scale, max +/- 2 per season)
+                if (nat->youth_rating > 0 && nat->youth_rating <= 200) {
+                    oldYouth = nat->youth_rating;
+                    double targetYouth = 25.0 + (static_cast<double>(finalRep) / 10000.0) * 140.0;
+                    double delta = (targetYouth - static_cast<double>(oldYouth)) * 0.06;
+                    if (delta > 2.0)  delta = 2.0;
+                    if (delta < -2.0) delta = -2.0;
+
+                    int step = (delta >= 0.0)
+                        ? static_cast<int>(delta + 0.5)
+                        : static_cast<int>(delta - 0.5);
+
+                    // Ensure at least +/- 1 step when gap is >= 8 points
+                    if (step == 0 && (targetYouth - static_cast<double>(oldYouth)) >= 8.0)  step = 1;
+                    if (step == 0 && (targetYouth - static_cast<double>(oldYouth)) <= -8.0) step = -1;
+
+                    newYouth = oldYouth + step;
+                    if (newYouth < 15)  newYouth = 15;
+                    if (newYouth > 165) newYouth = 165;
+                    nat->youth_rating = static_cast<int16_t>(newYouth);
+                }
+            }
+
+            if (logFile) {
+                void* outerDiv  = compToOuter[comp];
+                int32_t realUid = Native_GetCompUID(outerDiv);
+
+                if (oldYouth > 0 && newYouth != oldYouth) {
+                    fprintf(
+                        logFile,
+                        "  [UID %6d | %2d clubs] %4d -> %4d (%+d, UEFA +%d) | 1-20: %.2f -> %.2f | Youth: %3d -> %3d (%+d)\n",
+                        realUid,
+                        count,
+                        oldRep,
+                        finalRep,
+                        finalRep - oldRep,
+                        euroBonus,
+                        oldRep / 500.0,
+                        finalRep / 500.0,
+                        oldYouth,
+                        newYouth,
+                        newYouth - oldYouth
+                    );
+                } else {
+                    fprintf(
+                        logFile,
+                        "  [UID %6d | %2d clubs] %4d -> %4d (%+d, UEFA +%d) | 1-20: %.2f -> %.2f\n",
+                        realUid,
+                        count,
+                        oldRep,
+                        finalRep,
+                        finalRep - oldRep,
+                        euroBonus,
+                        oldRep / 500.0,
+                        finalRep / 500.0
+                    );
+                }
             }
         }
     }
