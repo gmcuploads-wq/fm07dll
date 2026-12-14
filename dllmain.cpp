@@ -514,15 +514,16 @@ static std::string Native_GetCompName(void* outerComp) {
         if (s->length >= 4 && s->length <= 80 &&
             s->capacity >= s->length && s->capacity <= 256 &&
             IsReadablePtr(s->data, static_cast<size_t>(s->length) * sizeof(wchar_t))) {
-            bool allPrintable = true;
+            bool isText = true;
             for (int k = 0; k < s->length; ++k) {
                 wchar_t ch = s->data[k];
-                if (ch < 0x20 || ch >= 0xFFFE) {
-                    allPrintable = false;
+                // Valid Latin/European/Cyrillic text characters (rejects 32-bit heap pointer pairs >= 0x1000)
+                if (ch < 0x20 || ch > 0x0500) {
+                    isText = false;
                     break;
                 }
             }
-            if (allPrintable) {
+            if (isText) {
                 return GetSIStringUTF8(*s);
             }
         }
