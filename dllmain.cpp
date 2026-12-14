@@ -207,6 +207,10 @@ uint32_t __fastcall Hooked_WriteCompressed(
     }
 
     int32_t totalUncompressed = Call_GetUncompressedSize(srcStream);
+    if (totalUncompressed < 65536) {
+    return Original_WriteCompressed(thisPtr, dstStream, srcStream);
+    }
+
     uint32_t headerPos = Stream_Tell(dstStream);
 
     if (!Call_WriteUint32(dstStream, static_cast<uint32_t>(totalUncompressed))) {
