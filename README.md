@@ -59,5 +59,5 @@ A lightweight 32-bit (`x86`) `dsound.dll` proxy plugin for **Football Manager 20
 ## AI Context Prompt (For Future Development)
 
 > **Project Context:** FM 2007 (`fm.exe`, 32-bit x86, base `0x00400000`) `dsound.dll` proxy mod using MinHook + static Zstd.  
-> **Source:** `https://githubusercontent.com`  
+> **Source:** `https://github.com/gmcuploads-wq/fm07dll`  
 > **Active Hooks:** `0x00E1B030` & `0x00E1B240` (Zstd save compression), `0x0076B520` (June 25 dynamic league reputation, nation reputation, and youth rating), and `0x0076AD70` (dynamic TV/prize money scaling).
