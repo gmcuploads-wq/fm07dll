@@ -398,7 +398,7 @@ static bool IsReadablePtr(const void* ptr, size_t bytes = 4) {
 static DWORD g_StartupTick = GetTickCount();
 
 static float GetClubLatestUefaCoeff(const CLUB* club) {
-    if (!IsReadablePtr(club, sizeof(CLUB)) || !club->uefa_coeff_list || club->uefa_coeff_cnt == 0 || club->uefa_coeff_cnt > 5) {
+    if (!IsReadablePtr(club, 0x199)) || !club->uefa_coeff_list || club->uefa_coeff_cnt == 0 || club->uefa_coeff_cnt > 5) {
         return 0.0f;
     }
     // Check that the SI_Array actually has >= 1 element at (+0x08) before calling get(0)!
@@ -519,27 +519,6 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
     void** rawComps = *reinterpret_cast<void***>(compArray + 0x04);
     int    compCnt  = *reinterpret_cast<int*>(compArray + 0x08);
     if (!IsReadablePtr(rawClubs, 4) || !IsReadablePtr(rawComps, 4) || clubCnt <= 0 || compCnt <= 0) return;
-
-        for (int i = 0; i < clubCnt; ++i) {
-        void* d = Native_GetClubDivision(rawClubs[i]);
-        if (IsReadablePtr(d, 0x100)) {
-            int32_t* vb = *reinterpret_cast<int32_t**>(reinterpret_cast<uint8_t*>(d) + 4);
-            WriteDebugLine("[DIV DUMP] outerDiv=0x%p | vbptr=0x%p | vb[0..3]=%d,%d,%d,%d\n",
-                d, vb,
-                IsReadablePtr(vb, 16) ? vb[0] : -1,
-                IsReadablePtr(vb, 16) ? vb[1] : -1,
-                IsReadablePtr(vb, 16) ? vb[2] : -1,
-                IsReadablePtr(vb, 16) ? vb[3] : -1);
-            for (int off = 0x00; off <= 0x180; off += 2) {
-                if (!IsReadablePtr(reinterpret_cast<uint8_t*>(d) + off, 2)) break;
-                int16_t v = *reinterpret_cast<int16_t*>(reinterpret_cast<uint8_t*>(d) + off);
-                if (v >= 1000 && v <= 9999) {
-                    WriteDebugLine("  +0x%03X = %d\n", off, v);
-                }
-            }
-            break;
-        }
-    }
 
     // 1. Group club reputations & UEFA coefficient points directly by outerDiv (COMP*)
        // Change map types right above the loop to COMP*:
