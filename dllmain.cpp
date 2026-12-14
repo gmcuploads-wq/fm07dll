@@ -185,7 +185,8 @@ static bool Call_ReadUint32(SI_Stream* srcStream, uint32_t* outValue) {
 // ============================================================================
 using WriteCompressed_t = uint32_t(__thiscall*)(SI_CompressorContext*, SI_Stream*, SI_Stream*);
 using ReadCompressed_t  = bool(__thiscall*)(SI_CompressorContext*, SI_Stream*, SI_Stream*);
-using FinanceTick_t     = void(__fastcall*)(void* thisPtr, void* edx);
+// 1. Update the function pointer typedef:
+using FinanceTick_t = void(__fastcall*)(void* thisPtr, void* edx, void* msgArg);
 
 WriteCompressed_t Original_WriteCompressed = nullptr;
 ReadCompressed_t  Original_ReadCompressed  = nullptr;
@@ -582,10 +583,9 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
     }
 }
 
-void __fastcall Hooked_FinanceTick(void* thisPtr, void* edx) {
+void __fastcall Hooked_FinanceTick(void* thisPtr, void* edx, void* msgArg) {
     g_LastHookStage = "Hooked_FinanceTick";
-    
-    Original_FinanceTick(thisPtr, edx);
+    Original_FinanceTick(thisPtr, edx, msgArg);
 
     // Do not run during initial database load or new-game competition setup
     if (*reinterpret_cast<uint8_t*>(ADDR_DB_INITIALIZED) == 0) return;
@@ -600,7 +600,6 @@ void __fastcall Hooked_FinanceTick(void* thisPtr, void* edx) {
         RecalculateLeagueReputations(currentYear);
     }
 }
-
 
 // ============================================================================
 // Crash Diagnostic Logger (Writes exact EIP & last active hook to fm07_crash.log)
