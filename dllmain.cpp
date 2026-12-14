@@ -472,11 +472,12 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
     std::unordered_map<COMP*, std::vector<int>> leagueClubReps;
     std::unordered_map<COMP*, double>           leagueUefaSum;
     std::unordered_map<COMP*, int>              leagueEuroClubs;
-
+    
+    int validDivCount = 0;
     for (int i = 0; i < clubCnt; ++i) {
         CLUB* c = clubs[i];
         if (!IsReadablePtr(c, 0xF0) || !IsReadablePtr(c->division, sizeof(COMP))) continue;
-
+        ++validDivCount;
         COMP* targetComp = c->division;
         if (targetComp->parent_comp != nullptr && IsReadablePtr(targetComp->parent_comp, sizeof(COMP))) {
             targetComp = targetComp->parent_comp;
@@ -498,6 +499,8 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
 
     if (logFile) {
         fprintf(logFile, "=== Season Rollover %d (June 25) ===\n", currentYear);
+        fprintf(logFile, "[DIAG] clubCnt=%d | compCnt=%d | validDivCount=%d | mappedLeagues=%zu\n",
+            clubCnt, compCnt, validDivCount, leagueClubReps.size());
     }
 
     // 3. Recalculate reputation for each root domestic league + European overachievement bonus
