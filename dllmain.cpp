@@ -194,6 +194,8 @@ FinanceTick_t     Original_FinanceTick     = nullptr;
 // ============================================================================
 // Hook 1: FUN_00e1b030 -> Fast Multi-Threaded Zstandard Stream Compression
 // ============================================================================
+constexpr int ZSTD_WORKER_THREADS = 0; // Safe single-threaded Zstd (zero thread-pool crashes)
+
 uint32_t __fastcall Hooked_WriteCompressed(
     SI_CompressorContext* thisPtr,
     void* /*edx*/,
