@@ -10,7 +10,7 @@ jobs:
         run: vcpkg install minhook:x86-windows-static zstd:x86-windows-static
 
       - name: Setup 32-bit MSVC environment
-        uses: ilammy/msvc-dev-cmd@v1
+        uses: TheMrMilchmann/setup-msvc-dev@v4
         with:
           arch: x86
 
