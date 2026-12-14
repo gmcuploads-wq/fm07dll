@@ -608,18 +608,25 @@ void __fastcall Hooked_FinanceTick(void* thisPtr, void* edx) {
 
 static LONG WINAPI Fm07CrashHandler(EXCEPTION_POINTERS* ep) {
     if (ep && ep->ExceptionRecord) {
-        FILE* f = nullptr;
-        fopen_s(&f, "fm07_crash.log", "w");
-        if (f) {
-            fprintf(f, "Exception Code : 0x%08lX\n", ep->ExceptionRecord->ExceptionCode);
-            fprintf(f, "Crash EIP      : 0x%08lX\n", reinterpret_cast<uintptr_t>(ep->ExceptionRecord->ExceptionAddress));
-            fprintf(f, "Last Hook Stage: %s\n", g_LastHookStage ? g_LastHookStage : "Unknown");
-            if (ep->ExceptionRecord->NumberParameters >= 2) {
-                fprintf(f, "Access Type    : %s at 0x%08lX\n",
-                    ep->ExceptionRecord->ExceptionInformation[0] == 1 ? "WRITE" : "READ",
-                    static_cast<uintptr_t>(ep->ExceptionRecord->ExceptionInformation[1]));
+        DWORD code = ep->ExceptionRecord->ExceptionCode;
+        // Only log fatal hardware crashes (Access Violation, Stack Overflow, Divide by Zero)
+        if (code == EXCEPTION_ACCESS_VIOLATION ||
+            code == EXCEPTION_STACK_OVERFLOW ||
+            code == EXCEPTION_INT_DIVIDE_BY_ZERO)
+        {
+            FILE* f = nullptr;
+            fopen_s(&f, "fm07_crash.log", "a");
+            if (f) {
+                fprintf(f, "Exception Code : 0x%08lX\n", code);
+                fprintf(f, "Crash EIP      : 0x%08lX\n", reinterpret_cast<uintptr_t>(ep->ExceptionRecord->ExceptionAddress));
+                fprintf(f, "Last Hook Stage: %s\n", g_LastHookStage ? g_LastHookStage : "Unknown");
+                if (ep->ExceptionRecord->NumberParameters >= 2) {
+                    fprintf(f, "Access Type    : %s at 0x%08lX\n\n",
+                        ep->ExceptionRecord->ExceptionInformation[0] == 1 ? "WRITE" : "READ",
+                        static_cast<uintptr_t>(ep->ExceptionRecord->ExceptionInformation[1]));
+                }
+                fclose(f);
             }
-            fclose(f);
         }
     }
     return EXCEPTION_CONTINUE_SEARCH;
@@ -642,7 +649,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
     (void)reserved;
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(hModule);
-        SetUnhandledExceptionFilter(Fm07CrashHandler);
+        AddVectoredExceptionHandler(1, Fm07CrashHandler);
 
         if (MH_Initialize() == MH_OK) {
             MH_CreateHook(
