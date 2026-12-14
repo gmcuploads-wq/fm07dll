@@ -77,18 +77,19 @@ struct NATION {
 struct COMP {
     uint8_t   pad_00[0x18];
     int32_t   uid;            // +0x18
-    uint8_t   pad_1c[0x14];
-    SI_String name;           // +0x30 (Full competition name, verified in 00bd32b0)
-    SI_String short_name;     // +0x40 (Short competition name, verified in 00bd32b0)
-    NATION*   nation;         // +0x54 (NATION* pointer, verified in 00bd32b0)
+    uint8_t   pad_1c[0x08];
+    SI_String name;           // +0x24 (Full competition name)
+    SI_String short_name;     // +0x34 (Short competition name)
+    uint8_t   pad_44[0x0C];
+    void*     continent;      // +0x50 (CONTINENT* pointer)
+    NATION*   nation;         // +0x54 (NATION* pointer)
     COMP*     parent_comp;    // +0x58 (Parent COMP* if split/sub-division)
     uint8_t   pad_5c[0x10];
-    int16_t   reputation;     // +0x6C (1..10000, verified in 00bd32b0)
+    int16_t   reputation;     // +0x6C (1..10000)
     int8_t    comp_type;      // +0x6F
     int8_t    division_level; // +0x70
     uint8_t   pad_71[0x0B];
 }; // Total size: 0x7C
-
 
 struct CLUB {
     uint8_t  pad_00[0x18];
@@ -476,28 +477,26 @@ static int16_t Native_GetClubReputation(void* outerClub) {
 }
 
 static COMP* ResolveCompBase(void* outer) {
-    if (!IsReadablePtr(outer, 0xE8)) return nullptr;
+    if (!IsReadablePtr(outer, 0x112)) return nullptr;
 
-    // Verified from FUN_00b56430 (*(char*)(iVar5 + 0xE4) == division_level):
-    // 0xE4 - 0x70 = 0x74 -> COMP_BASE sits at outerDiv + 0x74!
-    COMP* embedded74 = reinterpret_cast<COMP*>(reinterpret_cast<uint8_t*>(outer) + 0x74);
-    if (embedded74->reputation >= 100 && embedded74->reputation <= 10000 &&
-        embedded74->name.length > 0 && embedded74->name.length < 128 &&
-        IsReadablePtr(embedded74->name.data, 4)) {
-        return embedded74;
+    // Verified from [DIV DUMP] (+0x10C = 7500 -> 0x10C - 0x6C = 0xA0):
+    COMP* embeddedA0 = reinterpret_cast<COMP*>(reinterpret_cast<uint8_t*>(outer) + 0xA0);
+    if (embeddedA0->reputation >= 1 && embeddedA0->reputation <= 10000 &&
+        (embeddedA0->parent_comp == nullptr || IsReadablePtr(embeddedA0->parent_comp, 0x72)) &&
+        (embeddedA0->nation == nullptr || IsReadablePtr(embeddedA0->nation, 0x20))) {
+        return embeddedA0;
     }
 
     // Fallback for non-playable base COMP* objects where COMP starts at +0x00
     COMP* direct = reinterpret_cast<COMP*>(outer);
-    if (direct->reputation >= 100 && direct->reputation <= 10000 &&
-        direct->name.length > 0 && direct->name.length < 128 &&
-        IsReadablePtr(direct->name.data, 4)) {
+    if (direct->reputation >= 1 && direct->reputation <= 10000 &&
+        (direct->parent_comp == nullptr || IsReadablePtr(direct->parent_comp, 0x72)) &&
+        (direct->nation == nullptr || IsReadablePtr(direct->nation, 0x20))) {
         return direct;
     }
 
     return nullptr;
 }
-
 
 static void RecalculateLeagueReputations(int16_t currentYear) {
     if (*reinterpret_cast<uint8_t*>(ADDR_DB_INITIALIZED) == 0) return;
