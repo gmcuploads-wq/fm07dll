@@ -2,7 +2,6 @@
 #define ZSTD_STATIC_LINKING_ONLY
 #define NOMINMAX
 #include <cstdio>
-#include <cstdarg>
 #include <string>
 #include <windows.h>
 #include <cstdint>
@@ -26,19 +25,20 @@ constexpr uintptr_t ADDR_GET_UNCOMP_SIZE  = 0x00DDFF00; // FUN_00ddff00
 constexpr uintptr_t ADDR_WRITE_UINT32     = 0x00DDC2B0; // FUN_00ddc2b0
 constexpr uintptr_t ADDR_READ_UINT32      = 0x00DDBEF0; // FUN_00ddbef0
 
-// Dynamic Reputation & Finance Addresses (Verified from Ghidra)
 constexpr uintptr_t ADDR_G_DATABASE       = 0x0183FE98; // DAT_0183fe98
 constexpr uintptr_t ADDR_DAY_OF_YEAR      = 0x0183FFD8; // short (0..364)
 constexpr uintptr_t ADDR_CURRENT_YEAR     = 0x0183FFDA; // short (e.g. 2007)
+constexpr uintptr_t ADDR_DB_INITIALIZED   = 0x0183FFEC; // uint8_t (1 when DB is loaded)
 constexpr uintptr_t ADDR_FINANCE_TICK     = 0x0076B520; // FINANCE_MANAGER::receive_message
+constexpr uintptr_t ADDR_CLUB_GET_REP     = 0x00B55D50; // CLUB::get_reputation
 
 // Zstandard frame magic number (little-endian: 28 B5 2F FD)
-constexpr uint32_t ZSTD_MAGIC = 0xFD2FB528;
-constexpr int ZSTD_COMPRESSION_LEVEL = 2;
-constexpr int ZSTD_WORKER_THREADS    = 0;
+constexpr uint32_t ZSTD_MAGIC             = 0xFD2FB528;
+constexpr int      ZSTD_COMPRESSION_LEVEL = 2;
+constexpr int      ZSTD_WORKER_THREADS    = 0;
 
 // ============================================================================
-// Sports Interactive Internal Stream & Database Structs (Verified from Ghidra)
+// Sports Interactive Internal Structs (Verified from Ghidra)
 // ============================================================================
 #pragma pack(push, 1)
 struct SI_CompressorContext {
@@ -52,9 +52,9 @@ struct SI_CompressorContext {
 };
 
 struct SI_Stream {
-    void** vtable;          // +0x00
+    void**   vtable;        // +0x00
     int32_t* vbptr;         // +0x04
-    void** writeVtable;     // +0x08
+    void**   writeVtable;   // +0x08
 };
 
 struct SI_String {
@@ -68,7 +68,7 @@ struct NATION {
     uint8_t   pad_00[0x18];
     int32_t   uid;            // +0x18
     int16_t   reputation;     // +0x1C (1..10000)
-    int16_t   youth_rating;   // +0x1E
+    int16_t   youth_rating;   // +0x1E (1..200)
     uint8_t   pad_20[0x0C];
     SI_String name;           // +0x2C
     SI_String short_name;     // +0x3C
@@ -88,7 +88,7 @@ struct COMP {
     int8_t    comp_type;      // +0x6F
     int8_t    division_level; // +0x70
     uint8_t   pad_71[0x0B];
-}; // Total size: 0x7C
+}; // 0x7C bytes
 
 struct CLUB {
     uint8_t  pad_00[0x18];
@@ -104,9 +104,23 @@ struct CLUB {
 };
 #pragma pack(pop)
 
+// ============================================================================
+// Global State & Trampolines
+// ============================================================================
+using WriteCompressed_t = uint32_t(__thiscall*)(SI_CompressorContext*, SI_Stream*, SI_Stream*);
+using ReadCompressed_t  = bool(__thiscall*)(SI_CompressorContext*, SI_Stream*, SI_Stream*);
+using FinanceTick_t     = void(__fastcall*)(void* thisPtr, void* edx, void* msgArg);
+
+WriteCompressed_t Original_WriteCompressed = nullptr;
+ReadCompressed_t  Original_ReadCompressed  = nullptr;
+FinanceTick_t     Original_FinanceTick     = nullptr;
+
+static volatile const char* g_LastHookStage     = "None";
+static int16_t              g_LastProcessedYear = -1;
+static DWORD                g_StartupTick       = GetTickCount();
 
 // ============================================================================
-// Virtual Method Dispatch Helpers (Verified from Ghidra Vtable Offsets)
+// Stream & Native Call Helpers
 // ============================================================================
 static inline bool Stream_Read(SI_Stream* stream, void* dst, int32_t len) {
     using ReadFn = char(__thiscall*)(void*, void*, int32_t);
@@ -143,9 +157,6 @@ static inline void Stream_Seek(SI_Stream* stream, uint32_t pos) {
     reinterpret_cast<SeekFn>(vbVtable[3])(baseObj, pos);
 }
 
-// ============================================================================
-// Verified Register Wrappers (Matched to 00e1b04a, 00e1b06e, and 00e1b268)
-// ============================================================================
 static int32_t Call_GetUncompressedSize(SI_Stream* srcStream) {
     int32_t result = 0;
     __asm {
@@ -183,21 +194,8 @@ static bool Call_ReadUint32(SI_Stream* srcStream, uint32_t* outValue) {
 }
 
 // ============================================================================
-// Original Function Trampolines
+// Hook 1: FUN_00e1b030 -> Zstandard Stream Compression
 // ============================================================================
-using WriteCompressed_t = uint32_t(__thiscall*)(SI_CompressorContext*, SI_Stream*, SI_Stream*);
-using ReadCompressed_t  = bool(__thiscall*)(SI_CompressorContext*, SI_Stream*, SI_Stream*);
-// 1. Update the function pointer typedef:
-using FinanceTick_t = void(__fastcall*)(void* thisPtr, void* edx, void* msgArg);
-
-WriteCompressed_t Original_WriteCompressed = nullptr;
-ReadCompressed_t  Original_ReadCompressed  = nullptr;
-FinanceTick_t     Original_FinanceTick     = nullptr;
-
-// ============================================================================
-// Hook 1: FUN_00e1b030 -> Fast Multi-Threaded Zstandard Stream Compression
-// ============================================================================
-static volatile const char* g_LastHookStage = "None";
 uint32_t __fastcall Hooked_WriteCompressed(
     SI_CompressorContext* thisPtr,
     void* /*edx*/,
@@ -211,11 +209,10 @@ uint32_t __fastcall Hooked_WriteCompressed(
 
     int32_t totalUncompressed = Call_GetUncompressedSize(srcStream);
     if (totalUncompressed < 65536) {
-    return Original_WriteCompressed(thisPtr, dstStream, srcStream);
+        return Original_WriteCompressed(thisPtr, dstStream, srcStream);
     }
 
     uint32_t headerPos = Stream_Tell(dstStream);
-
     if (!Call_WriteUint32(dstStream, static_cast<uint32_t>(totalUncompressed))) {
         return 0;
     }
@@ -301,7 +298,6 @@ bool __fastcall Hooked_ReadCompressed(
     }
 
     uint32_t startPos = Stream_Tell(srcStream);
-
     uint32_t compressedSize = 0;
     if (!Call_ReadUint32(srcStream, &compressedSize)) {
         return false;
@@ -312,97 +308,100 @@ bool __fastcall Hooked_ReadCompressed(
     }
 
     if (compressedSize >= 4) {
-uint32_t magic = 0;
-if (!Stream_Read(srcStream, &magic, 4)) {
-return false;
-}
-Stream_Seek(srcStream, startPos + 4);
-if (magic != ZSTD_MAGIC) {
-Stream_Seek(srcStream, startPos);
-return Original_ReadCompressed(thisPtr, srcStream, dstStream);
-}
-} else {
-Stream_Seek(srcStream, startPos);
-return Original_ReadCompressed(thisPtr, srcStream, dstStream);
-}
-if (thisPtr->progressCallback) {
-thisPtr->progressCallback();
-}
-ZSTD_DCtx* dctx = ZSTD_createDCtx();
-if (!dctx) {
-return false;
-}
-uint32_t remaining = compressedSize;
-bool success = true;
-while (remaining > 0) {
-int32_t chunkLen = (remaining < static_cast<uint32_t>(thisPtr->inBufSize))
-? static_cast<int32_t>(remaining)
-: thisPtr->inBufSize;
-remaining -= chunkLen;
-if (!Stream_Read(srcStream, thisPtr->inBuffer, chunkLen)) {
-success = false;
-break;
-}
-ZSTD_inBuffer input = { thisPtr->inBuffer, static_cast<size_t>(chunkLen), 0 };
-while (input.pos < input.size) {
-ZSTD_outBuffer output = { thisPtr->outBuffer, static_cast<size_t>(thisPtr->outBufSize), 0 };
-size_t ret = ZSTD_decompressStream(dctx, &output, &input);
-if (ZSTD_isError(ret)) {
-success = false;
-break;
-}
-if (output.pos > 0) {
-if (!Stream_Write(dstStream, thisPtr->outBuffer, static_cast<int32_t>(output.pos))) {
-success = false;
-break;
-}
-}
-}
-if (!success) break;
-}
-ZSTD_freeDCtx(dctx);
-return success;
-}
-// ============================================================================
-// Hook 3: FUN_0076b520 -> Annual Dynamic League & Nation Reputation Engine
-// ============================================================================
-static int16_t g_LastProcessedYear = -1;
-
-static std::string GetSIStringUTF8(const SI_String& str) {
-    if (!str.data || str.length <= 0 || str.length > 256) {
-        return "Unknown";
+        uint32_t magic = 0;
+        if (!Stream_Read(srcStream, &magic, 4)) {
+            return false;
+        }
+        Stream_Seek(srcStream, startPos + 4);
+        if (magic != ZSTD_MAGIC) {
+            Stream_Seek(srcStream, startPos);
+            return Original_ReadCompressed(thisPtr, srcStream, dstStream);
+        }
+    } else {
+        Stream_Seek(srcStream, startPos);
+        return Original_ReadCompressed(thisPtr, srcStream, dstStream);
     }
-    int utf8Len = WideCharToMultiByte(
-        CP_UTF8, 0,
-        str.data, str.length,
-        nullptr, 0, nullptr, nullptr
-    );
-    if (utf8Len <= 0) return "Unknown";
 
-    std::string result(utf8Len, '\0');
-    WideCharToMultiByte(
-        CP_UTF8, 0,
-        str.data, str.length,
-        &result[0], utf8Len, nullptr, nullptr
-    );
-    return result;
+    if (thisPtr->progressCallback) {
+        thisPtr->progressCallback();
+    }
+
+    ZSTD_DCtx* dctx = ZSTD_createDCtx();
+    if (!dctx) {
+        return false;
+    }
+
+    uint32_t remaining = compressedSize;
+    bool success = true;
+
+    while (remaining > 0) {
+        int32_t chunkLen = (remaining < static_cast<uint32_t>(thisPtr->inBufSize))
+            ? static_cast<int32_t>(remaining)
+            : thisPtr->inBufSize;
+        remaining -= chunkLen;
+
+        if (!Stream_Read(srcStream, thisPtr->inBuffer, chunkLen)) {
+            success = false;
+            break;
+        }
+
+        ZSTD_inBuffer input = { thisPtr->inBuffer, static_cast<size_t>(chunkLen), 0 };
+        while (input.pos < input.size) {
+            ZSTD_outBuffer output = { thisPtr->outBuffer, static_cast<size_t>(thisPtr->outBufSize), 0 };
+            size_t ret = ZSTD_decompressStream(dctx, &output, &input);
+            if (ZSTD_isError(ret)) {
+                success = false;
+                break;
+            }
+            if (output.pos > 0) {
+                if (!Stream_Write(dstStream, thisPtr->outBuffer, static_cast<int32_t>(output.pos))) {
+                    success = false;
+                    break;
+                }
+            }
+        }
+        if (!success) break;
+    }
+
+    ZSTD_freeDCtx(dctx);
+    return success;
 }
 
-constexpr uintptr_t ADDR_DB_INITIALIZED   = 0x0183FFEC; // uint8_t (1 when DB is fully loaded)
-
+// ============================================================================
+// Database Memory & Inspection Helpers
+// ============================================================================
 static bool IsReadablePtr(const void* ptr, size_t bytes = 4) {
     if (!ptr || reinterpret_cast<uintptr_t>(ptr) < 0x10000) return false;
     return !IsBadReadPtr(ptr, bytes);
 }
 
-static DWORD g_StartupTick = GetTickCount();
+static std::string GetGameFolderPath(const char* filename) {
+    char exePath[MAX_PATH] = { 0 };
+    GetModuleFileNameA(nullptr, exePath, MAX_PATH);
+    std::string dir(exePath);
+    size_t pos = dir.find_last_of("\\/");
+    if (pos != std::string::npos) {
+        dir = dir.substr(0, pos + 1);
+    }
+    return dir + filename;
+}
+
+template <typename T>
+static T* ResolveVirtualBase(void* outer) {
+    if (!IsReadablePtr(outer, 8)) return nullptr;
+    int32_t* vbptr = *reinterpret_cast<int32_t**>(reinterpret_cast<uint8_t*>(outer) + 4);
+    if (!IsReadablePtr(vbptr, 8)) return nullptr;
+    int32_t vbOffset = vbptr[1];
+    if (vbOffset <= 0 || vbOffset > 0x1000) return nullptr;
+    uint8_t* basePtr = reinterpret_cast<uint8_t*>(outer) + 4 + vbOffset;
+    if (!IsReadablePtr(basePtr, 0x74)) return nullptr;
+    return reinterpret_cast<T*>(basePtr);
+}
 
 static float GetClubLatestUefaCoeff(const CLUB* club) {
     if (!IsReadablePtr(club, 0x199) || !club->uefa_coeff_list || club->uefa_coeff_cnt == 0 || club->uefa_coeff_cnt > 5) {
         return 0.0f;
     }
-
-    // Check that the SI_Array actually has >= 1 element at (+0x08) before calling get(0)!
     if (!IsReadablePtr(club->uefa_coeff_list, 12)) return 0.0f;
     int arrayCount = *reinterpret_cast<const int*>(reinterpret_cast<const uint8_t*>(club->uefa_coeff_list) + 0x08);
     if (arrayCount <= 0 || arrayCount > 5) return 0.0f;
@@ -418,44 +417,7 @@ static float GetClubLatestUefaCoeff(const CLUB* club) {
     if (!IsReadablePtr(latestPtr, sizeof(float))) return 0.0f;
 
     float pts = *latestPtr;
-    if (pts < 0.0f || pts > 100.0f) return 0.0f;
-    return pts;
-}
-
-static std::string GetGameFolderLogPath(const char* filename) {
-    char exePath[MAX_PATH] = { 0 };
-    GetModuleFileNameA(nullptr, exePath, MAX_PATH);
-    std::string dir(exePath);
-    size_t pos = dir.find_last_of("\\/");
-    if (pos != std::string::npos) {
-        dir = dir.substr(0, pos + 1);
-    }
-    return dir + filename;
-}
-
-static void WriteDebugLine(const char* fmt, ...) {
-    static std::string logPath = GetGameFolderLogPath("fm07_reputation.log");
-    FILE* f = nullptr;
-    fopen_s(&f, logPath.c_str(), "a");
-    if (f) {
-        va_list args;
-        va_start(args, fmt);
-        vfprintf(f, fmt, args);
-        va_end(args);
-        fclose(f);
-    }
-}
-
-template <typename T>
-static T* ResolveVirtualBase(void* outer) {
-    if (!IsReadablePtr(outer, 8)) return nullptr;
-    int32_t* vbptr = *reinterpret_cast<int32_t**>(reinterpret_cast<uint8_t*>(outer) + 4);
-    if (!IsReadablePtr(vbptr, 8)) return nullptr;
-    int32_t vbOffset = vbptr[1];
-    if (vbOffset <= 0 || vbOffset > 0x1000) return nullptr;
-    uint8_t* basePtr = reinterpret_cast<uint8_t*>(outer) + 4 + vbOffset;
-    if (!IsReadablePtr(basePtr, 0x74)) return nullptr;
-    return reinterpret_cast<T*>(basePtr);
+    return (pts >= 0.0f && pts <= 100.0f) ? pts : 0.0f;
 }
 
 static void* Native_GetClubDivision(void* outerClub) {
@@ -471,8 +433,30 @@ static void* Native_GetClubDivision(void* outerClub) {
 static int16_t Native_GetClubReputation(void* outerClub) {
     if (!IsReadablePtr(outerClub, 0x70)) return 1500;
     using GetRepFn = int16_t(__fastcall*)(void*);
-    auto fn = reinterpret_cast<GetRepFn>(0x00B55D50);
+    auto fn = reinterpret_cast<GetRepFn>(ADDR_CLUB_GET_REP);
     return fn(outerClub);
+}
+
+static COMP* ResolveCompBase(void* outer) {
+    if (!IsReadablePtr(outer, 0x112)) return nullptr;
+
+    // Playable divisions embed COMP at +0xA0 (+0xA0 + 0x6C = +0x10C reputation)
+    COMP* embeddedA0 = reinterpret_cast<COMP*>(reinterpret_cast<uint8_t*>(outer) + 0xA0);
+    if (embeddedA0->reputation >= 1 && embeddedA0->reputation <= 10000 &&
+        (embeddedA0->parent_comp == nullptr || IsReadablePtr(embeddedA0->parent_comp, 0x72)) &&
+        (embeddedA0->nation == nullptr || IsReadablePtr(embeddedA0->nation, 0x20))) {
+        return embeddedA0;
+    }
+
+    // Fallback for non-playable base COMP* objects
+    COMP* direct = reinterpret_cast<COMP*>(outer);
+    if (direct->reputation >= 1 && direct->reputation <= 10000 &&
+        (direct->parent_comp == nullptr || IsReadablePtr(direct->parent_comp, 0x72)) &&
+        (direct->nation == nullptr || IsReadablePtr(direct->nation, 0x20))) {
+        return direct;
+    }
+
+    return nullptr;
 }
 
 static NATION* Native_GetCompNation(void* outerComp, COMP* baseComp) {
@@ -495,31 +479,8 @@ static NATION* Native_GetCompNation(void* outerComp, COMP* baseComp) {
     return nullptr;
 }
 
-
-static COMP* ResolveCompBase(void* outer) {
-    if (!IsReadablePtr(outer, 0x112)) return nullptr;
-
-    // Verified from [DIV DUMP] (+0x10C = 7500 -> 0x10C - 0x6C = 0xA0):
-    COMP* embeddedA0 = reinterpret_cast<COMP*>(reinterpret_cast<uint8_t*>(outer) + 0xA0);
-    if (embeddedA0->reputation >= 1 && embeddedA0->reputation <= 10000 &&
-        (embeddedA0->parent_comp == nullptr || IsReadablePtr(embeddedA0->parent_comp, 0x72)) &&
-        (embeddedA0->nation == nullptr || IsReadablePtr(embeddedA0->nation, 0x20))) {
-        return embeddedA0;
-    }
-
-    // Fallback for non-playable base COMP* objects where COMP starts at +0x00
-    COMP* direct = reinterpret_cast<COMP*>(outer);
-    if (direct->reputation >= 1 && direct->reputation <= 10000 &&
-        (direct->parent_comp == nullptr || IsReadablePtr(direct->parent_comp, 0x72)) &&
-        (direct->nation == nullptr || IsReadablePtr(direct->nation, 0x20))) {
-        return direct;
-    }
-
-    return nullptr;
-}
-
 static int32_t Native_GetCompUID(void* outerComp) {
-    if (!IsReadablePtr(outerComp, 0x20)) return 0;
+    if (!IsReadablePtr(outerComp, 0xB4)) return 0;
     for (int off : { 0x0C, 0x10, 0x14, 0x18, 0xAC, 0xB0 }) {
         int32_t val = *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(outerComp) + off);
         if (val > 0 && val < 20000000) return val;
@@ -527,31 +488,9 @@ static int32_t Native_GetCompUID(void* outerComp) {
     return 0;
 }
 
-static std::string Native_GetCompName(void* outerComp) {
-    if (!IsReadablePtr(outerComp, 0x180)) return "Unknown";
-
-    for (int off = 0x04; off <= 0x170; off += 4) {
-        const SI_String* s = reinterpret_cast<const SI_String*>(reinterpret_cast<uint8_t*>(outerComp) + off);
-        if (s->length >= 4 && s->length <= 80 &&
-            s->capacity >= s->length && s->capacity <= 256 &&
-            IsReadablePtr(s->data, static_cast<size_t>(s->length) * sizeof(wchar_t))) {
-            bool isText = true;
-            for (int k = 0; k < s->length; ++k) {
-                wchar_t ch = s->data[k];
-                // Valid Latin/European/Cyrillic text characters (rejects 32-bit heap pointer pairs >= 0x1000)
-                if (ch < 0x20 || ch > 0x0500) {
-                    isText = false;
-                    break;
-                }
-            }
-            if (isText) {
-                return GetSIStringUTF8(*s);
-            }
-        }
-    }
-    return "Unknown";
-}
-
+// ============================================================================
+// Hook 3: FUN_0076b520 -> Annual Dynamic League & Nation Reputation Engine
+// ============================================================================
 static void RecalculateLeagueReputations(int16_t currentYear) {
     if (*reinterpret_cast<uint8_t*>(ADDR_DB_INITIALIZED) == 0) return;
 
@@ -565,7 +504,6 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
     int    clubCnt  = *reinterpret_cast<int*>(clubArray + 0x08);
     if (!IsReadablePtr(rawClubs, 4) || clubCnt <= 0) return;
 
-    // 1. Group club reputations & UEFA coefficient points by active division
     std::unordered_map<COMP*, std::vector<int>> leagueClubReps;
     std::unordered_map<COMP*, double>           leagueUefaSum;
     std::unordered_map<COMP*, int>              leagueEuroClubs;
@@ -592,7 +530,7 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
         }
     }
 
-    static std::string repLogPath = GetGameFolderLogPath("fm07_reputation.log");
+    static std::string repLogPath = GetGameFolderPath("fm07_reputation.log");
     FILE* logFile = nullptr;
     fopen_s(&logFile, repLogPath.c_str(), "w");
 
@@ -601,9 +539,9 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
             currentYear, leagueClubReps.size());
     }
 
-    // 2. Recalculate reputation for real domestic leagues (6..32 clubs)
     std::unordered_set<NATION*> updatedNations;
     int updatedCount = 0;
+
     for (auto& kv : leagueClubReps) {
         COMP* comp = kv.first;
         std::vector<int>& reps = kv.second;
@@ -615,7 +553,6 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
 
         std::sort(reps.begin(), reps.end(), std::greater<int>());
 
-        // Weight top 6 clubs at 3.0x + 950 prestige offset to match FM 2007's native league calibration
         double weightedSum = 0.0;
         double totalWeight = 0.0;
         int eliteCount = std::min(count, 6);
@@ -626,107 +563,69 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
             totalWeight += w;
         }
 
-        double targetRep  = (weightedSum / totalWeight) + 950.0;
-        if (targetRep > 10000.0) targetRep = 10000.0;
-
-        // Smooth 5% annual shift toward target equilibrium
+        double targetRep  = std::min(10000.0, (weightedSum / totalWeight) + 950.0);
         double updatedRep = static_cast<double>(oldRep) + (targetRep - static_cast<double>(oldRep)) * 0.05;
 
-        // European Overachievement Bonus (up to +150 rep)
         int euroBonus = 0;
         int euroClubs = leagueEuroClubs[comp];
         if (euroClubs > 0) {
             double avgUefaPts = leagueUefaSum[comp] / static_cast<double>(euroClubs);
             if (avgUefaPts > 6.0) {
-                double rawBonus = (avgUefaPts - 6.0) * 12.0;
-                if (rawBonus > 150.0) rawBonus = 150.0;
+                double rawBonus = std::min(150.0, (avgUefaPts - 6.0) * 12.0);
                 euroBonus = static_cast<int>(rawBonus + 0.5);
                 updatedRep += static_cast<double>(euroBonus);
             }
         }
 
-        int finalRep = static_cast<int>(updatedRep + 0.5);
-        if (finalRep < 500)   finalRep = 500;
-        if (finalRep > 10000) finalRep = 10000;
+        int finalRep = std::clamp(static_cast<int>(updatedRep + 0.5), 500, 10000);
+        if (finalRep == oldRep) continue;
 
-        if (finalRep != oldRep) {
-            comp->reputation = static_cast<int16_t>(finalRep);
-            ++updatedCount;
+        comp->reputation = static_cast<int16_t>(finalRep);
+        ++updatedCount;
 
-            void* outerDiv  = compToOuter[comp];
-            int32_t realUid = Native_GetCompUID(outerDiv);
-            int8_t divLevel = IsReadablePtr(outerDiv, 0xE6)
-                ? *reinterpret_cast<int8_t*>(reinterpret_cast<uint8_t*>(outerDiv) + 0xE4)
-                : comp->division_level;
+        void*   outerDiv = compToOuter[comp];
+        int32_t realUid  = Native_GetCompUID(outerDiv);
+        int8_t  divLevel = IsReadablePtr(outerDiv, 0xE6)
+            ? *reinterpret_cast<int8_t*>(reinterpret_cast<uint8_t*>(outerDiv) + 0xE4)
+            : comp->division_level;
 
-            // Sync Nation Reputation (+0x1C) & Dynamic Youth Rating (+0x1E) once per nation per season
-            int oldNationRep = 0;
-            int newNationRep = 0;
-            int oldYouth     = 0;
-            int newYouth     = 0;
+        int oldYouth = 0;
+        int newYouth = 0;
 
-            NATION* nat = (divLevel == 1 || oldRep >= 6000) ? Native_GetCompNation(outerDiv, comp) : nullptr;
-            if (nat != nullptr && updatedNations.insert(nat).second) {
-                // 1. Sync Nation Reputation (100..10000, 10% annual shift)
-                oldNationRep = nat->reputation;
-                double targetNat  = static_cast<double>(finalRep);
-                double updatedNat = static_cast<double>(oldNationRep) + (targetNat - static_cast<double>(oldNationRep)) * 0.10;
-                newNationRep = static_cast<int>(updatedNat + 0.5);
-                if (newNationRep < 100)   newNationRep = 100;
-                if (newNationRep > 10000) newNationRep = 10000;
-                nat->reputation = static_cast<int16_t>(newNationRep);
+        NATION* nat = (divLevel == 1 || oldRep >= 6000) ? Native_GetCompNation(outerDiv, comp) : nullptr;
+        if (nat != nullptr && updatedNations.insert(nat).second) {
+            double updatedNat = static_cast<double>(nat->reputation) +
+                                (static_cast<double>(finalRep) - static_cast<double>(nat->reputation)) * 0.10;
+            nat->reputation = static_cast<int16_t>(std::clamp(static_cast<int>(updatedNat + 0.5), 100, 10000));
 
-                // 2. Dynamic Youth Rating (NATION + 0x1E, 15..165 scale, max +/- 2 per season)
-                oldYouth = nat->youth_rating;
-                double targetYouth = 25.0 + (static_cast<double>(finalRep) / 10000.0) * 140.0;
-                double delta = (targetYouth - static_cast<double>(oldYouth)) * 0.06;
-                if (delta > 2.0)  delta = 2.0;
-                if (delta < -2.0) delta = -2.0;
+            oldYouth = nat->youth_rating;
+            double targetYouth = 25.0 + (static_cast<double>(finalRep) / 10000.0) * 140.0;
+            double gap   = targetYouth - static_cast<double>(oldYouth);
+            double delta = std::clamp(gap * 0.06, -2.0, 2.0);
 
-                int step = (delta >= 0.0)
-                    ? static_cast<int>(delta + 0.5)
-                    : static_cast<int>(delta - 0.5);
+            int step = (delta >= 0.0) ? static_cast<int>(delta + 0.5) : static_cast<int>(delta - 0.5);
+            if (step == 0 && gap >= 8.0)  step = 1;
+            if (step == 0 && gap <= -8.0) step = -1;
 
-                if (step == 0 && (targetYouth - static_cast<double>(oldYouth)) >= 8.0)  step = 1;
-                if (step == 0 && (targetYouth - static_cast<double>(oldYouth)) <= -8.0) step = -1;
+            newYouth = std::clamp(oldYouth + step, 15, 165);
+            nat->youth_rating = static_cast<int16_t>(newYouth);
+        }
 
-                newYouth = oldYouth + step;
-                if (newYouth < 15)  newYouth = 15;
-                if (newYouth > 165) newYouth = 165;
-                nat->youth_rating = static_cast<int16_t>(newYouth);
-            }
-
-            if (logFile) {
-                if (oldYouth > 0 && newYouth != oldYouth) {
-                    fprintf(
-                        logFile,
-                        "  [UID %6d | %2d clubs] %4d -> %4d (%+d, UEFA +%d) | 1-20: %.2f -> %.2f | Youth: %3d -> %3d (%+d)\n",
-                        realUid,
-                        count,
-                        oldRep,
-                        finalRep,
-                        finalRep - oldRep,
-                        euroBonus,
-                        oldRep / 500.0,
-                        finalRep / 500.0,
-                        oldYouth,
-                        newYouth,
-                        newYouth - oldYouth
-                    );
-                } else {
-                    fprintf(
-                        logFile,
-                        "  [UID %6d | %2d clubs] %4d -> %4d (%+d, UEFA +%d) | 1-20: %.2f -> %.2f\n",
-                        realUid,
-                        count,
-                        oldRep,
-                        finalRep,
-                        finalRep - oldRep,
-                        euroBonus,
-                        oldRep / 500.0,
-                        finalRep / 500.0
-                    );
-                }
+        if (logFile) {
+            if (oldYouth > 0 && newYouth != oldYouth) {
+                fprintf(
+                    logFile,
+                    "  [UID %6d | %2d clubs] %4d -> %4d (%+d, UEFA +%d) | 1-20: %.2f -> %.2f | Youth: %3d -> %3d (%+d)\n",
+                    realUid, count, oldRep, finalRep, finalRep - oldRep, euroBonus,
+                    oldRep / 500.0, finalRep / 500.0, oldYouth, newYouth, newYouth - oldYouth
+                );
+            } else {
+                fprintf(
+                    logFile,
+                    "  [UID %6d | %2d clubs] %4d -> %4d (%+d, UEFA +%d) | 1-20: %.2f -> %.2f\n",
+                    realUid, count, oldRep, finalRep, finalRep - oldRep, euroBonus,
+                    oldRep / 500.0, finalRep / 500.0
+                );
             }
         }
     }
@@ -736,8 +635,6 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
         fclose(logFile);
     }
 }
-
-static bool g_LoggedStartupDiag = false;
 
 void __fastcall Hooked_FinanceTick(void* thisPtr, void* edx, void* msgArg) {
     g_LastHookStage = "Hooked_FinanceTick";
@@ -749,7 +646,6 @@ void __fastcall Hooked_FinanceTick(void* thisPtr, void* edx, void* msgArg) {
     int16_t currentYear = *reinterpret_cast<int16_t*>(ADDR_CURRENT_YEAR);
     int16_t dayOfYear   = *reinterpret_cast<int16_t*>(ADDR_DAY_OF_YEAR);
 
-    // Run once per season starting at the end of the 2006/07 season (June 25, 2007)
     if (dayOfYear >= 175 && currentYear >= 2007 && currentYear != g_LastProcessedYear) {
         g_LastProcessedYear = currentYear;
         RecalculateLeagueReputations(currentYear);
@@ -757,19 +653,18 @@ void __fastcall Hooked_FinanceTick(void* thisPtr, void* edx, void* msgArg) {
 }
 
 // ============================================================================
-// Crash Diagnostic Logger (Writes exact EIP & last active hook to fm07_crash.log)
+// Crash Logger & DLL Entry Point
 // ============================================================================
-
 static LONG WINAPI Fm07CrashHandler(EXCEPTION_POINTERS* ep) {
     if (ep && ep->ExceptionRecord) {
         DWORD code = ep->ExceptionRecord->ExceptionCode;
-        // Only log fatal hardware crashes (Access Violation, Stack Overflow, Divide by Zero)
         if (code == EXCEPTION_ACCESS_VIOLATION ||
             code == EXCEPTION_STACK_OVERFLOW ||
             code == EXCEPTION_INT_DIVIDE_BY_ZERO)
         {
+            static std::string crashLogPath = GetGameFolderPath("fm07_crash.log");
             FILE* f = nullptr;
-            fopen_s(&f, "fm07_crash.log", "a");
+            fopen_s(&f, crashLogPath.c_str(), "a");
             if (f) {
                 fprintf(f, "Exception Code : 0x%08lX\n", code);
                 fprintf(f, "Crash EIP      : 0x%08lX\n", reinterpret_cast<uintptr_t>(ep->ExceptionRecord->ExceptionAddress));
