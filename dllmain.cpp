@@ -585,20 +585,6 @@ void __fastcall Hooked_FinanceTick(void* thisPtr, void* edx) {
     }
 }
 
-void __fastcall Hooked_FinanceTick(void* thisPtr, void* edx) {
-    Original_FinanceTick(thisPtr, edx);
-
-    int16_t currentYear = *(int16_t*)ADDR_CURRENT_YEAR;
-    int16_t dayOfYear   = *(int16_t*)ADDR_DAY_OF_YEAR;
-
-    // Exact June 25 trigger (day 175) prevents post-reload double-triggering
-    if (dayOfYear == 175 && currentYear > 2006 && currentYear != g_LastProcessedYear) {
-        g_LastProcessedYear = currentYear;
-        RecalculateLeagueReputations(currentYear);
-    }
-}
-
-
 // ============================================================================
 // DirectSoundCreate Proxy Forwarder (Loads 32-bit SysWOW64/System32 dsound.dll)
 // ============================================================================
