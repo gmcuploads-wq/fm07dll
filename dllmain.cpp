@@ -201,6 +201,7 @@ uint32_t __fastcall Hooked_WriteCompressed(
     SI_Stream* dstStream,
     SI_Stream* srcStream)
 {
+    g_LastHookStage = "Hooked_WriteCompressed";
     if (thisPtr->isCompressed == 0) {
         return Original_WriteCompressed(thisPtr, dstStream, srcStream);
     }
