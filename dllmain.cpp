@@ -573,7 +573,7 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
 
     static std::string repLogPath = GetGameFolderLogPath("fm07_reputation.log");
     FILE* logFile = nullptr;
-    fopen_s(&logFile, repLogPath.c_str(), "a");
+    fopen_s(&logFile, repLogPath.c_str(), "w");
 
     if (logFile) {
         fprintf(logFile, "=== Season Rollover %d (June 25) | Active Divisions: %zu ===\n",
@@ -665,23 +665,11 @@ void __fastcall Hooked_FinanceTick(void* thisPtr, void* edx, void* msgArg) {
     g_LastHookStage = "Hooked_FinanceTick";
     Original_FinanceTick(thisPtr, edx, msgArg);
 
-    uint8_t dbInit      = *reinterpret_cast<uint8_t*>(ADDR_DB_INITIALIZED);
+    if (*reinterpret_cast<uint8_t*>(ADDR_DB_INITIALIZED) == 0) return;
+    if (GetTickCount() - g_StartupTick < 15000) return;
+
     int16_t currentYear = *reinterpret_cast<int16_t*>(ADDR_CURRENT_YEAR);
     int16_t dayOfYear   = *reinterpret_cast<int16_t*>(ADDR_DAY_OF_YEAR);
-
-    if (!g_LoggedStartupDiag && GetTickCount() - g_StartupTick >= 15000) {
-        g_LoggedStartupDiag = true;
-        uintptr_t db0 = *reinterpret_cast<uintptr_t*>(ADDR_G_DATABASE);
-        uintptr_t t10 = *reinterpret_cast<uintptr_t*>(ADDR_G_DATABASE + 0x10);
-        uintptr_t t14 = *reinterpret_cast<uintptr_t*>(ADDR_G_DATABASE + 0x14);
-        WriteDebugLine(
-            "[DIAG] Hook active | dbInit=%u | year=%d | day=%d | db0=0x%08X | +0x10=0x%08X | +0x14=0x%08X\n",
-            dbInit, currentYear, dayOfYear, db0, t10, t14
-        );
-    }
-
-    if (dbInit == 0) return;
-    if (GetTickCount() - g_StartupTick < 15000) return;
 
     // Run once per season starting at the end of the 2006/07 season (June 25, 2007)
     if (dayOfYear >= 175 && currentYear >= 2007 && currentYear != g_LastProcessedYear) {
