@@ -638,9 +638,8 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
 
                 fprintf(
                     logFile,
-                    "  [UID %8d | %-32s | %2d clubs] %4d -> %4d (%+d, UEFA +%d) | 1-20: %.2f -> %.2f\n",
+                    "  [UID %6d | %2d clubs] %4d -> %4d (%+d, UEFA +%d) | 1-20: %.2f -> %.2f\n",
                     realUid,
-                    compName.c_str(),
                     count,
                     oldRep,
                     finalRep,
