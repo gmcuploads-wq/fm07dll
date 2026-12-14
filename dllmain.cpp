@@ -326,7 +326,8 @@ return success;
 // Hook 3: FUN_0076b520 -> Annual Dynamic League Reputation Recalculation
 // ============================================================================
 static int16_t g_LastProcessedYear = -1;
-static void static void RecalculateLeagueReputations() {
+
+static void RecalculateLeagueReputations() {
     uintptr_t clubTable = *(uintptr_t*)(ADDR_G_DATABASE + 0x10);
     uintptr_t compTable = *(uintptr_t*)(ADDR_G_DATABASE + 0x14);
     if (!clubTable || !compTable) return;
