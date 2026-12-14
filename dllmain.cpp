@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstring>
 #include <vector>
+#include <unordered_map>
 #include <algorithm>
 #include <functional>
 #include <cmath>
@@ -467,10 +468,10 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
     int    compCnt = *reinterpret_cast<int*>(compArray + 0x08);
     if (!IsReadablePtr(clubs, 4) || !IsReadablePtr(comps, 4) || clubCnt <= 0 || compCnt <= 0) return;
 
-    // 2. Group club reputations & latest European coefficient points into root leagues
-    std::vector<std::vector<int>> leagueClubReps(compCnt);
-    std::vector<double>           leagueUefaSum(compCnt, 0.0);
-    std::vector<int>              leagueEuroClubs(compCnt, 0);
+        // 2. Group club reputations & latest European coefficient points by root COMP* pointer
+    std::unordered_map<COMP*, std::vector<int>> leagueClubReps;
+    std::unordered_map<COMP*, double>           leagueUefaSum;
+    std::unordered_map<COMP*, int>              leagueEuroClubs;
 
     for (int i = 0; i < clubCnt; ++i) {
         CLUB* c = clubs[i];
@@ -481,16 +482,13 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
             targetComp = targetComp->parent_comp;
         }
 
-        int compIdx = targetComp->uid;
-        if (compIdx >= 0 && compIdx < compCnt && comps[compIdx] == targetComp) {
-            if (c->reputation > 0 && c->reputation <= 10000) {
-                leagueClubReps[compIdx].push_back(c->reputation);
-            }
-            float uefaPts = GetClubLatestUefaCoeff(c);
-            if (uefaPts > 0.0f) {
-                leagueUefaSum[compIdx] += static_cast<double>(uefaPts);
-                leagueEuroClubs[compIdx] += 1;
-            }
+        if (c->reputation > 0 && c->reputation <= 10000) {
+            leagueClubReps[targetComp].push_back(c->reputation);
+        }
+        float uefaPts = GetClubLatestUefaCoeff(c);
+        if (uefaPts > 0.0f) {
+            leagueUefaSum[targetComp] += static_cast<double>(uefaPts);
+            leagueEuroClubs[targetComp] += 1;
         }
     }
 
@@ -506,9 +504,14 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
     int updatedCount = 0;
     for (int i = 0; i < compCnt; ++i) {
         COMP* comp = comps[i];
-        std::vector<int>& reps = leagueClubReps[i];
+        if (!IsReadablePtr(comp, sizeof(COMP)) || comp->parent_comp != nullptr) continue;
+
+        auto it = leagueClubReps.find(comp);
+        if (it == leagueClubReps.end()) continue;
+
+        std::vector<int>& reps = it->second;
         int count = static_cast<int>(reps.size());
-        if (!IsReadablePtr(comp, sizeof(COMP)) || comp->parent_comp != nullptr || count < 4) continue;
+        if (count < 4) continue;
 
         std::sort(reps.begin(), reps.end(), std::greater<int>());
 
@@ -528,8 +531,9 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
         double updatedRep = static_cast<double>(oldRep) + (targetRep - static_cast<double>(oldRep)) * 0.15;
 
         int euroBonus = 0;
-        if (leagueEuroClubs[i] > 0) {
-            double avgUefaPts = leagueUefaSum[i] / static_cast<double>(leagueEuroClubs[i]);
+        int euroClubs = leagueEuroClubs[comp];
+        if (euroClubs > 0) {
+            double avgUefaPts = leagueUefaSum[comp] / static_cast<double>(euroClubs);
             if (avgUefaPts > 6.0) {
                 double rawBonus = (avgUefaPts - 6.0) * 12.0;
                 if (rawBonus > 150.0) rawBonus = 150.0;
