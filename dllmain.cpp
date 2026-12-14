@@ -594,8 +594,8 @@ void __fastcall Hooked_FinanceTick(void* thisPtr, void* edx, void* msgArg) {
     int16_t currentYear = *reinterpret_cast<int16_t*>(ADDR_CURRENT_YEAR);
     int16_t dayOfYear   = *reinterpret_cast<int16_t*>(ADDR_DAY_OF_YEAR);
 
-    // Run once per season after the initial 2006/07 season (currentYear >= 2008) on June 25 (day 175)
-    if (dayOfYear == 175 && currentYear >= 2008 && currentYear != g_LastProcessedYear) {
+    // Run once per season starting at the end of the 2006/07 season (June 25, 2007)
+    if (dayOfYear >= 175 && currentYear >= 2007 && currentYear != g_LastProcessedYear) {
         g_LastProcessedYear = currentYear;
         RecalculateLeagueReputations(currentYear);
     }
