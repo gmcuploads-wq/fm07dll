@@ -398,9 +398,10 @@ static bool IsReadablePtr(const void* ptr, size_t bytes = 4) {
 static DWORD g_StartupTick = GetTickCount();
 
 static float GetClubLatestUefaCoeff(const CLUB* club) {
-    if (!IsReadablePtr(club, 0x199)) || !club->uefa_coeff_list || club->uefa_coeff_cnt == 0 || club->uefa_coeff_cnt > 5) {
+    if (!IsReadablePtr(club, 0x199) || !club->uefa_coeff_list || club->uefa_coeff_cnt == 0 || club->uefa_coeff_cnt > 5) {
         return 0.0f;
     }
+
     // Check that the SI_Array actually has >= 1 element at (+0x08) before calling get(0)!
     if (!IsReadablePtr(club->uefa_coeff_list, 12)) return 0.0f;
     int arrayCount = *reinterpret_cast<const int*>(reinterpret_cast<const uint8_t*>(club->uefa_coeff_list) + 0x08);
