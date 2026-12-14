@@ -475,26 +475,28 @@ static int16_t Native_GetClubReputation(void* outerClub) {
 }
 
 static COMP* ResolveCompBase(void* outer) {
-    if (!IsReadablePtr(outer, 0x112)) return nullptr;
+    if (!IsReadablePtr(outer, 0xE8)) return nullptr;
 
-    // REAL_COMP (playable/active divisions) embeds COMP at +0xA0 (+0xA0 + 0x6C = +0x10C reputation)
-    COMP* embedded = reinterpret_cast<COMP*>(reinterpret_cast<uint8_t*>(outer) + 0xA0);
-    if (embedded->reputation >= 1 && embedded->reputation <= 10000 &&
-        (embedded->parent_comp == nullptr || IsReadablePtr(embedded->parent_comp, 0x72)) &&
-        (embedded->nation == nullptr || IsReadablePtr(embedded->nation, 0x20))) {
-        return embedded;
+    // Verified from FUN_00b56430 (*(char*)(iVar5 + 0xE4) == division_level):
+    // 0xE4 - 0x70 = 0x74 -> COMP_BASE sits at outerDiv + 0x74!
+    COMP* embedded74 = reinterpret_cast<COMP*>(reinterpret_cast<uint8_t*>(outer) + 0x74);
+    if (embedded74->reputation >= 100 && embedded74->reputation <= 10000 &&
+        embedded74->name.length > 0 && embedded74->name.length < 128 &&
+        IsReadablePtr(embedded74->name.data, 4)) {
+        return embedded74;
     }
 
     // Fallback for non-playable base COMP* objects where COMP starts at +0x00
     COMP* direct = reinterpret_cast<COMP*>(outer);
-    if (direct->reputation >= 1 && direct->reputation <= 10000 &&
-        (direct->parent_comp == nullptr || IsReadablePtr(direct->parent_comp, 0x72)) &&
-        (direct->nation == nullptr || IsReadablePtr(direct->nation, 0x20))) {
+    if (direct->reputation >= 100 && direct->reputation <= 10000 &&
+        direct->name.length > 0 && direct->name.length < 128 &&
+        IsReadablePtr(direct->name.data, 4)) {
         return direct;
     }
 
     return nullptr;
 }
+
 
 static void RecalculateLeagueReputations(int16_t currentYear) {
     if (*reinterpret_cast<uint8_t*>(ADDR_DB_INITIALIZED) == 0) return;
