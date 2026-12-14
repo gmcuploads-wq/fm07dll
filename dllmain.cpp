@@ -8,6 +8,7 @@
 #include <cstring>
 #include <vector>
 #include <algorithm>
+#include <functional>
 #include <cmath>
 #include "MinHook.h"
 #include "zstd.h"
