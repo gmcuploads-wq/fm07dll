@@ -529,23 +529,37 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
             currentYear, leagueClubReps.size());
     }
 
-    // 2. Recalculate reputation for each active league + European overachievement bonus
+        // 2. Recalculate reputation for each of the 214 active divisions directly from leagueClubReps
     int updatedCount = 0;
-    for (int i = 0; i < compCnt; ++i) {
-        void* outerComp = rawComps[i];
-        if (!IsReadablePtr(outerComp, 0x10)) continue;
+    int diagPrinted  = 0;
 
-        auto it = leagueClubReps.find(outerComp);
-        if (it == leagueClubReps.end()) continue;
-
-        std::vector<int>& reps = it->second;
+    for (auto& kv : leagueClubReps) {
+        void* outerComp = kv.first;
+        std::vector<int>& reps = kv.second;
         int count = static_cast<int>(reps.size());
-        if (count < 4) continue;
+        if (!IsReadablePtr(outerComp, 0xE6) || count < 4) continue;
 
-        int16_t* outerRepPtr = reinterpret_cast<int16_t*>(reinterpret_cast<uint8_t*>(outerComp) + 0x08);
-        int oldRep = *outerRepPtr;
-        if (oldRep <= 0 || oldRep > 10000) continue;
+        int16_t* rep08Ptr = reinterpret_cast<int16_t*>(reinterpret_cast<uint8_t*>(outerComp) + 0x08);
+        int16_t* repE0Ptr = reinterpret_cast<int16_t*>(reinterpret_cast<uint8_t*>(outerComp) + 0xE0);
 
+        if (logFile && diagPrinted < 3) {
+            ++diagPrinted;
+            fprintf(logFile, "  [DIV PROBE] ptr=0x%p | clubs=%d | rep@08=%d | rep@E0=%d\n",
+                outerComp, count, *rep08Ptr, *repE0Ptr);
+        }
+
+        // Pick whichever offset holds FM's valid 100..10000 competition reputation
+        int16_t* activeRepPtr = nullptr;
+        if (*rep08Ptr >= 100 && *rep08Ptr <= 10000 && *rep08Ptr != 10000) {
+            activeRepPtr = rep08Ptr;
+        } else if (*repE0Ptr >= 100 && *repE0Ptr <= 10000) {
+            activeRepPtr = repE0Ptr;
+        } else if (*rep08Ptr >= 100 && *rep08Ptr <= 10000) {
+            activeRepPtr = rep08Ptr;
+        }
+        if (!activeRepPtr) continue;
+
+        int oldRep = *activeRepPtr;
         std::sort(reps.begin(), reps.end(), std::greater<int>());
 
         double weightedSum = 0.0;
@@ -579,12 +593,14 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
         if (finalRep > 10000) finalRep = 10000;
 
         if (finalRep != oldRep) {
-            *outerRepPtr = static_cast<int16_t>(finalRep);
+            *rep08Ptr = static_cast<int16_t>(finalRep);
+            if (*repE0Ptr >= 100 && *repE0Ptr <= 10000) {
+                *repE0Ptr = static_cast<int16_t>(finalRep);
+            }
             ++updatedCount;
 
-            // Sync COMP_BASE (+0x74) reputation, name, and top-flight Nation reputation if present
             std::string compName = "Unknown";
-            int32_t     compUid  = i;
+            int32_t     compUid  = 0;
             int         oldNationRep = 0;
             int         newNationRep = 0;
 
@@ -592,9 +608,6 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
             if (IsReadablePtr(baseComp, 0x72)) {
                 compUid  = baseComp->uid;
                 compName = GetSIStringUTF8(baseComp->name);
-                if (baseComp->reputation == oldRep) {
-                    baseComp->reputation = static_cast<int16_t>(finalRep);
-                }
 
                 if (baseComp->division_level == 1 && IsReadablePtr(baseComp->nation, 0x44)) {
                     NATION* nat = baseComp->nation;
@@ -650,7 +663,7 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
         fprintf(logFile, "Total leagues updated: %d\n\n", updatedCount);
         fclose(logFile);
     }
-}
+
 
 static bool g_LoggedStartupDiag = false;
 
