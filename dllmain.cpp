@@ -491,6 +491,10 @@ static int32_t Native_GetCompUID(void* outerComp) {
 // ============================================================================
 // Hook 3: FUN_0076b520 -> Annual Dynamic League & Nation Reputation Engine
 // ============================================================================
+template <typename T>
+static inline T ClampVal(T val, T lo, T hi) {
+    return (val < lo) ? lo : ((val > hi) ? hi : val);
+}
 static void RecalculateLeagueReputations(int16_t currentYear) {
     if (*reinterpret_cast<uint8_t*>(ADDR_DB_INITIALIZED) == 0) return;
 
@@ -577,7 +581,7 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
             }
         }
 
-        int finalRep = std::clamp(static_cast<int>(updatedRep + 0.5), 500, 10000);
+        int finalRep = ClampVal(static_cast<int>(updatedRep + 0.5), 500, 10000);
         if (finalRep == oldRep) continue;
 
         comp->reputation = static_cast<int16_t>(finalRep);
@@ -596,18 +600,18 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
         if (nat != nullptr && updatedNations.insert(nat).second) {
             double updatedNat = static_cast<double>(nat->reputation) +
                                 (static_cast<double>(finalRep) - static_cast<double>(nat->reputation)) * 0.10;
-            nat->reputation = static_cast<int16_t>(std::clamp(static_cast<int>(updatedNat + 0.5), 100, 10000));
+            nat->reputation = static_cast<int16_t>(ClampVal(static_cast<int>(updatedNat + 0.5), 100, 10000));
 
             oldYouth = nat->youth_rating;
             double targetYouth = 25.0 + (static_cast<double>(finalRep) / 10000.0) * 140.0;
             double gap   = targetYouth - static_cast<double>(oldYouth);
-            double delta = std::clamp(gap * 0.06, -2.0, 2.0);
+            double delta = ClampVal(gap * 0.06, -2.0, 2.0);
 
             int step = (delta >= 0.0) ? static_cast<int>(delta + 0.5) : static_cast<int>(delta - 0.5);
             if (step == 0 && gap >= 8.0)  step = 1;
             if (step == 0 && gap <= -8.0) step = -1;
 
-            newYouth = std::clamp(oldYouth + step, 15, 165);
+            newYouth = ClampVal(oldYouth + step, 15, 165);
             nat->youth_rating = static_cast<int16_t>(newYouth);
         }
 
