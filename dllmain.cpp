@@ -475,24 +475,17 @@ static int16_t Native_GetClubReputation(void* outerClub) {
 }
 
 static COMP* ResolveCompBase(void* outer) {
-    if (!IsReadablePtr(outer, 0x74)) return nullptr;
+    if (!IsReadablePtr(outer, 0x112)) return nullptr;
 
-    int32_t* vbptr = *reinterpret_cast<int32_t**>(reinterpret_cast<uint8_t*>(outer) + 4);
-    if (IsReadablePtr(vbptr, 20)) {
-        for (int slot = 1; slot <= 4; ++slot) {
-            int32_t off = vbptr[slot];
-            if (off > 0 && off <= 0x800) {
-                COMP* candidate = reinterpret_cast<COMP*>(reinterpret_cast<uint8_t*>(outer) + 4 + off);
-                if (IsReadablePtr(candidate, 0x72) &&
-                    candidate->reputation >= 1 && candidate->reputation <= 10000 &&
-                    (candidate->parent_comp == nullptr || IsReadablePtr(candidate->parent_comp, 0x72)) &&
-                    (candidate->nation == nullptr || IsReadablePtr(candidate->nation, 0x20))) {
-                    return candidate;
-                }
-            }
-        }
+    // REAL_COMP (playable/active divisions) embeds COMP at +0xA0 (+0xA0 + 0x6C = +0x10C reputation)
+    COMP* embedded = reinterpret_cast<COMP*>(reinterpret_cast<uint8_t*>(outer) + 0xA0);
+    if (embedded->reputation >= 1 && embedded->reputation <= 10000 &&
+        (embedded->parent_comp == nullptr || IsReadablePtr(embedded->parent_comp, 0x72)) &&
+        (embedded->nation == nullptr || IsReadablePtr(embedded->nation, 0x20))) {
+        return embedded;
     }
 
+    // Fallback for non-playable base COMP* objects where COMP starts at +0x00
     COMP* direct = reinterpret_cast<COMP*>(outer);
     if (direct->reputation >= 1 && direct->reputation <= 10000 &&
         (direct->parent_comp == nullptr || IsReadablePtr(direct->parent_comp, 0x72)) &&
