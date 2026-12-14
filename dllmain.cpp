@@ -663,7 +663,7 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
         fprintf(logFile, "Total leagues updated: %d\n\n", updatedCount);
         fclose(logFile);
     }
-
+}
 
 static bool g_LoggedStartupDiag = false;
 
