@@ -31,6 +31,7 @@ constexpr uintptr_t ADDR_CURRENT_YEAR     = 0x0183FFDA; // short (e.g. 2007)
 constexpr uintptr_t ADDR_DB_INITIALIZED   = 0x0183FFEC; // uint8_t (1 when DB is loaded)
 constexpr uintptr_t ADDR_FINANCE_TICK     = 0x0076B520; // FINANCE_MANAGER::receive_message
 constexpr uintptr_t ADDR_CLUB_GET_REP     = 0x00B55D50; // CLUB::get_reputation
+constexpr uintptr_t ADDR_PROCESS_PAYMENT  = 0x0076AD70; // Scheduled finance transaction processor
 
 // Zstandard frame magic number (little-endian: 28 B5 2F FD)
 constexpr uint32_t ZSTD_MAGIC             = 0xFD2FB528;
@@ -118,6 +119,11 @@ FinanceTick_t     Original_FinanceTick     = nullptr;
 static volatile const char* g_LastHookStage     = "None";
 static int16_t              g_LastProcessedYear = -1;
 static DWORD                g_StartupTick       = GetTickCount();
+using ProcessPayment_t = void(__cdecl*)(uintptr_t paymentPtr);
+ProcessPayment_t Original_ProcessPayment = nullptr;
+
+static std::unordered_map<COMP*, int> g_BaselineLeagueRep;
+
 
 // ============================================================================
 // Stream & Native Call Helpers
@@ -554,6 +560,11 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
 
         int oldRep = comp->reputation;
         if (oldRep < 500 || oldRep > 10000) continue;
+        
+        // Snapshot initial 2006/07 league reputation once for TV/prize money scaling
+        if (g_BaselineLeagueRep.find(comp) == g_BaselineLeagueRep.end()) {
+            g_BaselineLeagueRep[comp] = oldRep;
+        }
 
         std::sort(reps.begin(), reps.end(), std::greater<int>());
 
@@ -640,6 +651,45 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
     }
 }
 
+void __cdecl Hooked_ProcessPayment(uintptr_t paymentPtr) {
+    g_LastHookStage = "Hooked_ProcessPayment";
+
+    if (IsReadablePtr(reinterpret_cast<void*>(paymentPtr), 0x34) &&
+        *reinterpret_cast<uint8_t*>(ADDR_DB_INITIALIZED) != 0)
+    {
+        uint8_t flag0C = *reinterpret_cast<uint8_t*>(paymentPtr + 0x0C);
+        uint8_t flag0D = *reinterpret_cast<uint8_t*>(paymentPtr + 0x0D);
+        uint8_t flag0E = *reinterpret_cast<uint8_t*>(paymentPtr + 0x0E);
+        uint8_t flag20 = *reinterpret_cast<uint8_t*>(paymentPtr + 0x20);
+        void*   ptr30  = *reinterpret_cast<void**>(paymentPtr + 0x30);
+        void*   club   = *reinterpret_cast<void**>(paymentPtr + 0x2C);
+
+        // Only scale pure TV / competition prize / sponsor payouts (never transfer fees or player clauses)
+        if (flag0C == 0 && flag0D == 0 && flag0E == 0 && flag20 == 0 && ptr30 == nullptr && club != nullptr) {
+            void* outerDiv = Native_GetClubDivision(club);
+            COMP* comp     = ResolveCompBase(outerDiv);
+            if (comp != nullptr) {
+                auto it = g_BaselineLeagueRep.find(comp);
+                if (it != g_BaselineLeagueRep.end() && it->second >= 500) {
+                    double ratio = static_cast<double>(comp->reputation) / static_cast<double>(it->second);
+                    double mult  = ClampVal(ratio * ratio, 0.50, 4.00);
+
+                    if (std::fabs(mult - 1.0) >= 0.02) {
+                        for (int off : { 0x04, 0x08, 0x24, 0x28 }) {
+                            int32_t* amtPtr = reinterpret_cast<int32_t*>(paymentPtr + off);
+                            if (*amtPtr > 0) {
+                                *amtPtr = static_cast<int32_t>(static_cast<double>(*amtPtr) * mult + 0.5);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Original_ProcessPayment(paymentPtr);
+}
+
 void __fastcall Hooked_FinanceTick(void* thisPtr, void* edx, void* msgArg) {
     g_LastHookStage = "Hooked_FinanceTick";
     Original_FinanceTick(thisPtr, edx, msgArg);
@@ -719,6 +769,11 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
                 reinterpret_cast<LPVOID>(ADDR_FINANCE_TICK),
                 reinterpret_cast<LPVOID>(&Hooked_FinanceTick),
                 reinterpret_cast<LPVOID*>(&Original_FinanceTick)
+            );
+            MH_CreateHook(
+                reinterpret_cast<LPVOID>(ADDR_PROCESS_PAYMENT),
+                reinterpret_cast<LPVOID>(&Hooked_ProcessPayment),
+                reinterpret_cast<LPVOID*>(&Original_ProcessPayment)
             );
             MH_EnableHook(MH_ALL_HOOKS);
         }
