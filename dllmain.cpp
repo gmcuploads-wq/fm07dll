@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define ZSTD_STATIC_LINKING_ONLY
 #define NOMINMAX
+#include <cstdio>
 #include <windows.h>
 #include <cstdint>
 #include <cstring>
@@ -327,7 +328,7 @@ return success;
 // ============================================================================
 static int16_t g_LastProcessedYear = -1;
 
-static void RecalculateLeagueReputations() {
+static void RecalculateLeagueReputations(int16_t currentYear) {
     uintptr_t clubTable = *(uintptr_t*)(ADDR_G_DATABASE + 0x10);
     uintptr_t compTable = *(uintptr_t*)(ADDR_G_DATABASE + 0x14);
     if (!clubTable || !compTable) return;
@@ -354,6 +355,13 @@ static void RecalculateLeagueReputations() {
         }
     }
 
+    FILE* logFile = nullptr;
+    fopen_s(&logFile, "fm07_reputation.log", "a");
+    if (logFile) {
+        fprintf(logFile, "=== Season Rollover %d (June 25) ===\n", currentYear);
+    }
+
+    int updatedCount = 0;
     for (int i = 0; i < compCnt; ++i) {
         COMP* comp = comps[i];
         std::vector<int>& reps = leagueClubReps[i];
@@ -374,14 +382,35 @@ static void RecalculateLeagueReputations() {
         }
 
         double targetRep  = weightedSum / totalWeight;
-        double currentRep = static_cast<double>(comp->reputation);
-        double updatedRep = currentRep + (targetRep - currentRep) * 0.15;
+        int    oldRep     = comp->reputation;
+        double updatedRep = static_cast<double>(oldRep) + (targetRep - static_cast<double>(oldRep)) * 0.15;
 
         int finalRep = static_cast<int>(updatedRep + 0.5);
         if (finalRep < 100)   finalRep = 100;
         if (finalRep > 10000) finalRep = 10000;
 
-        comp->reputation = static_cast<int16_t>(finalRep);
+        if (finalRep != oldRep) {
+            comp->reputation = static_cast<int16_t>(finalRep);
+            ++updatedCount;
+            if (logFile) {
+                fprintf(
+                    logFile,
+                    "  [Comp UID %4d | %2d clubs] %4d -> %4d (%+d) | 1-20 Scale: %.2f -> %.2f\n",
+                    comp->uid,
+                    count,
+                    oldRep,
+                    finalRep,
+                    finalRep - oldRep,
+                    oldRep / 500.0,
+                    finalRep / 500.0
+                );
+            }
+        }
+    }
+
+    if (logFile) {
+        fprintf(logFile, "Total leagues updated: %d\n\n", updatedCount);
+        fclose(logFile);
     }
 }
 
@@ -393,9 +422,10 @@ void __fastcall Hooked_FinanceTick(void* thisPtr, void* edx) {
 
     if (dayOfYear >= 175 && currentYear > 2006 && currentYear != g_LastProcessedYear) {
         g_LastProcessedYear = currentYear;
-        RecalculateLeagueReputations();
+        RecalculateLeagueReputations(currentYear);
     }
 }
+
 
 // ============================================================================
 // DirectSoundCreate Proxy Forwarder (Loads 32-bit SysWOW64/System32 dsound.dll)
