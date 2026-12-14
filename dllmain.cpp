@@ -9,6 +9,7 @@
 #include <cstring>
 #include <vector>
 #include <unordered_map>
+#include <unordered_set>
 #include <algorithm>
 #include <functional>
 #include <cmath>
@@ -467,6 +468,45 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
     COMP** comps   = *reinterpret_cast<COMP***>(compArray + 0x04);
     int    compCnt = *reinterpret_cast<int*>(compArray + 0x08);
     if (!IsReadablePtr(clubs, 4) || !IsReadablePtr(comps, 4) || clubCnt <= 0 || compCnt <= 0) return;
+    
+    std::unordered_set<void*> validComps;
+    for (int i = 0; i < compCnt; ++i) {
+        if (IsReadablePtr(comps[i], 0x7C)) validComps.insert(comps[i]);
+    }
+
+    static std::string diagPath = GetGameFolderLogPath("fm07_reputation.log");
+    FILE* df = nullptr;
+    fopen_s(&df, diagPath.c_str(), "a");
+    if (df) {
+        fprintf(df, "=== Offset Scan (validComps=%zu) ===\n", validComps.size());
+        for (int off = 0x18; off <= 0x18C; off += 4) {
+            int hits = 0;
+            for (int i = 0; i < std::min(clubCnt, 200); ++i) {
+                if (!IsReadablePtr(clubs[i], 0x190)) continue;
+                void* candidate = *reinterpret_cast<void**>(reinterpret_cast<uint8_t*>(clubs[i]) + off);
+                if (validComps.count(candidate)) ++hits;
+            }
+            if (hits > 10) {
+                fprintf(df, "  [CLUB + 0x%03X] matches COMP* (%d/200 clubs)\n", off, hits);
+            }
+        }
+        for (int i = 0; i < std::min(compCnt, 5); ++i) {
+            COMP* cp = comps[i];
+            if (!IsReadablePtr(cp, 0x7C)) continue;
+            fprintf(df, "  [COMP %d] name24='%s' | name2C='%s' | shorts:",
+                i,
+                GetSIStringUTF8(cp->name).c_str(),
+                GetSIStringUTF8(*reinterpret_cast<SI_String*>(reinterpret_cast<uint8_t*>(cp) + 0x2C)).c_str()
+            );
+            for (int off = 0x50; off <= 0x7A; off += 2) {
+                int16_t val = *reinterpret_cast<int16_t*>(reinterpret_cast<uint8_t*>(cp) + off);
+                if (val >= 500 && val <= 10000) fprintf(df, " +0x%02X=%d", off, val);
+            }
+            fprintf(df, "\n");
+        }
+        fclose(df);
+    }
+
 
         // 2. Group club reputations & latest European coefficient points by root COMP* pointer
     std::unordered_map<COMP*, std::vector<int>> leagueClubReps;
