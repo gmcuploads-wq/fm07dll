@@ -194,7 +194,7 @@ FinanceTick_t     Original_FinanceTick     = nullptr;
 // ============================================================================
 // Hook 1: FUN_00e1b030 -> Fast Multi-Threaded Zstandard Stream Compression
 // ============================================================================
-
+_LastHookStage = "Hooked_WriteCompressed";
 uint32_t __fastcall Hooked_WriteCompressed(
     SI_CompressorContext* thisPtr,
     void* /*edx*/,
@@ -285,6 +285,7 @@ uint32_t __fastcall Hooked_WriteCompressed(
 // ============================================================================
 // Hook 2: FUN_00e1b240 -> Zstandard Stream Decompression (with Zlib Fallback)
 // ============================================================================
+g_LastHookStage = "Hooked_ReadCompressed";
 bool __fastcall Hooked_ReadCompressed(
     SI_CompressorContext* thisPtr,
     void* /*edx*/,
@@ -580,6 +581,7 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
     }
 }
 
+g_LastHookStage = "Hooked_FinanceTick";
 void __fastcall Hooked_FinanceTick(void* thisPtr, void* edx) {
     Original_FinanceTick(thisPtr, edx);
 
@@ -599,8 +601,29 @@ void __fastcall Hooked_FinanceTick(void* thisPtr, void* edx) {
 
 
 // ============================================================================
-// DirectSoundCreate Proxy Forwarder (Loads 32-bit SysWOW64/System32 dsound.dll)
+// Crash Diagnostic Logger (Writes exact EIP & last active hook to fm07_crash.log)
 // ============================================================================
+static volatile const char* g_LastHookStage = "None";
+
+static LONG WINAPI Fm07CrashHandler(EXCEPTION_POINTERS* ep) {
+    if (ep && ep->ExceptionRecord) {
+        FILE* f = nullptr;
+        fopen_s(&f, "fm07_crash.log", "w");
+        if (f) {
+            fprintf(f, "Exception Code : 0x%08lX\n", ep->ExceptionRecord->ExceptionCode);
+            fprintf(f, "Crash EIP      : 0x%08lX\n", reinterpret_cast<uintptr_t>(ep->ExceptionRecord->ExceptionAddress));
+            fprintf(f, "Last Hook Stage: %s\n", g_LastHookStage ? g_LastHookStage : "Unknown");
+            if (ep->ExceptionRecord->NumberParameters >= 2) {
+                fprintf(f, "Access Type    : %s at 0x%08lX\n",
+                    ep->ExceptionRecord->ExceptionInformation[0] == 1 ? "WRITE" : "READ",
+                    static_cast<uintptr_t>(ep->ExceptionRecord->ExceptionInformation[1]));
+            }
+            fclose(f);
+        }
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
 extern "C" __declspec(dllexport) HRESULT WINAPI DirectSoundCreate(
     const void* pcGuidDevice,
     void** ppDS,
@@ -618,6 +641,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
     (void)reserved;
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(hModule);
+        SetUnhandledExceptionFilter(Fm07CrashHandler);
 
         if (MH_Initialize() == MH_OK) {
             MH_CreateHook(
