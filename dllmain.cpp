@@ -446,78 +446,51 @@ static void WriteDebugLine(const char* fmt, ...) {
     }
 }
 
+template <typename T>
+static T* ResolveVirtualBase(void* outer) {
+    if (!IsReadablePtr(outer, 8)) return nullptr;
+    int32_t* vbptr = *reinterpret_cast<int32_t**>(reinterpret_cast<uint8_t*>(outer) + 4);
+    if (!IsReadablePtr(vbptr, 8)) return nullptr;
+    int32_t vbOffset = vbptr[1];
+    if (vbOffset <= 0 || vbOffset > 0x1000) return nullptr;
+    uint8_t* basePtr = reinterpret_cast<uint8_t*>(outer) + 4 + vbOffset;
+    if (!IsReadablePtr(basePtr, sizeof(T))) return nullptr;
+    return reinterpret_cast<T*>(basePtr);
+}
+
 static void RecalculateLeagueReputations(int16_t currentYear) {
     // 1. Ensure database is initialized (0x0183FFEC == 1) and pointers are valid
     if (*reinterpret_cast<uint8_t*>(ADDR_DB_INITIALIZED) == 0) return;
 
     uintptr_t clubTable = *reinterpret_cast<uintptr_t*>(ADDR_G_DATABASE + 0x10);
     uintptr_t compTable = *reinterpret_cast<uintptr_t*>(ADDR_G_DATABASE + 0x14);
-        if (!IsReadablePtr(reinterpret_cast<void*>(clubTable), 8) ||
+    if (!IsReadablePtr(reinterpret_cast<void*>(clubTable), 8) ||
         !IsReadablePtr(reinterpret_cast<void*>(compTable), 8)) {
         WriteDebugLine("[DIAG] Invalid clubTable (0x%08X) or compTable (0x%08X)\n", clubTable, compTable);
         return;
-     }
+    }
 
     uintptr_t clubArray = *reinterpret_cast<uintptr_t*>(clubTable + 0x04);
     uintptr_t compArray = *reinterpret_cast<uintptr_t*>(compTable + 0x04);
     if (!IsReadablePtr(reinterpret_cast<void*>(clubArray), 12) ||
         !IsReadablePtr(reinterpret_cast<void*>(compArray), 12)) return;
 
-    CLUB** clubs   = *reinterpret_cast<CLUB***>(clubArray + 0x04);
-    int    clubCnt = *reinterpret_cast<int*>(clubArray + 0x08);
-    COMP** comps   = *reinterpret_cast<COMP***>(compArray + 0x04);
-    int    compCnt = *reinterpret_cast<int*>(compArray + 0x08);
-    if (!IsReadablePtr(clubs, 4) || !IsReadablePtr(comps, 4) || clubCnt <= 0 || compCnt <= 0) return;
-    
-    std::unordered_set<void*> validComps;
-    for (int i = 0; i < compCnt; ++i) {
-        if (IsReadablePtr(comps[i], 0x7C)) validComps.insert(comps[i]);
-    }
+    void** rawClubs = *reinterpret_cast<void***>(clubArray + 0x04);
+    int    clubCnt  = *reinterpret_cast<int*>(clubArray + 0x08);
+    void** rawComps = *reinterpret_cast<void***>(compArray + 0x04);
+    int    compCnt  = *reinterpret_cast<int*>(compArray + 0x08);
+    if (!IsReadablePtr(rawClubs, 4) || !IsReadablePtr(rawComps, 4) || clubCnt <= 0 || compCnt <= 0) return;
 
-    static std::string diagPath = GetGameFolderLogPath("fm07_reputation.log");
-    FILE* df = nullptr;
-    fopen_s(&df, diagPath.c_str(), "a");
-    if (df) {
-        fprintf(df, "=== Offset Scan (validComps=%zu) ===\n", validComps.size());
-        for (int off = 0x18; off <= 0x18C; off += 4) {
-            int hits = 0;
-            for (int i = 0; i < std::min(clubCnt, 200); ++i) {
-                if (!IsReadablePtr(clubs[i], 0x190)) continue;
-                void* candidate = *reinterpret_cast<void**>(reinterpret_cast<uint8_t*>(clubs[i]) + off);
-                if (validComps.count(candidate)) ++hits;
-            }
-            if (hits > 10) {
-                fprintf(df, "  [CLUB + 0x%03X] matches COMP* (%d/200 clubs)\n", off, hits);
-            }
-        }
-        for (int i = 0; i < std::min(compCnt, 5); ++i) {
-            COMP* cp = comps[i];
-            if (!IsReadablePtr(cp, 0x7C)) continue;
-            fprintf(df, "  [COMP %d] name24='%s' | name2C='%s' | shorts:",
-                i,
-                GetSIStringUTF8(cp->name).c_str(),
-                GetSIStringUTF8(*reinterpret_cast<SI_String*>(reinterpret_cast<uint8_t*>(cp) + 0x2C)).c_str()
-            );
-            for (int off = 0x50; off <= 0x7A; off += 2) {
-                int16_t val = *reinterpret_cast<int16_t*>(reinterpret_cast<uint8_t*>(cp) + off);
-                if (val >= 500 && val <= 10000) fprintf(df, " +0x%02X=%d", off, val);
-            }
-            fprintf(df, "\n");
-        }
-        fclose(df);
-    }
-
-
-        // 2. Group club reputations & latest European coefficient points by root COMP* pointer
+    // 2. Group club reputations & latest European coefficient points by root COMP* base pointer
     std::unordered_map<COMP*, std::vector<int>> leagueClubReps;
     std::unordered_map<COMP*, double>           leagueUefaSum;
     std::unordered_map<COMP*, int>              leagueEuroClubs;
-    
-    int validDivCount = 0;
+
     for (int i = 0; i < clubCnt; ++i) {
-        CLUB* c = clubs[i];
+        CLUB* c = ResolveVirtualBase<CLUB>(rawClubs[i]);
+        if (!c) c = reinterpret_cast<CLUB*>(rawClubs[i]);
         if (!IsReadablePtr(c, 0xF0) || !IsReadablePtr(c->division, sizeof(COMP))) continue;
-        ++validDivCount;
+
         COMP* targetComp = c->division;
         if (targetComp->parent_comp != nullptr && IsReadablePtr(targetComp->parent_comp, sizeof(COMP))) {
             targetComp = targetComp->parent_comp;
@@ -539,33 +512,13 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
 
     if (logFile) {
         fprintf(logFile, "=== Season Rollover %d (June 25) ===\n", currentYear);
-        fprintf(logFile, "[DIAG] clubCnt=%d | compCnt=%d | validDivCount=%d | mappedLeagues=%zu\n",
-            clubCnt, compCnt, validDivCount, leagueClubReps.size());
     }
-        if (logFile) {
-        int diagShown = 0;
-        for (const auto& kv : leagueClubReps) {
-            COMP* cPtr = kv.first;
-            if (!IsReadablePtr(cPtr, sizeof(COMP)) || kv.second.empty()) continue;
-            std::string cName = GetSIStringUTF8(cPtr->name);
-            fprintf(logFile, "  [SAMPLE] %s | clubs=%zu | topClubRep=%d | parent_comp=0x%p | rep@6C=%d | rep@6A=%d | rep@6E=%d\n",
-                cName.c_str(),
-                kv.second.size(),
-                kv.second[0],
-                cPtr->parent_comp,
-                cPtr->reputation,
-                *reinterpret_cast<int16_t*>(reinterpret_cast<uint8_t*>(cPtr) + 0x6A),
-                *reinterpret_cast<int16_t*>(reinterpret_cast<uint8_t*>(cPtr) + 0x6E)
-            );
-            if (++diagShown >= 3) break;
-        }
-    }
-
 
     // 3. Recalculate reputation for each root domestic league + European overachievement bonus
     int updatedCount = 0;
     for (int i = 0; i < compCnt; ++i) {
-        COMP* comp = comps[i];
+        COMP* comp = ResolveVirtualBase<COMP>(rawComps[i]);
+        if (!comp) comp = reinterpret_cast<COMP*>(rawComps[i]);
         if (!IsReadablePtr(comp, sizeof(COMP)) || comp->parent_comp != nullptr) continue;
 
         auto it = leagueClubReps.find(comp);
@@ -588,8 +541,8 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
             totalWeight += w;
         }
 
-        double targetRep = weightedSum / totalWeight;
-        int    oldRep    = comp->reputation;
+        double targetRep  = weightedSum / totalWeight;
+        int    oldRep     = comp->reputation;
         double updatedRep = static_cast<double>(oldRep) + (targetRep - static_cast<double>(oldRep)) * 0.15;
 
         int euroBonus = 0;
@@ -612,14 +565,14 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
             comp->reputation = static_cast<int16_t>(finalRep);
             ++updatedCount;
 
-            // 4. Sync Nation Reputation (safe 0x44-byte base NATION struct only — no out-of-bounds +0x1AC read!)
+            // 4. Sync Nation Reputation (safe 0x44-byte base NATION struct)
             int oldNationRep = 0;
             int newNationRep = 0;
             if (comp->division_level == 1 && IsReadablePtr(comp->nation, sizeof(NATION))) {
                 NATION* nat = comp->nation;
                 if (nat->reputation > 0 && nat->reputation <= 10000) {
                     oldNationRep = nat->reputation;
-                    double targetNat = static_cast<double>(finalRep);
+                    double targetNat  = static_cast<double>(finalRep);
                     double updatedNat = static_cast<double>(oldNationRep) + (targetNat - static_cast<double>(oldNationRep)) * 0.10;
                     newNationRep = static_cast<int>(updatedNat + 0.5);
                     if (newNationRep < 100)   newNationRep = 100;
@@ -667,7 +620,8 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
 
     // 5. Propagate updated parent league reputation down to all child stages/groups
     for (int i = 0; i < compCnt; ++i) {
-        COMP* comp = comps[i];
+        COMP* comp = ResolveVirtualBase<COMP>(rawComps[i]);
+        if (!comp) comp = reinterpret_cast<COMP*>(rawComps[i]);
         if (IsReadablePtr(comp, sizeof(COMP)) && comp->parent_comp != nullptr && IsReadablePtr(comp->parent_comp, sizeof(COMP))) {
             comp->reputation = comp->parent_comp->reputation;
         }
