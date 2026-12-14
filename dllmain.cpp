@@ -499,10 +499,6 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
         if (c->reputation > 0 && c->reputation <= 10000) {
             leagueClubReps[targetComp].push_back(c->reputation);
         }
-        static float GetClubLatestUefaCoeff(const CLUB* club) {
-        if (!IsReadablePtr(club, 0x199) || !club->uefa_coeff_list || club->uefa_coeff_cnt == 0 || club->uefa_coeff_cnt > 5) {
-            return 0.0f;
-        }
     }
 
     static std::string repLogPath = GetGameFolderLogPath("fm07_reputation.log");
