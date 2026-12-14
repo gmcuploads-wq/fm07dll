@@ -476,22 +476,25 @@ static int16_t Native_GetClubReputation(void* outerClub) {
 }
 
 static NATION* Native_GetCompNation(void* outerComp, COMP* baseComp) {
-    if (IsReadablePtr(baseComp->nation, 0x20) &&
-        baseComp->nation->reputation >= 1 && baseComp->nation->reputation <= 10000 &&
-        baseComp->nation->youth_rating >= 1 && baseComp->nation->youth_rating <= 200) {
-        return baseComp->nation;
-    }
-    if (!IsReadablePtr(outerComp, 0x120)) return nullptr;
-    for (int off = 0x80; off <= 0x118; off += 4) {
+    auto isValidNation = [](NATION* cand) -> bool {
+        return IsReadablePtr(cand, 0x20) &&
+               cand->uid > 0 && cand->uid < 10000000 &&
+               cand->reputation >= 500 && cand->reputation <= 10000 &&
+               cand->youth_rating >= 15 && cand->youth_rating <= 200;
+    };
+
+    if (isValidNation(baseComp->nation)) return baseComp->nation;
+    if (!IsReadablePtr(outerComp, 0x160)) return nullptr;
+
+    for (int off = 0x10; off <= 0x158; off += 4) {
         NATION* cand = *reinterpret_cast<NATION**>(reinterpret_cast<uint8_t*>(outerComp) + off);
-        if (IsReadablePtr(cand, 0x20) &&
-            cand->reputation >= 500 && cand->reputation <= 10000 &&
-            cand->youth_rating >= 15 && cand->youth_rating <= 200) {
+        if (isValidNation(cand)) {
             return cand;
         }
     }
     return nullptr;
 }
+
 
 static COMP* ResolveCompBase(void* outer) {
     if (!IsReadablePtr(outer, 0x112)) return nullptr;
@@ -599,6 +602,7 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
     }
 
     // 2. Recalculate reputation for real domestic leagues (6..32 clubs)
+    std::unordered_set<NATION*> updatedNations;
     int updatedCount = 0;
     for (auto& kv : leagueClubReps) {
         COMP* comp = kv.first;
@@ -651,51 +655,45 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
 
             void* outerDiv  = compToOuter[comp];
             int32_t realUid = Native_GetCompUID(outerDiv);
-            int8_t divLevel = IsReadablePtr(outerDiv, 0xE5)
+            int8_t divLevel = IsReadablePtr(outerDiv, 0xE6)
                 ? *reinterpret_cast<int8_t*>(reinterpret_cast<uint8_t*>(outerDiv) + 0xE4)
                 : comp->division_level;
 
-            // Sync Nation Reputation (+0x1C) & Dynamic Youth Rating (+0x1E) for top-flight leagues
+            // Sync Nation Reputation (+0x1C) & Dynamic Youth Rating (+0x1E) once per nation per season
             int oldNationRep = 0;
             int newNationRep = 0;
             int oldYouth     = 0;
             int newYouth     = 0;
 
-            NATION* nat = (divLevel == 1) ? Native_GetCompNation(outerDiv, comp) : nullptr;
-            if (nat != nullptr) {
-
+            NATION* nat = (divLevel == 1 || oldRep >= 6000) ? Native_GetCompNation(outerDiv, comp) : nullptr;
+            if (nat != nullptr && updatedNations.insert(nat).second) {
                 // 1. Sync Nation Reputation (100..10000, 10% annual shift)
-                if (nat->reputation > 0 && nat->reputation <= 10000) {
-                    oldNationRep = nat->reputation;
-                    double targetNat  = static_cast<double>(finalRep);
-                    double updatedNat = static_cast<double>(oldNationRep) + (targetNat - static_cast<double>(oldNationRep)) * 0.10;
-                    newNationRep = static_cast<int>(updatedNat + 0.5);
-                    if (newNationRep < 100)   newNationRep = 100;
-                    if (newNationRep > 10000) newNationRep = 10000;
-                    nat->reputation = static_cast<int16_t>(newNationRep);
-                }
+                oldNationRep = nat->reputation;
+                double targetNat  = static_cast<double>(finalRep);
+                double updatedNat = static_cast<double>(oldNationRep) + (targetNat - static_cast<double>(oldNationRep)) * 0.10;
+                newNationRep = static_cast<int>(updatedNat + 0.5);
+                if (newNationRep < 100)   newNationRep = 100;
+                if (newNationRep > 10000) newNationRep = 10000;
+                nat->reputation = static_cast<int16_t>(newNationRep);
 
                 // 2. Dynamic Youth Rating (NATION + 0x1E, 15..165 scale, max +/- 2 per season)
-                if (nat->youth_rating > 0 && nat->youth_rating <= 200) {
-                    oldYouth = nat->youth_rating;
-                    double targetYouth = 25.0 + (static_cast<double>(finalRep) / 10000.0) * 140.0;
-                    double delta = (targetYouth - static_cast<double>(oldYouth)) * 0.06;
-                    if (delta > 2.0)  delta = 2.0;
-                    if (delta < -2.0) delta = -2.0;
+                oldYouth = nat->youth_rating;
+                double targetYouth = 25.0 + (static_cast<double>(finalRep) / 10000.0) * 140.0;
+                double delta = (targetYouth - static_cast<double>(oldYouth)) * 0.06;
+                if (delta > 2.0)  delta = 2.0;
+                if (delta < -2.0) delta = -2.0;
 
-                    int step = (delta >= 0.0)
-                        ? static_cast<int>(delta + 0.5)
-                        : static_cast<int>(delta - 0.5);
+                int step = (delta >= 0.0)
+                    ? static_cast<int>(delta + 0.5)
+                    : static_cast<int>(delta - 0.5);
 
-                    // Ensure at least +/- 1 step when gap is >= 8 points
-                    if (step == 0 && (targetYouth - static_cast<double>(oldYouth)) >= 8.0)  step = 1;
-                    if (step == 0 && (targetYouth - static_cast<double>(oldYouth)) <= -8.0) step = -1;
+                if (step == 0 && (targetYouth - static_cast<double>(oldYouth)) >= 8.0)  step = 1;
+                if (step == 0 && (targetYouth - static_cast<double>(oldYouth)) <= -8.0) step = -1;
 
-                    newYouth = oldYouth + step;
-                    if (newYouth < 15)  newYouth = 15;
-                    if (newYouth > 165) newYouth = 165;
-                    nat->youth_rating = static_cast<int16_t>(newYouth);
-                }
+                newYouth = oldYouth + step;
+                if (newYouth < 15)  newYouth = 15;
+                if (newYouth > 165) newYouth = 165;
+                nat->youth_rating = static_cast<int16_t>(newYouth);
             }
 
             if (logFile) {
