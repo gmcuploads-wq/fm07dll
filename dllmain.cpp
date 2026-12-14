@@ -502,6 +502,25 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
         fprintf(logFile, "[DIAG] clubCnt=%d | compCnt=%d | validDivCount=%d | mappedLeagues=%zu\n",
             clubCnt, compCnt, validDivCount, leagueClubReps.size());
     }
+        if (logFile) {
+        int diagShown = 0;
+        for (const auto& kv : leagueClubReps) {
+            COMP* cPtr = kv.first;
+            if (!IsReadablePtr(cPtr, sizeof(COMP)) || kv.second.empty()) continue;
+            std::string cName = GetSIStringUTF8(cPtr->name);
+            fprintf(logFile, "  [SAMPLE] %s | clubs=%zu | topClubRep=%d | parent_comp=0x%p | rep@6C=%d | rep@6A=%d | rep@6E=%d\n",
+                cName.c_str(),
+                kv.second.size(),
+                kv.second[0],
+                cPtr->parent_comp,
+                cPtr->reputation,
+                *reinterpret_cast<int16_t*>(reinterpret_cast<uint8_t*>(cPtr) + 0x6A),
+                *reinterpret_cast<int16_t*>(reinterpret_cast<uint8_t*>(cPtr) + 0x6E)
+            );
+            if (++diagShown >= 3) break;
+        }
+    }
+
 
     // 3. Recalculate reputation for each root domestic league + European overachievement bonus
     int updatedCount = 0;
