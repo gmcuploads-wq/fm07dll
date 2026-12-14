@@ -194,7 +194,7 @@ FinanceTick_t     Original_FinanceTick     = nullptr;
 // ============================================================================
 // Hook 1: FUN_00e1b030 -> Fast Multi-Threaded Zstandard Stream Compression
 // ============================================================================
-_LastHookStage = "Hooked_WriteCompressed";
+static volatile const char* g_LastHookStage = "None";
 uint32_t __fastcall Hooked_WriteCompressed(
     SI_CompressorContext* thisPtr,
     void* /*edx*/,
@@ -285,13 +285,13 @@ uint32_t __fastcall Hooked_WriteCompressed(
 // ============================================================================
 // Hook 2: FUN_00e1b240 -> Zstandard Stream Decompression (with Zlib Fallback)
 // ============================================================================
-g_LastHookStage = "Hooked_ReadCompressed";
 bool __fastcall Hooked_ReadCompressed(
     SI_CompressorContext* thisPtr,
     void* /*edx*/,
     SI_Stream* srcStream,
     SI_Stream* dstStream)
 {
+    g_LastHookStage = "Hooked_ReadCompressed";
     if (thisPtr->isCompressed == 0) {
         return Original_ReadCompressed(thisPtr, srcStream, dstStream);
     }
@@ -581,8 +581,9 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
     }
 }
 
-g_LastHookStage = "Hooked_FinanceTick";
 void __fastcall Hooked_FinanceTick(void* thisPtr, void* edx) {
+    g_LastHookStage = "Hooked_FinanceTick";
+    
     Original_FinanceTick(thisPtr, edx);
 
     // Do not run during initial database load or new-game competition setup
@@ -603,7 +604,6 @@ void __fastcall Hooked_FinanceTick(void* thisPtr, void* edx) {
 // ============================================================================
 // Crash Diagnostic Logger (Writes exact EIP & last active hook to fm07_crash.log)
 // ============================================================================
-static volatile const char* g_LastHookStage = "None";
 
 static LONG WINAPI Fm07CrashHandler(EXCEPTION_POINTERS* ep) {
     if (ep && ep->ExceptionRecord) {
