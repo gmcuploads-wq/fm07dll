@@ -4,7 +4,7 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install x86 MinHook and Zstd via vcpkg
         run: vcpkg install minhook:x86-windows-static zstd:x86-windows-static
@@ -19,7 +19,7 @@ jobs:
         run: cl /O2 /MT /LD /EHsc dllmain.cpp /I "C:\vcpkg\installed\x86-windows-static\include" /link "C:\vcpkg\installed\x86-windows-static\lib\*.lib" /OUT:dsound.dll
 
       - name: Upload compiled dsound.dll
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fm2007-zstd-dll
           path: dsound.dll
