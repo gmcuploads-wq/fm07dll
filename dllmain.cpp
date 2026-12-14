@@ -525,6 +525,27 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
     int    compCnt  = *reinterpret_cast<int*>(compArray + 0x08);
     if (!IsReadablePtr(rawClubs, 4) || !IsReadablePtr(rawComps, 4) || clubCnt <= 0 || compCnt <= 0) return;
 
+        for (int i = 0; i < clubCnt; ++i) {
+        void* d = Native_GetClubDivision(rawClubs[i]);
+        if (IsReadablePtr(d, 0x100)) {
+            int32_t* vb = *reinterpret_cast<int32_t**>(reinterpret_cast<uint8_t*>(d) + 4);
+            WriteDebugLine("[DIV DUMP] outerDiv=0x%p | vbptr=0x%p | vb[0..3]=%d,%d,%d,%d\n",
+                d, vb,
+                IsReadablePtr(vb, 16) ? vb[0] : -1,
+                IsReadablePtr(vb, 16) ? vb[1] : -1,
+                IsReadablePtr(vb, 16) ? vb[2] : -1,
+                IsReadablePtr(vb, 16) ? vb[3] : -1);
+            for (int off = 0x00; off <= 0x180; off += 2) {
+                if (!IsReadablePtr(reinterpret_cast<uint8_t*>(d) + off, 2)) break;
+                int16_t v = *reinterpret_cast<int16_t*>(reinterpret_cast<uint8_t*>(d) + off);
+                if (v >= 1000 && v <= 9999) {
+                    WriteDebugLine("  +0x%03X = %d\n", off, v);
+                }
+            }
+            break;
+        }
+    }
+
     // 1. Group club reputations & UEFA coefficient points directly by outerDiv (COMP*)
        // Change map types right above the loop to COMP*:
     std::unordered_map<COMP*, std::vector<int>> leagueClubReps;
