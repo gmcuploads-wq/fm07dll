@@ -378,17 +378,27 @@ static std::string GetSIStringUTF8(const SI_String& str) {
     return result;
 }
 
+constexpr uintptr_t ADDR_DB_INITIALIZED   = 0x0183FFEC; // uint8_t (1 when DB is fully loaded)
+
+static bool IsReadablePtr(const void* ptr, size_t bytes = 4) {
+    if (!ptr || reinterpret_cast<uintptr_t>(ptr) < 0x10000) return false;
+    return !IsBadReadPtr(ptr, bytes);
+}
+
 static float GetClubLatestUefaCoeff(const CLUB* club) {
-    if (!club || !club->uefa_coeff_list || club->uefa_coeff_cnt == 0) {
+    if (!IsReadablePtr(club, sizeof(CLUB)) || !club->uefa_coeff_list || club->uefa_coeff_cnt == 0 || club->uefa_coeff_cnt > 5) {
         return 0.0f;
     }
+    if (!IsReadablePtr(club->uefa_coeff_list, 4)) return 0.0f;
     void** vtable = *reinterpret_cast<void***>(club->uefa_coeff_list);
-    if (!vtable) return 0.0f;
+    if (!IsReadablePtr(vtable, 0x30)) return 0.0f;
 
     using GetCoeffFn = float*(__thiscall*)(void*, int);
     auto fn = reinterpret_cast<GetCoeffFn>(vtable[0x2C / 4]);
+    if (!IsReadablePtr(reinterpret_cast<const void*>(fn), 4)) return 0.0f;
+
     float* latestPtr = fn(club->uefa_coeff_list, 0);
-    if (!latestPtr) return 0.0f;
+    if (!IsReadablePtr(latestPtr, sizeof(float))) return 0.0f;
 
     float pts = *latestPtr;
     if (pts < 0.0f || pts > 100.0f) return 0.0f;
@@ -396,31 +406,36 @@ static float GetClubLatestUefaCoeff(const CLUB* club) {
 }
 
 static void RecalculateLeagueReputations(int16_t currentYear) {
-    uintptr_t clubTable = *(uintptr_t*)(ADDR_G_DATABASE + 0x10);
-    uintptr_t compTable = *(uintptr_t*)(ADDR_G_DATABASE + 0x14);
-    if (!clubTable || !compTable) return;
+    // 1. Ensure database is initialized (0x0183FFEC == 1) and pointers are valid
+    if (*reinterpret_cast<uint8_t*>(ADDR_DB_INITIALIZED) == 0) return;
 
-    uintptr_t clubArray = *(uintptr_t*)(clubTable + 0x04);
-    uintptr_t compArray = *(uintptr_t*)(compTable + 0x04);
-    if (!clubArray || !compArray) return;
+    uintptr_t clubTable = *reinterpret_cast<uintptr_t*>(ADDR_G_DATABASE + 0x10);
+    uintptr_t compTable = *reinterpret_cast<uintptr_t*>(ADDR_G_DATABASE + 0x14);
+    if (!IsReadablePtr(reinterpret_cast<void*>(clubTable), 8) ||
+        !IsReadablePtr(reinterpret_cast<void*>(compTable), 8)) return;
 
-    CLUB** clubs   = *(CLUB***)(clubArray + 0x04);
-    int    clubCnt = *(int*)(clubArray + 0x08);
-    COMP** comps   = *(COMP***)(compArray + 0x04);
-    int    compCnt = *(int*)(compArray + 0x08);
-    if (!clubs || !comps || clubCnt <= 0 || compCnt <= 0) return;
+    uintptr_t clubArray = *reinterpret_cast<uintptr_t*>(clubTable + 0x04);
+    uintptr_t compArray = *reinterpret_cast<uintptr_t*>(compTable + 0x04);
+    if (!IsReadablePtr(reinterpret_cast<void*>(clubArray), 12) ||
+        !IsReadablePtr(reinterpret_cast<void*>(compArray), 12)) return;
 
-    // 1. Group club reputations & latest European coefficient points into root leagues
+    CLUB** clubs   = *reinterpret_cast<CLUB***>(clubArray + 0x04);
+    int    clubCnt = *reinterpret_cast<int*>(clubArray + 0x08);
+    COMP** comps   = *reinterpret_cast<COMP***>(compArray + 0x04);
+    int    compCnt = *reinterpret_cast<int*>(compArray + 0x08);
+    if (!IsReadablePtr(clubs, 4) || !IsReadablePtr(comps, 4) || clubCnt <= 0 || compCnt <= 0) return;
+
+    // 2. Group club reputations & latest European coefficient points into root leagues
     std::vector<std::vector<int>> leagueClubReps(compCnt);
     std::vector<double>           leagueUefaSum(compCnt, 0.0);
     std::vector<int>              leagueEuroClubs(compCnt, 0);
 
     for (int i = 0; i < clubCnt; ++i) {
         CLUB* c = clubs[i];
-        if (!c || !c->division) continue;
+        if (!IsReadablePtr(c, 0xF0) || !IsReadablePtr(c->division, sizeof(COMP))) continue;
 
         COMP* targetComp = c->division;
-        if (targetComp->parent_comp != nullptr) {
+        if (targetComp->parent_comp != nullptr && IsReadablePtr(targetComp->parent_comp, sizeof(COMP))) {
             targetComp = targetComp->parent_comp;
         }
 
@@ -443,13 +458,13 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
         fprintf(logFile, "=== Season Rollover %d (June 25) ===\n", currentYear);
     }
 
-    // 2. Recalculate reputation for each root domestic league + European overachievement bonus
+    // 3. Recalculate reputation for each root domestic league + European overachievement bonus
     int updatedCount = 0;
     for (int i = 0; i < compCnt; ++i) {
         COMP* comp = comps[i];
         std::vector<int>& reps = leagueClubReps[i];
         int count = static_cast<int>(reps.size());
-        if (!comp || comp->parent_comp != nullptr || count < 4) continue;
+        if (!IsReadablePtr(comp, sizeof(COMP)) || comp->parent_comp != nullptr || count < 4) continue;
 
         std::sort(reps.begin(), reps.end(), std::greater<int>());
 
@@ -466,11 +481,8 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
 
         double targetRep = weightedSum / totalWeight;
         int    oldRep    = comp->reputation;
-
-        // Smooth 15% annual shift toward weighted club average
         double updatedRep = static_cast<double>(oldRep) + (targetRep - static_cast<double>(oldRep)) * 0.15;
 
-        // European Overachievement Bonus (based on average UEFA season points earned by participating clubs)
         int euroBonus = 0;
         if (leagueEuroClubs[i] > 0) {
             double avgUefaPts = leagueUefaSum[i] / static_cast<double>(leagueEuroClubs[i]);
@@ -490,10 +502,10 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
             comp->reputation = static_cast<int16_t>(finalRep);
             ++updatedCount;
 
-            // 3. If this is the nation's top flight (division_level == 1), sync Nation Reputation & Economic Multiplier
+            // 4. Sync Nation Reputation (safe 0x44-byte base NATION struct only — no out-of-bounds +0x1AC read!)
             int oldNationRep = 0;
             int newNationRep = 0;
-            if (comp->division_level == 1 && comp->nation != nullptr) {
+            if (comp->division_level == 1 && IsReadablePtr(comp->nation, sizeof(NATION))) {
                 NATION* nat = comp->nation;
                 if (nat->reputation > 0 && nat->reputation <= 10000) {
                     oldNationRep = nat->reputation;
@@ -503,16 +515,6 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
                     if (newNationRep < 100)   newNationRep = 100;
                     if (newNationRep > 10000) newNationRep = 10000;
                     nat->reputation = static_cast<int16_t>(newNationRep);
-
-                    // Scale NATION's economic factor (+0x1AC float, 0.25..1.0) so TV & sponsorship deals rise too
-                    float* econFactor = reinterpret_cast<float*>(reinterpret_cast<uint8_t*>(nat) + 0x1AC);
-                    if (*econFactor >= 0.20f && *econFactor <= 1.05f) {
-                        float targetEcon = 0.25f + (static_cast<float>(newNationRep) / 10000.0f) * 0.75f;
-                        if (targetEcon > *econFactor) {
-                            *econFactor = *econFactor + (targetEcon - *econFactor) * 0.15f;
-                            if (*econFactor > 1.0f) *econFactor = 1.0f;
-                        }
-                    }
                 }
             }
 
@@ -553,10 +555,10 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
         }
     }
 
-    // 4. Propagate updated parent league reputation down to all child stages/groups
+    // 5. Propagate updated parent league reputation down to all child stages/groups
     for (int i = 0; i < compCnt; ++i) {
         COMP* comp = comps[i];
-        if (comp && comp->parent_comp != nullptr) {
+        if (IsReadablePtr(comp, sizeof(COMP)) && comp->parent_comp != nullptr && IsReadablePtr(comp->parent_comp, sizeof(COMP))) {
             comp->reputation = comp->parent_comp->reputation;
         }
     }
@@ -564,6 +566,22 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
     if (logFile) {
         fprintf(logFile, "Total leagues updated: %d\n\n", updatedCount);
         fclose(logFile);
+    }
+}
+
+void __fastcall Hooked_FinanceTick(void* thisPtr, void* edx) {
+    Original_FinanceTick(thisPtr, edx);
+
+    // Do not run during initial new-game database creation (0x0183FFEC == 0)
+    if (*reinterpret_cast<uint8_t*>(ADDR_DB_INITIALIZED) == 0) return;
+
+    int16_t currentYear = *reinterpret_cast<int16_t*>(ADDR_CURRENT_YEAR);
+    int16_t dayOfYear   = *reinterpret_cast<int16_t*>(ADDR_DAY_OF_YEAR);
+
+    // Run once per season after the initial 2006/07 season (currentYear >= 2008) on June 25 (day 175)
+    if (dayOfYear == 175 && currentYear >= 2008 && currentYear != g_LastProcessedYear) {
+        g_LastProcessedYear = currentYear;
+        RecalculateLeagueReputations(currentYear);
     }
 }
 
