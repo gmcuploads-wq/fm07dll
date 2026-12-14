@@ -362,7 +362,6 @@ static std::string GetCompNameUTF8(const COMP* comp) {
     );
     return result;
 }
-static int16_t g_LastProcessedYear = -1;
 
 static void RecalculateLeagueReputations(int16_t currentYear) {
     uintptr_t clubTable = *(uintptr_t*)(ADDR_G_DATABASE + 0x10);
