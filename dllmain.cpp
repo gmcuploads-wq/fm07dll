@@ -2,6 +2,7 @@
 #define ZSTD_STATIC_LINKING_ONLY
 #define NOMINMAX
 #include <cstdio>
+#include <string>
 #include <windows.h>
 #include <cstdint>
 #include <cstring>
@@ -52,14 +53,24 @@ struct SI_Stream {
     void** writeVtable;     // +0x08: writeVtable[1] (+0x04) = Write(void* buf, int len)
 };
 
+struct SI_String {
+    void*          vtable;    // +0x00
+    const wchar_t* data;      // +0x04 (UTF-16 wide string buffer)
+    int32_t        length;    // +0x08
+    int32_t        capacity;  // +0x0C
+}; // 0x10 bytes
+
 struct COMP {
-    uint8_t  pad_00[0x18];
-    int32_t  uid;            // +0x18
-    uint8_t  pad_1c[0x50];
-    int16_t  reputation;     // +0x6C (1..10000)
-    int8_t   comp_type;      // +0x6F
-    int8_t   division_level; // +0x70
-    uint8_t  pad_71[0x0B];
+    uint8_t   pad_00[0x18];
+    int32_t   uid;            // +0x18
+    uint8_t   pad_1c[0x08];
+    SI_String name;           // +0x24 (Full competition name)
+    SI_String short_name;     // +0x34 (Short competition name)
+    uint8_t   pad_44[0x28];
+    int16_t   reputation;     // +0x6C (1..10000)
+    int8_t    comp_type;      // +0x6F
+    int8_t    division_level; // +0x70
+    uint8_t   pad_71[0x0B];
 }; // Total size: 0x7C
 
 struct CLUB {
@@ -327,7 +338,25 @@ return success;
 // Hook 3: FUN_0076b520 -> Annual Dynamic League Reputation Recalculation
 // ============================================================================
 static int16_t g_LastProcessedYear = -1;
+static std::string GetCompNameUTF8(const COMP* comp) {
+    if (!comp || !comp->name.data || comp->name.length <= 0 || comp->name.length > 256) {
+        return "Unknown Competition";
+    }
+    int utf8Len = WideCharToMultiByte(
+        CP_UTF8, 0,
+        comp->name.data, comp->name.length,
+        nullptr, 0, nullptr, nullptr
+    );
+    if (utf8Len <= 0) return "Unknown Competition";
 
+    std::string result(utf8Len, '\0');
+    WideCharToMultiByte(
+        CP_UTF8, 0,
+        comp->name.data, comp->name.length,
+        &result[0], utf8Len, nullptr, nullptr
+    );
+    return result;
+}
 static void RecalculateLeagueReputations(int16_t currentYear) {
     uintptr_t clubTable = *(uintptr_t*)(ADDR_G_DATABASE + 0x10);
     uintptr_t compTable = *(uintptr_t*)(ADDR_G_DATABASE + 0x14);
@@ -393,10 +422,12 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
             comp->reputation = static_cast<int16_t>(finalRep);
             ++updatedCount;
             if (logFile) {
+                std::string compName = GetCompNameUTF8(comp);
                 fprintf(
                     logFile,
-                    "  [Comp UID %4d | %2d clubs] %4d -> %4d (%+d) | 1-20 Scale: %.2f -> %.2f\n",
+                    "  [UID %4d | %-32s | %2d clubs] %4d -> %4d (%+d) | 1-20 Scale: %.2f -> %.2f\n",
                     comp->uid,
+                    compName.c_str(),
                     count,
                     oldRep,
                     finalRep,
