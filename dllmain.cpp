@@ -67,12 +67,17 @@ struct COMP {
     uint8_t   pad_1c[0x08];
     SI_String name;           // +0x24 (Full competition name)
     SI_String short_name;     // +0x34 (Short competition name)
-    uint8_t   pad_44[0x28];
+    uint8_t   pad_44[0x0C];
+    void*     nation;         // +0x50 (NATION* pointer)
+    void*     continent;      // +0x54 (CONTINENT* pointer)
+    COMP*     parent_comp;    // +0x58 (Parent COMP* if split/sub-division)
+    uint8_t   pad_5c[0x10];
     int16_t   reputation;     // +0x6C (1..10000)
     int8_t    comp_type;      // +0x6F
     int8_t    division_level; // +0x70
     uint8_t   pad_71[0x0B];
 }; // Total size: 0x7C
+#pragma pack(pop)
 
 struct CLUB {
     uint8_t  pad_00[0x18];
@@ -82,7 +87,6 @@ struct CLUB {
     uint8_t  pad_e0[0x0C];
     int16_t  reputation;     // +0xEC (1..10000)
 };
-#pragma pack(pop)
 
 // ============================================================================
 // Virtual Method Dispatch Helpers (Verified from Ghidra Vtable Offsets)
@@ -358,6 +362,8 @@ static std::string GetCompNameUTF8(const COMP* comp) {
     );
     return result;
 }
+static int16_t g_LastProcessedYear = -1;
+
 static void RecalculateLeagueReputations(int16_t currentYear) {
     uintptr_t clubTable = *(uintptr_t*)(ADDR_G_DATABASE + 0x10);
     uintptr_t compTable = *(uintptr_t*)(ADDR_G_DATABASE + 0x14);
@@ -373,12 +379,19 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
     int    compCnt = *(int*)(compArray + 0x08);
     if (!clubs || !comps || clubCnt <= 0 || compCnt <= 0) return;
 
+    // 1. Group club reputations into their root league (rolling child stages up to parent_comp)
     std::vector<std::vector<int>> leagueClubReps(compCnt);
     for (int i = 0; i < clubCnt; ++i) {
         CLUB* c = clubs[i];
         if (!c || !c->division) continue;
-        int compIdx = c->division->uid;
-        if (compIdx >= 0 && compIdx < compCnt && comps[compIdx] == c->division) {
+
+        COMP* targetComp = c->division;
+        if (targetComp->parent_comp != nullptr) {
+            targetComp = targetComp->parent_comp;
+        }
+
+        int compIdx = targetComp->uid;
+        if (compIdx >= 0 && compIdx < compCnt && comps[compIdx] == targetComp) {
             if (c->reputation > 0 && c->reputation <= 10000) {
                 leagueClubReps[compIdx].push_back(c->reputation);
             }
@@ -391,12 +404,13 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
         fprintf(logFile, "=== Season Rollover %d (June 25) ===\n", currentYear);
     }
 
+    // 2. Recalculate reputation for each root domestic league
     int updatedCount = 0;
     for (int i = 0; i < compCnt; ++i) {
         COMP* comp = comps[i];
         std::vector<int>& reps = leagueClubReps[i];
         int count = static_cast<int>(reps.size());
-        if (!comp || count < 4) continue;
+        if (!comp || comp->parent_comp != nullptr || count < 4) continue;
 
         std::sort(reps.begin(), reps.end(), std::greater<int>());
 
@@ -440,6 +454,14 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
         }
     }
 
+    // 3. Propagate updated parent league reputation down to all child stages/groups
+    for (int i = 0; i < compCnt; ++i) {
+        COMP* comp = comps[i];
+        if (comp && comp->parent_comp != nullptr) {
+            comp->reputation = comp->parent_comp->reputation;
+        }
+    }
+
     if (logFile) {
         fprintf(logFile, "Total leagues updated: %d\n\n", updatedCount);
         fclose(logFile);
@@ -452,12 +474,12 @@ void __fastcall Hooked_FinanceTick(void* thisPtr, void* edx) {
     int16_t currentYear = *(int16_t*)ADDR_CURRENT_YEAR;
     int16_t dayOfYear   = *(int16_t*)ADDR_DAY_OF_YEAR;
 
-    if (dayOfYear >= 175 && currentYear > 2006 && currentYear != g_LastProcessedYear) {
+    // Exact June 25 trigger (day 175) prevents post-reload double-triggering
+    if (dayOfYear == 175 && currentYear > 2006 && currentYear != g_LastProcessedYear) {
         g_LastProcessedYear = currentYear;
         RecalculateLeagueReputations(currentYear);
     }
 }
-
 
 // ============================================================================
 // DirectSoundCreate Proxy Forwarder (Loads 32-bit SysWOW64/System32 dsound.dll)
