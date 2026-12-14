@@ -326,105 +326,118 @@ return success;
 // Hook 3: FUN_0076b520 -> Annual Dynamic League Reputation Recalculation
 // ============================================================================
 static int16_t g_LastProcessedYear = -1;
-static void RecalculateLeagueReputations() {
-uintptr_t clubTable = reinterpret_cast<uintptr_t>(ADDR_G_DATABASE + 0x10);
-uintptr_t compTable = reinterpret_cast<uintptr_t>(ADDR_G_DATABASE + 0x14);
-if (!clubTable || !compTable) return;
-uintptr_t clubArray = reinterpret_cast<uintptr_t>(clubTable + 0x04);
-uintptr_t compArray = reinterpret_cast<uintptr_t>(compTable + 0x04);
-if (!clubArray || !compArray) return;
-CLUB** clubs   = reinterpret_cast<CLUB**>(clubArray + 0x04);
-int    clubCnt = reinterpret_cast<int>(clubArray + 0x08);
-COMP** comps   = reinterpret_cast<COMP**>(compArray + 0x04);
-int    compCnt = reinterpret_cast<int>(compArray + 0x08);
-if (!clubs || !comps || clubCnt <= 0 || compCnt <= 0) return;
-// Group active club reputations by their current division (COMP*)
-std::vector<std::vector> leagueClubReps(compCnt);
-for (int i = 0; i < clubCnt; ++i) {
-CLUB* c = clubs[i];
-if (!c || !c->division) continue;
-int compIdx = c->division->uid;
-if (compIdx >= 0 && compIdx < compCnt && comps[compIdx] == c->division) {
-if (c->reputation > 0 && c->reputation <= 10000) {
-leagueClubReps[compIdx].push_back(c->reputation);
+static void static void RecalculateLeagueReputations() {
+    uintptr_t clubTable = *(uintptr_t*)(ADDR_G_DATABASE + 0x10);
+    uintptr_t compTable = *(uintptr_t*)(ADDR_G_DATABASE + 0x14);
+    if (!clubTable || !compTable) return;
+
+    uintptr_t clubArray = *(uintptr_t*)(clubTable + 0x04);
+    uintptr_t compArray = *(uintptr_t*)(compTable + 0x04);
+    if (!clubArray || !compArray) return;
+
+    CLUB** clubs   = *(CLUB***)(clubArray + 0x04);
+    int    clubCnt = *(int*)(clubArray + 0x08);
+    COMP** comps   = *(COMP***)(compArray + 0x04);
+    int    compCnt = *(int*)(compArray + 0x08);
+    if (!clubs || !comps || clubCnt <= 0 || compCnt <= 0) return;
+
+    std::vector<std::vector<int>> leagueClubReps(compCnt);
+    for (int i = 0; i < clubCnt; ++i) {
+        CLUB* c = clubs[i];
+        if (!c || !c->division) continue;
+        int compIdx = c->division->uid;
+        if (compIdx >= 0 && compIdx < compCnt && comps[compIdx] == c->division) {
+            if (c->reputation > 0 && c->reputation <= 10000) {
+                leagueClubReps[compIdx].push_back(c->reputation);
+            }
+        }
+    }
+
+    for (int i = 0; i < compCnt; ++i) {
+        COMP* comp = comps[i];
+        std::vector<int>& reps = leagueClubReps[i];
+        int count = static_cast<int>(reps.size());
+        if (!comp || count < 4) continue;
+
+        std::sort(reps.begin(), reps.end(), std::greater<int>());
+
+        double weightedSum = 0.0;
+        double totalWeight = 0.0;
+        int topHalf = count / 2;
+        if (topHalf < 1) topHalf = 1;
+
+        for (int j = 0; j < count; ++j) {
+            double w = (j < topHalf) ? 1.5 : 1.0;
+            weightedSum += static_cast<double>(reps[j]) * w;
+            totalWeight += w;
+        }
+
+        double targetRep  = weightedSum / totalWeight;
+        double currentRep = static_cast<double>(comp->reputation);
+        double updatedRep = currentRep + (targetRep - currentRep) * 0.15;
+
+        int finalRep = static_cast<int>(updatedRep + 0.5);
+        if (finalRep < 100)   finalRep = 100;
+        if (finalRep > 10000) finalRep = 10000;
+
+        comp->reputation = static_cast<int16_t>(finalRep);
+    }
 }
-}
-}
-// Update each active domestic league's reputation gradually
-for (int i = 0; i < compCnt; ++i) {
-COMP* comp = comps[i];
-auto& reps = leagueClubReps[i];
-if (!comp || reps.size() < 4) continue;
-std::sort(reps.begin(), reps.end(), std::greater());
-double weightedSum = 0.0;
-double totalWeight = 0.0;
-size_t topHalf = std::max<size_t>(1, reps.size() / 2);
-for (size_t j = 0; j < reps.size(); ++j) {
-double w = (j < topHalf) ? 1.5 : 1.0;
-weightedSum += reps[j] * w;
-totalWeight += w;
-}
-double targetRep = weightedSum / totalWeight;
-double currentRep = static_cast(comp->reputation);
-// Smooth annual shift: move 15% toward the clubs' weighted average per season
-double updatedRep = currentRep + (targetRep - currentRep) * 0.15;
-int finalRep = static_cast(std::round(updatedRep));
-finalRep = std::max(100, std::min(10000, finalRep));
-comp->reputation = static_cast<int16_t>(finalRep);
-}
-}
+
 void __fastcall Hooked_FinanceTick(void* thisPtr, void* edx) {
-Original_FinanceTick(thisPtr, edx);
-int16_t currentYear = reinterpret_cast<int16_t>(ADDR_CURRENT_YEAR);
-int16_t dayOfYear   = reinterpret_cast<int16_t>(ADDR_DAY_OF_YEAR);
-// Run once per season around June 25 (day 175), after domestic seasons finish
-if (dayOfYear >= 175 && currentYear > 2006 && currentYear != g_LastProcessedYear) {
-g_LastProcessedYear = currentYear;
-RecalculateLeagueReputations();
+    Original_FinanceTick(thisPtr, edx);
+
+    int16_t currentYear = *(int16_t*)ADDR_CURRENT_YEAR;
+    int16_t dayOfYear   = *(int16_t*)ADDR_DAY_OF_YEAR;
+
+    if (dayOfYear >= 175 && currentYear > 2006 && currentYear != g_LastProcessedYear) {
+        g_LastProcessedYear = currentYear;
+        RecalculateLeagueReputations();
+    }
 }
-}
+
 // ============================================================================
 // DirectSoundCreate Proxy Forwarder (Loads 32-bit SysWOW64/System32 dsound.dll)
 // ============================================================================
 extern "C" __declspec(dllexport) HRESULT WINAPI DirectSoundCreate(
-const void* pcGuidDevice,
-void** ppDS,
-void* pUnkOuter)
+    const void* pcGuidDevice,
+    void** ppDS,
+    void* pUnkOuter)
 {
-static HMODULE realDsound = LoadLibraryW(L"C:\Windows\System32\dsound.dll");
-using DirectSoundCreate_t = HRESULT(WINAPI*)(const void*, void**, void*);
-static auto realFn = realDsound
-? reinterpret_cast<DirectSoundCreate_t>(GetProcAddress(realDsound, "DirectSoundCreate"))
-: nullptr;
-return realFn ? realFn(pcGuidDevice, ppDS, pUnkOuter) : E_FAIL;
+    static HMODULE realDsound = LoadLibraryW(LR"(C:\Windows\System32\dsound.dll)");
+    using DirectSoundCreate_t = HRESULT(WINAPI*)(const void*, void**, void*);
+    static auto realFn = realDsound
+        ? reinterpret_cast<DirectSoundCreate_t>(GetProcAddress(realDsound, "DirectSoundCreate"))
+        : nullptr;
+    return realFn ? realFn(pcGuidDevice, ppDS, pUnkOuter) : E_FAIL;
 }
-// ============================================================================
-// DLL Entry Point
-// ============================================================================
-BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID /reserved/) {
-if (reason == DLL_PROCESS_ATTACH) {
-DisableThreadLibraryCalls(hModule);
-if (MH_Initialize() == MH_OK) {
-MH_CreateHook(
-reinterpret_cast(ADDR_WRITE_COMPRESSED),
-reinterpret_cast(&Hooked_WriteCompressed),
-reinterpret_cast<LPVOID*>(&Original_WriteCompressed)
-);
-MH_CreateHook(
-reinterpret_cast(ADDR_READ_COMPRESSED),
-reinterpret_cast(&Hooked_ReadCompressed),
-reinterpret_cast<LPVOID*>(&Original_ReadCompressed)
-);
-MH_CreateHook(
-reinterpret_cast(ADDR_FINANCE_TICK),
-reinterpret_cast(&Hooked_FinanceTick),
-reinterpret_cast<LPVOID*>(&Original_FinanceTick)
-);
-MH_EnableHook(MH_ALL_HOOKS);
-}
-} else if (reason == DLL_PROCESS_DETACH) {
-MH_DisableHook(MH_ALL_HOOKS);
-MH_Uninitialize();
-}
-return TRUE;
+
+BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
+    (void)reserved;
+    if (reason == DLL_PROCESS_ATTACH) {
+        DisableThreadLibraryCalls(hModule);
+
+        if (MH_Initialize() == MH_OK) {
+            MH_CreateHook(
+                reinterpret_cast<LPVOID>(ADDR_WRITE_COMPRESSED),
+                reinterpret_cast<LPVOID>(&Hooked_WriteCompressed),
+                reinterpret_cast<LPVOID*>(&Original_WriteCompressed)
+            );
+            MH_CreateHook(
+                reinterpret_cast<LPVOID>(ADDR_READ_COMPRESSED),
+                reinterpret_cast<LPVOID>(&Hooked_ReadCompressed),
+                reinterpret_cast<LPVOID*>(&Original_ReadCompressed)
+            );
+            MH_CreateHook(
+                reinterpret_cast<LPVOID>(ADDR_FINANCE_TICK),
+                reinterpret_cast<LPVOID>(&Hooked_FinanceTick),
+                reinterpret_cast<LPVOID*>(&Original_FinanceTick)
+            );
+            MH_EnableHook(MH_ALL_HOOKS);
+        }
+    } else if (reason == DLL_PROCESS_DETACH) {
+        MH_DisableHook(MH_ALL_HOOKS);
+        MH_Uninitialize();
+    }
+    return TRUE;
 }
