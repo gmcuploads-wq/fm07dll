@@ -498,32 +498,37 @@ static COMP* ResolveCompBase(void* outer) {
 }
 
 static int32_t Native_GetCompUID(void* outerComp) {
-    if (!IsReadablePtr(outerComp, 0xBC)) return 0;
-    // In REAL_COMP, database UID sits at +0xB4 or +0xB8
-    int32_t uidB8 = *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(outerComp) + 0xB8);
-    if (uidB8 > 0 && uidB8 < 100000000) return uidB8;
-    int32_t uidB4 = *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(outerComp) + 0xB4);
-    if (uidB4 > 0 && uidB4 < 100000000) return uidB4;
+    if (!IsReadablePtr(outerComp, 0x20)) return 0;
+    for (int off : { 0x0C, 0x10, 0x14, 0x18, 0xAC, 0xB0 }) {
+        int32_t val = *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(outerComp) + off);
+        if (val > 0 && val < 20000000) return val;
+    }
     return 0;
 }
 
 static std::string Native_GetCompName(void* outerComp) {
-    if (!IsReadablePtr(outerComp, 0x100)) return "Unknown";
-    // Safely locate the embedded SI_String (vtable, wchar_t* data, int32_t length, int32_t capacity)
-    for (int off = 0x80; off <= 0xF0; off += 4) {
+    if (!IsReadablePtr(outerComp, 0x180)) return "Unknown";
+
+    for (int off = 0x04; off <= 0x170; off += 4) {
         const SI_String* s = reinterpret_cast<const SI_String*>(reinterpret_cast<uint8_t*>(outerComp) + off);
-        if (s->length >= 3 && s->length <= 80 &&
+        if (s->length >= 4 && s->length <= 80 &&
             s->capacity >= s->length && s->capacity <= 256 &&
             IsReadablePtr(s->data, static_cast<size_t>(s->length) * sizeof(wchar_t))) {
-            // Verify first character is printable ASCII/Unicode text
-            if (s->data[0] >= 0x20 && s->data[0] < 0xFFFE) {
+            bool allPrintable = true;
+            for (int k = 0; k < s->length; ++k) {
+                wchar_t ch = s->data[k];
+                if (ch < 0x20 || ch >= 0xFFFE) {
+                    allPrintable = false;
+                    break;
+                }
+            }
+            if (allPrintable) {
                 return GetSIStringUTF8(*s);
             }
         }
     }
     return "Unknown";
 }
-
 
 static void RecalculateLeagueReputations(int16_t currentYear) {
     if (*reinterpret_cast<uint8_t*>(ADDR_DB_INITIALIZED) == 0) return;
