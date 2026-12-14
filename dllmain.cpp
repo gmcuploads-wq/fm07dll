@@ -532,8 +532,14 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
     fopen_s(&logFile, repLogPath.c_str(), "a");
 
     if (logFile) {
-        fprintf(logFile, "=== Season Rollover %d (June 25) ===\n", currentYear);
+        void* sampleClub = rawClubs[0];
+        void* sampleDiv1 = Native_GetClubDivision(sampleClub);
+        CLUB* baseClub0  = ResolveVirtualBase<CLUB>(sampleClub);
+        void* sampleDiv2 = baseClub0 ? Native_GetClubDivision(baseClub0) : nullptr;
+        fprintf(logFile, "  [PROBE] mappedLeagues=%zu | sampleClub=0x%p | divOuter=0x%p | divBase=0x%p | rawComps[0]=0x%p\n",
+            leagueClubReps.size(), sampleClub, sampleDiv1, sampleDiv2, rawComps[0]);
     }
+
 
     // 2. Recalculate reputation for each root domestic league + European overachievement bonus
     int updatedCount = 0;
