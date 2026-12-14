@@ -32,7 +32,8 @@ constexpr uintptr_t ADDR_FINANCE_TICK     = 0x0076B520; // FINANCE_MANAGER::rece
 // Zstandard frame magic number (little-endian: 28 B5 2F FD)
 constexpr uint32_t ZSTD_MAGIC = 0xFD2FB528;
 constexpr int ZSTD_COMPRESSION_LEVEL = 2;
-constexpr int ZSTD_WORKER_THREADS    = 4;
+constexpr int ZSTD_WORKER_THREADS    = 0;
+
 
 // ============================================================================
 // Sports Interactive Internal Stream & Database Structs (Verified from Ghidra)
