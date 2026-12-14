@@ -1,8 +1,12 @@
 #define WIN32_LEAN_AND_MEAN
 #define ZSTD_STATIC_LINKING_ONLY
+#define NOMINMAX
 #include <windows.h>
 #include <cstdint>
 #include <cstring>
+#include <vector>
+#include <algorithm>
+#include <cmath>
 #include "MinHook.h"
 #include "zstd.h"
 
@@ -16,13 +20,19 @@ constexpr uintptr_t ADDR_GET_UNCOMP_SIZE  = 0x00DDFF00; // FUN_00ddff00
 constexpr uintptr_t ADDR_WRITE_UINT32     = 0x00DDC2B0; // FUN_00ddc2b0
 constexpr uintptr_t ADDR_READ_UINT32      = 0x00DDBEF0; // FUN_00ddbef0
 
+// Dynamic League Reputation Addresses (Verified from Ghidra)
+constexpr uintptr_t ADDR_G_DATABASE       = 0x0183FE98; // DAT_0183fe98
+constexpr uintptr_t ADDR_DAY_OF_YEAR      = 0x0183FFD8; // short (0..364)
+constexpr uintptr_t ADDR_CURRENT_YEAR     = 0x0183FFDA; // short (e.g. 2007)
+constexpr uintptr_t ADDR_FINANCE_TICK     = 0x0076B520; // FINANCE_MANAGER::receive_message
+
 // Zstandard frame magic number (little-endian: 28 B5 2F FD)
 constexpr uint32_t ZSTD_MAGIC = 0xFD2FB528;
 constexpr int ZSTD_COMPRESSION_LEVEL = 2; // Fast & compact speed-to-size sweet spot
 constexpr int ZSTD_WORKER_THREADS    = 4; // Parallel compression across 4 CPU threads
 
 // ============================================================================
-// Sports Interactive Internal Stream Structs (Verified from Ghidra)
+// Sports Interactive Internal Stream & Database Structs (Verified from Ghidra)
 // ============================================================================
 #pragma pack(push, 1)
 struct SI_CompressorContext {
@@ -39,6 +49,25 @@ struct SI_Stream {
     void** vtable;          // +0x00: vtable[2] (+0x08) = Read(void* buf, int len)
     int32_t* vbptr;         // +0x04: virtual base table pointer
     void** writeVtable;     // +0x08: writeVtable[1] (+0x04) = Write(void* buf, int len)
+};
+
+struct COMP {
+    uint8_t  pad_00[0x18];
+    int32_t  uid;            // +0x18
+    uint8_t  pad_1c[0x50];
+    int16_t  reputation;     // +0x6C (1..10000)
+    int8_t   comp_type;      // +0x6F
+    int8_t   division_level; // +0x70
+    uint8_t  pad_71[0x0B];
+}; // Total size: 0x7C
+
+struct CLUB {
+    uint8_t  pad_00[0x18];
+    int32_t  uid;            // +0x18
+    uint8_t  pad_1c[0xC0];
+    COMP*    division;       // +0xDC
+    uint8_t  pad_e0[0x0C];
+    int16_t  reputation;     // +0xEC (1..10000)
 };
 #pragma pack(pop)
 
@@ -124,9 +153,11 @@ static bool Call_ReadUint32(SI_Stream* srcStream, uint32_t* outValue) {
 // ============================================================================
 using WriteCompressed_t = uint32_t(__thiscall*)(SI_CompressorContext*, SI_Stream*, SI_Stream*);
 using ReadCompressed_t  = bool(__thiscall*)(SI_CompressorContext*, SI_Stream*, SI_Stream*);
+using FinanceTick_t     = void(__fastcall*)(void* thisPtr, void* edx);
 
 WriteCompressed_t Original_WriteCompressed = nullptr;
 ReadCompressed_t  Original_ReadCompressed  = nullptr;
+FinanceTick_t     Original_FinanceTick     = nullptr;
 
 // ============================================================================
 // Hook 1: FUN_00e1b030 -> Fast Multi-Threaded Zstandard Stream Compression
@@ -240,107 +271,160 @@ bool __fastcall Hooked_ReadCompressed(
     }
 
     if (compressedSize >= 4) {
-        uint32_t magic = 0;
-        if (!Stream_Read(srcStream, &magic, 4)) {
-            return false;
-        }
-        Stream_Seek(srcStream, startPos + 4);
-
-        if (magic != ZSTD_MAGIC) {
-            Stream_Seek(srcStream, startPos);
-            return Original_ReadCompressed(thisPtr, srcStream, dstStream);
-        }
-    } else {
-        Stream_Seek(srcStream, startPos);
-        return Original_ReadCompressed(thisPtr, srcStream, dstStream);
-    }
-
-    if (thisPtr->progressCallback) {
-        thisPtr->progressCallback();
-    }
-
-    ZSTD_DCtx* dctx = ZSTD_createDCtx();
-    if (!dctx) {
-        return false;
-    }
-
-    uint32_t remaining = compressedSize;
-    bool success = true;
-
-    while (remaining > 0) {
-        int32_t chunkLen = (remaining < static_cast<uint32_t>(thisPtr->inBufSize))
-            ? static_cast<int32_t>(remaining)
-            : thisPtr->inBufSize;
-        remaining -= chunkLen;
-
-        if (!Stream_Read(srcStream, thisPtr->inBuffer, chunkLen)) {
-            success = false;
-            break;
-        }
-
-        ZSTD_inBuffer input = { thisPtr->inBuffer, static_cast<size_t>(chunkLen), 0 };
-        while (input.pos < input.size) {
-            ZSTD_outBuffer output = { thisPtr->outBuffer, static_cast<size_t>(thisPtr->outBufSize), 0 };
-            size_t ret = ZSTD_decompressStream(dctx, &output, &input);
-            if (ZSTD_isError(ret)) {
-                success = false;
-                break;
-            }
-
-            if (output.pos > 0) {
-                if (!Stream_Write(dstStream, thisPtr->outBuffer, static_cast<int32_t>(output.pos))) {
-                    success = false;
-                    break;
-                }
-            }
-        }
-
-        if (!success) break;
-    }
-
-    ZSTD_freeDCtx(dctx);
-    return success;
+uint32_t magic = 0;
+if (!Stream_Read(srcStream, &magic, 4)) {
+return false;
 }
-
+Stream_Seek(srcStream, startPos + 4);
+if (magic != ZSTD_MAGIC) {
+Stream_Seek(srcStream, startPos);
+return Original_ReadCompressed(thisPtr, srcStream, dstStream);
+}
+} else {
+Stream_Seek(srcStream, startPos);
+return Original_ReadCompressed(thisPtr, srcStream, dstStream);
+}
+if (thisPtr->progressCallback) {
+thisPtr->progressCallback();
+}
+ZSTD_DCtx* dctx = ZSTD_createDCtx();
+if (!dctx) {
+return false;
+}
+uint32_t remaining = compressedSize;
+bool success = true;
+while (remaining > 0) {
+int32_t chunkLen = (remaining < static_cast<uint32_t>(thisPtr->inBufSize))
+? static_cast<int32_t>(remaining)
+: thisPtr->inBufSize;
+remaining -= chunkLen;
+if (!Stream_Read(srcStream, thisPtr->inBuffer, chunkLen)) {
+success = false;
+break;
+}
+ZSTD_inBuffer input = { thisPtr->inBuffer, static_cast<size_t>(chunkLen), 0 };
+while (input.pos < input.size) {
+ZSTD_outBuffer output = { thisPtr->outBuffer, static_cast<size_t>(thisPtr->outBufSize), 0 };
+size_t ret = ZSTD_decompressStream(dctx, &output, &input);
+if (ZSTD_isError(ret)) {
+success = false;
+break;
+}
+if (output.pos > 0) {
+if (!Stream_Write(dstStream, thisPtr->outBuffer, static_cast<int32_t>(output.pos))) {
+success = false;
+break;
+}
+}
+}
+if (!success) break;
+}
+ZSTD_freeDCtx(dctx);
+return success;
+}
+// ============================================================================
+// Hook 3: FUN_0076b520 -> Annual Dynamic League Reputation Recalculation
+// ============================================================================
+static int16_t g_LastProcessedYear = -1;
+static void RecalculateLeagueReputations() {
+uintptr_t clubTable = reinterpret_cast<uintptr_t>(ADDR_G_DATABASE + 0x10);
+uintptr_t compTable = reinterpret_cast<uintptr_t>(ADDR_G_DATABASE + 0x14);
+if (!clubTable || !compTable) return;
+uintptr_t clubArray = reinterpret_cast<uintptr_t>(clubTable + 0x04);
+uintptr_t compArray = reinterpret_cast<uintptr_t>(compTable + 0x04);
+if (!clubArray || !compArray) return;
+CLUB** clubs   = reinterpret_cast<CLUB**>(clubArray + 0x04);
+int    clubCnt = reinterpret_cast<int>(clubArray + 0x08);
+COMP** comps   = reinterpret_cast<COMP**>(compArray + 0x04);
+int    compCnt = reinterpret_cast<int>(compArray + 0x08);
+if (!clubs || !comps || clubCnt <= 0 || compCnt <= 0) return;
+// Group active club reputations by their current division (COMP*)
+std::vector<std::vector> leagueClubReps(compCnt);
+for (int i = 0; i < clubCnt; ++i) {
+CLUB* c = clubs[i];
+if (!c || !c->division) continue;
+int compIdx = c->division->uid;
+if (compIdx >= 0 && compIdx < compCnt && comps[compIdx] == c->division) {
+if (c->reputation > 0 && c->reputation <= 10000) {
+leagueClubReps[compIdx].push_back(c->reputation);
+}
+}
+}
+// Update each active domestic league's reputation gradually
+for (int i = 0; i < compCnt; ++i) {
+COMP* comp = comps[i];
+auto& reps = leagueClubReps[i];
+if (!comp || reps.size() < 4) continue;
+std::sort(reps.begin(), reps.end(), std::greater());
+double weightedSum = 0.0;
+double totalWeight = 0.0;
+size_t topHalf = std::max<size_t>(1, reps.size() / 2);
+for (size_t j = 0; j < reps.size(); ++j) {
+double w = (j < topHalf) ? 1.5 : 1.0;
+weightedSum += reps[j] * w;
+totalWeight += w;
+}
+double targetRep = weightedSum / totalWeight;
+double currentRep = static_cast(comp->reputation);
+// Smooth annual shift: move 15% toward the clubs' weighted average per season
+double updatedRep = currentRep + (targetRep - currentRep) * 0.15;
+int finalRep = static_cast(std::round(updatedRep));
+finalRep = std::max(100, std::min(10000, finalRep));
+comp->reputation = static_cast<int16_t>(finalRep);
+}
+}
+void __fastcall Hooked_FinanceTick(void* thisPtr, void* edx) {
+Original_FinanceTick(thisPtr, edx);
+int16_t currentYear = reinterpret_cast<int16_t>(ADDR_CURRENT_YEAR);
+int16_t dayOfYear   = reinterpret_cast<int16_t>(ADDR_DAY_OF_YEAR);
+// Run once per season around June 25 (day 175), after domestic seasons finish
+if (dayOfYear >= 175 && currentYear > 2006 && currentYear != g_LastProcessedYear) {
+g_LastProcessedYear = currentYear;
+RecalculateLeagueReputations();
+}
+}
 // ============================================================================
 // DirectSoundCreate Proxy Forwarder (Loads 32-bit SysWOW64/System32 dsound.dll)
 // ============================================================================
 extern "C" __declspec(dllexport) HRESULT WINAPI DirectSoundCreate(
-    const void* pcGuidDevice,
-    void** ppDS,
-    void* pUnkOuter)
+const void* pcGuidDevice,
+void** ppDS,
+void* pUnkOuter)
 {
-    static HMODULE realDsound = LoadLibraryW(L"C:\\Windows\\System32\\dsound.dll");
-    using DirectSoundCreate_t = HRESULT(WINAPI*)(const void*, void**, void*);
-    static auto realFn = realDsound
-        ? reinterpret_cast<DirectSoundCreate_t>(GetProcAddress(realDsound, "DirectSoundCreate"))
-        : nullptr;
-    return realFn ? realFn(pcGuidDevice, ppDS, pUnkOuter) : E_FAIL;
+static HMODULE realDsound = LoadLibraryW(L"C:\Windows\System32\dsound.dll");
+using DirectSoundCreate_t = HRESULT(WINAPI*)(const void*, void**, void*);
+static auto realFn = realDsound
+? reinterpret_cast<DirectSoundCreate_t>(GetProcAddress(realDsound, "DirectSoundCreate"))
+: nullptr;
+return realFn ? realFn(pcGuidDevice, ppDS, pUnkOuter) : E_FAIL;
 }
-
 // ============================================================================
 // DLL Entry Point
 // ============================================================================
-BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID /*reserved*/) {
-    if (reason == DLL_PROCESS_ATTACH) {
-        DisableThreadLibraryCalls(hModule);
-
-        if (MH_Initialize() == MH_OK) {
-            MH_CreateHook(
-                reinterpret_cast<LPVOID>(ADDR_WRITE_COMPRESSED),
-                reinterpret_cast<LPVOID>(&Hooked_WriteCompressed),
-                reinterpret_cast<LPVOID*>(&Original_WriteCompressed)
-            );
-            MH_CreateHook(
-                reinterpret_cast<LPVOID>(ADDR_READ_COMPRESSED),
-                reinterpret_cast<LPVOID>(&Hooked_ReadCompressed),
-                reinterpret_cast<LPVOID*>(&Original_ReadCompressed)
-            );
-            MH_EnableHook(MH_ALL_HOOKS);
-        }
-    } else if (reason == DLL_PROCESS_DETACH) {
-        MH_DisableHook(MH_ALL_HOOKS);
-        MH_Uninitialize();
-    }
-    return TRUE;
+BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID /reserved/) {
+if (reason == DLL_PROCESS_ATTACH) {
+DisableThreadLibraryCalls(hModule);
+if (MH_Initialize() == MH_OK) {
+MH_CreateHook(
+reinterpret_cast(ADDR_WRITE_COMPRESSED),
+reinterpret_cast(&Hooked_WriteCompressed),
+reinterpret_cast<LPVOID*>(&Original_WriteCompressed)
+);
+MH_CreateHook(
+reinterpret_cast(ADDR_READ_COMPRESSED),
+reinterpret_cast(&Hooked_ReadCompressed),
+reinterpret_cast<LPVOID*>(&Original_ReadCompressed)
+);
+MH_CreateHook(
+reinterpret_cast(ADDR_FINANCE_TICK),
+reinterpret_cast(&Hooked_FinanceTick),
+reinterpret_cast<LPVOID*>(&Original_FinanceTick)
+);
+MH_EnableHook(MH_ALL_HOOKS);
+}
+} else if (reason == DLL_PROCESS_DETACH) {
+MH_DisableHook(MH_ALL_HOOKS);
+MH_Uninitialize();
+}
+return TRUE;
 }
