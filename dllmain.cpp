@@ -475,6 +475,37 @@ static int16_t Native_GetClubReputation(void* outerClub) {
     return fn(outerClub);
 }
 
+static COMP* ResolveCompBase(void* outer) {
+    if (!IsReadablePtr(outer, 0x7C)) return nullptr;
+
+    // 1. Check MSVC virtual-base table slots vbptr[1] and vbptr[2]
+    int32_t* vbptr = *reinterpret_cast<int32_t**>(reinterpret_cast<uint8_t*>(outer) + 4);
+    if (IsReadablePtr(vbptr, 16)) {
+        for (int slot = 1; slot <= 3; ++slot) {
+            int32_t off = vbptr[slot];
+            if (off > 0 && off <= 0x400) {
+                COMP* candidate = reinterpret_cast<COMP*>(reinterpret_cast<uint8_t*>(outer) + 4 + off);
+                if (IsReadablePtr(candidate, 0x72) &&
+                    candidate->reputation >= 1 && candidate->reputation <= 10000 &&
+                    candidate->name.length > 0 && candidate->name.length < 128 &&
+                    IsReadablePtr(candidate->name.data, 4)) {
+                    return candidate;
+                }
+            }
+        }
+    }
+
+    // 2. Otherwise check if outer itself is already a direct COMP*
+    COMP* direct = reinterpret_cast<COMP*>(outer);
+    if (direct->reputation >= 1 && direct->reputation <= 10000 &&
+        direct->name.length > 0 && direct->name.length < 128 &&
+        IsReadablePtr(direct->name.data, 4)) {
+        return direct;
+    }
+
+    return nullptr;
+}
+
 static void RecalculateLeagueReputations(int16_t currentYear) {
     if (*reinterpret_cast<uint8_t*>(ADDR_DB_INITIALIZED) == 0) return;
 
@@ -498,25 +529,31 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
     if (!IsReadablePtr(rawClubs, 4) || !IsReadablePtr(rawComps, 4) || clubCnt <= 0 || compCnt <= 0) return;
 
     // 1. Group club reputations & UEFA coefficient points directly by outerDiv (COMP*)
-    std::unordered_map<void*, std::vector<int>> leagueClubReps;
-    std::unordered_map<void*, double>           leagueUefaSum;
-    std::unordered_map<void*, int>              leagueEuroClubs;
+       // Change map types right above the loop to COMP*:
+    std::unordered_map<COMP*, std::vector<int>> leagueClubReps;
+    std::unordered_map<COMP*, double>           leagueUefaSum;
+    std::unordered_map<COMP*, int>              leagueEuroClubs;
 
     for (int i = 0; i < clubCnt; ++i) {
-        void* outerClub = rawClubs[i];
-        void* outerDiv  = Native_GetClubDivision(outerClub);
-        if (!IsReadablePtr(outerDiv, 0x10)) continue;
+        void* outerClub  = rawClubs[i];
+        void* outerDiv   = Native_GetClubDivision(outerClub);
+        COMP* targetComp = ResolveCompBase(outerDiv);
+        if (!targetComp) continue;
+
+        if (targetComp->parent_comp != nullptr && IsReadablePtr(targetComp->parent_comp, 0x72)) {
+            targetComp = targetComp->parent_comp;
+        }
 
         int16_t clubRep = Native_GetClubReputation(outerClub);
         if (clubRep > 0 && clubRep <= 10000) {
-            leagueClubReps[outerDiv].push_back(clubRep);
+            leagueClubReps[targetComp].push_back(clubRep);
         }
 
         const CLUB* baseClub = ResolveVirtualBase<CLUB>(outerClub);
         float uefaPts = GetClubLatestUefaCoeff(baseClub);
         if (uefaPts > 0.0f) {
-            leagueUefaSum[outerDiv] += static_cast<double>(uefaPts);
-            leagueEuroClubs[outerDiv] += 1;
+            leagueUefaSum[targetComp] += static_cast<double>(uefaPts);
+            leagueEuroClubs[targetComp] += 1;
         }
     }
 
@@ -531,35 +568,15 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
 
         // 2. Recalculate reputation for each of the 214 active divisions directly from leagueClubReps
     int updatedCount = 0;
-    int diagPrinted  = 0;
-
     for (auto& kv : leagueClubReps) {
-        void* outerComp = kv.first;
+        COMP* comp = kv.first;
         std::vector<int>& reps = kv.second;
         int count = static_cast<int>(reps.size());
-        if (!IsReadablePtr(outerComp, 0xE6) || count < 4) continue;
+        if (!IsReadablePtr(comp, 0x72) || comp->parent_comp != nullptr || count < 4) continue;
 
-        int16_t* rep08Ptr = reinterpret_cast<int16_t*>(reinterpret_cast<uint8_t*>(outerComp) + 0x08);
-        int16_t* repE0Ptr = reinterpret_cast<int16_t*>(reinterpret_cast<uint8_t*>(outerComp) + 0xE0);
+        int oldRep = comp->reputation;
+        if (oldRep <= 0 || oldRep > 10000) continue;
 
-        if (logFile && diagPrinted < 3) {
-            ++diagPrinted;
-            fprintf(logFile, "  [DIV PROBE] ptr=0x%p | clubs=%d | rep@08=%d | rep@E0=%d\n",
-                outerComp, count, *rep08Ptr, *repE0Ptr);
-        }
-
-        // Pick whichever offset holds FM's valid 100..10000 competition reputation
-        int16_t* activeRepPtr = nullptr;
-        if (*rep08Ptr >= 100 && *rep08Ptr <= 10000 && *rep08Ptr != 10000) {
-            activeRepPtr = rep08Ptr;
-        } else if (*repE0Ptr >= 100 && *repE0Ptr <= 10000) {
-            activeRepPtr = repE0Ptr;
-        } else if (*rep08Ptr >= 100 && *rep08Ptr <= 10000) {
-            activeRepPtr = rep08Ptr;
-        }
-        if (!activeRepPtr) continue;
-
-        int oldRep = *activeRepPtr;
         std::sort(reps.begin(), reps.end(), std::greater<int>());
 
         double weightedSum = 0.0;
@@ -577,9 +594,9 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
         double updatedRep = static_cast<double>(oldRep) + (targetRep - static_cast<double>(oldRep)) * 0.15;
 
         int euroBonus = 0;
-        int euroClubs = leagueEuroClubs[outerComp];
+        int euroClubs = leagueEuroClubs[comp];
         if (euroClubs > 0) {
-            double avgUefaPts = leagueUefaSum[outerComp] / static_cast<double>(euroClubs);
+            double avgUefaPts = leagueUefaSum[comp] / static_cast<double>(euroClubs);
             if (avgUefaPts > 6.0) {
                 double rawBonus = (avgUefaPts - 6.0) * 12.0;
                 if (rawBonus > 150.0) rawBonus = 150.0;
@@ -593,42 +610,31 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
         if (finalRep > 10000) finalRep = 10000;
 
         if (finalRep != oldRep) {
-            *rep08Ptr = static_cast<int16_t>(finalRep);
-            if (*repE0Ptr >= 100 && *repE0Ptr <= 10000) {
-                *repE0Ptr = static_cast<int16_t>(finalRep);
-            }
+            comp->reputation = static_cast<int16_t>(finalRep);
             ++updatedCount;
 
-            std::string compName = "Unknown";
-            int32_t     compUid  = 0;
-            int         oldNationRep = 0;
-            int         newNationRep = 0;
-
-            COMP* baseComp = reinterpret_cast<COMP*>(reinterpret_cast<uint8_t*>(outerComp) + 0x74);
-            if (IsReadablePtr(baseComp, 0x72)) {
-                compUid  = baseComp->uid;
-                compName = GetSIStringUTF8(baseComp->name);
-
-                if (baseComp->division_level == 1 && IsReadablePtr(baseComp->nation, 0x44)) {
-                    NATION* nat = baseComp->nation;
-                    if (nat->reputation > 0 && nat->reputation <= 10000) {
-                        oldNationRep = nat->reputation;
-                        double targetNat  = static_cast<double>(finalRep);
-                        double updatedNat = static_cast<double>(oldNationRep) + (targetNat - static_cast<double>(oldNationRep)) * 0.10;
-                        newNationRep = static_cast<int>(updatedNat + 0.5);
-                        if (newNationRep < 100)   newNationRep = 100;
-                        if (newNationRep > 10000) newNationRep = 10000;
-                        nat->reputation = static_cast<int16_t>(newNationRep);
-                    }
+            int oldNationRep = 0;
+            int newNationRep = 0;
+            if (comp->division_level == 1 && IsReadablePtr(comp->nation, 0x44)) {
+                NATION* nat = comp->nation;
+                if (nat->reputation > 0 && nat->reputation <= 10000) {
+                    oldNationRep = nat->reputation;
+                    double targetNat  = static_cast<double>(finalRep);
+                    double updatedNat = static_cast<double>(oldNationRep) + (targetNat - static_cast<double>(oldNationRep)) * 0.10;
+                    newNationRep = static_cast<int>(updatedNat + 0.5);
+                    if (newNationRep < 100)   newNationRep = 100;
+                    if (newNationRep > 10000) newNationRep = 10000;
+                    nat->reputation = static_cast<int16_t>(newNationRep);
                 }
             }
 
             if (logFile) {
+                std::string compName = GetSIStringUTF8(comp->name);
                 if (oldNationRep > 0 && newNationRep != oldNationRep) {
                     fprintf(
                         logFile,
                         "  [UID %6d | %-30s | %2d clubs] %4d -> %4d (%+d, UEFA +%d) | 1-20: %.2f -> %.2f | Nation: %4d -> %4d\n",
-                        compUid,
+                        comp->uid,
                         compName.c_str(),
                         count,
                         oldRep,
@@ -644,7 +650,7 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
                     fprintf(
                         logFile,
                         "  [UID %6d | %-30s | %2d clubs] %4d -> %4d (%+d, UEFA +%d) | 1-20: %.2f -> %.2f\n",
-                        compUid,
+                        comp->uid,
                         compName.c_str(),
                         count,
                         oldRep,
@@ -656,6 +662,14 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
                     );
                 }
             }
+        }
+    }
+
+    // Propagate updated parent league reputation down to all child stages/groups
+    for (int i = 0; i < compCnt; ++i) {
+        COMP* child = ResolveCompBase(rawComps[i]);
+        if (child && child->parent_comp != nullptr && IsReadablePtr(child->parent_comp, 0x72)) {
+            child->reputation = child->parent_comp->reputation;
         }
     }
 
