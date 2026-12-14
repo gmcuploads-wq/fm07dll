@@ -32,7 +32,7 @@ constexpr uintptr_t ADDR_FINANCE_TICK     = 0x0076B520; // FINANCE_MANAGER::rece
 // Zstandard frame magic number (little-endian: 28 B5 2F FD)
 constexpr uint32_t ZSTD_MAGIC = 0xFD2FB528;
 constexpr int ZSTD_COMPRESSION_LEVEL = 2;
-constexpr int ZSTD_WORKER_THREADS    = 0;
+coDS    = 0;
 
 
 // ============================================================================
@@ -195,7 +195,6 @@ FinanceTick_t     Original_FinanceTick     = nullptr;
 // ============================================================================
 // Hook 1: FUN_00e1b030 -> Fast Multi-Threaded Zstandard Stream Compression
 // ============================================================================
-constexpr int ZSTD_WORKER_THREADS = 0; // Safe single-threaded Zstd (zero thread-pool crashes)
 
 uint32_t __fastcall Hooked_WriteCompressed(
     SI_CompressorContext* thisPtr,
