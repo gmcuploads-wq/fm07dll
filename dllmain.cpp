@@ -497,6 +497,29 @@ static COMP* ResolveCompBase(void* outer) {
     return nullptr;
 }
 
+static int32_t Native_GetCompUID(void* outerComp) {
+    if (!IsReadablePtr(outerComp, 8)) return 0;
+    void** vtable = *reinterpret_cast<void***>(outerComp);
+    if (!IsReadablePtr(vtable, 0x14)) return 0;
+    using GetUidFn = int32_t(__thiscall*)(void*);
+    auto fn = reinterpret_cast<GetUidFn>(vtable[0x10 / 4]);
+    if (!IsReadablePtr(reinterpret_cast<const void*>(fn), 4)) return 0;
+    return fn(outerComp);
+}
+
+static std::string Native_GetCompName(void* outerComp) {
+    if (!IsReadablePtr(outerComp, 8)) return "Unknown";
+    void** vtable = *reinterpret_cast<void***>(outerComp);
+    if (!IsReadablePtr(vtable, 0x24)) return "Unknown";
+    using GetNameFn = const SI_String*(__thiscall*)(void*);
+    auto fn = reinterpret_cast<GetNameFn>(vtable[0x20 / 4]);
+    if (!IsReadablePtr(reinterpret_cast<const void*>(fn), 4)) return "Unknown";
+    const SI_String* str = fn(outerComp);
+    if (!IsReadablePtr(str, sizeof(SI_String))) return "Unknown";
+    return GetSIStringUTF8(*str);
+}
+
+
 static void RecalculateLeagueReputations(int16_t currentYear) {
     if (*reinterpret_cast<uint8_t*>(ADDR_DB_INITIALIZED) == 0) return;
 
@@ -514,12 +537,15 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
     std::unordered_map<COMP*, std::vector<int>> leagueClubReps;
     std::unordered_map<COMP*, double>           leagueUefaSum;
     std::unordered_map<COMP*, int>              leagueEuroClubs;
+    std::unordered_map<COMP*, void*>            compToOuter;
 
     for (int i = 0; i < clubCnt; ++i) {
         void* outerClub  = rawClubs[i];
         void* outerDiv   = Native_GetClubDivision(outerClub);
         COMP* targetComp = ResolveCompBase(outerDiv);
         if (!targetComp) continue;
+
+        compToOuter[targetComp] = outerDiv;
 
         int16_t clubRep = Native_GetClubReputation(outerClub);
         if (clubRep > 0 && clubRep <= 10000) {
@@ -556,7 +582,7 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
 
         std::sort(reps.begin(), reps.end(), std::greater<int>());
 
-        // Weight top 6 clubs at 3.0x + prestige offset so top leagues stay calibrated around 8500-9800
+        // Weight top 6 clubs at 3.0x + 950 prestige offset to match FM 2007's native league calibration
         double weightedSum = 0.0;
         double totalWeight = 0.0;
         int eliteCount = std::min(count, 6);
@@ -567,11 +593,11 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
             totalWeight += w;
         }
 
-        double targetRep  = (weightedSum / totalWeight) + 650.0;
+        double targetRep  = (weightedSum / totalWeight) + 950.0;
         if (targetRep > 10000.0) targetRep = 10000.0;
 
-        // Gentle 8% annual adjustment
-        double updatedRep = static_cast<double>(oldRep) + (targetRep - static_cast<double>(oldRep)) * 0.08;
+        // Smooth 5% annual shift toward target equilibrium
+        double updatedRep = static_cast<double>(oldRep) + (targetRep - static_cast<double>(oldRep)) * 0.05;
 
         // European Overachievement Bonus (up to +150 rep)
         int euroBonus = 0;
@@ -595,11 +621,14 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
             ++updatedCount;
 
             if (logFile) {
-                std::string compName = GetSIStringUTF8(comp->name);
+                void* outerDiv       = compToOuter[comp];
+                int32_t realUid      = Native_GetCompUID(outerDiv);
+                std::string compName = Native_GetCompName(outerDiv);
+
                 fprintf(
                     logFile,
-                    "  [UID %6d | %-30s | %2d clubs] %4d -> %4d (%+d, UEFA +%d) | 1-20: %.2f -> %.2f\n",
-                    comp->uid,
+                    "  [UID %8d | %-32s | %2d clubs] %4d -> %4d (%+d, UEFA +%d) | 1-20: %.2f -> %.2f\n",
+                    realUid,
                     compName.c_str(),
                     count,
                     oldRep,
