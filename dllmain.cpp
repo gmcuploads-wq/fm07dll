@@ -454,7 +454,7 @@ static T* ResolveVirtualBase(void* outer) {
     int32_t vbOffset = vbptr[1];
     if (vbOffset <= 0 || vbOffset > 0x1000) return nullptr;
     uint8_t* basePtr = reinterpret_cast<uint8_t*>(outer) + 4 + vbOffset;
-    if (!IsReadablePtr(basePtr, sizeof(T))) return nullptr;
+    if (!IsReadablePtr(basePtr, 0x70)) return nullptr;
     return reinterpret_cast<T*>(basePtr);
 }
 
@@ -499,10 +499,9 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
         if (c->reputation > 0 && c->reputation <= 10000) {
             leagueClubReps[targetComp].push_back(c->reputation);
         }
-        float uefaPts = GetClubLatestUefaCoeff(c);
-        if (uefaPts > 0.0f) {
-            leagueUefaSum[targetComp] += static_cast<double>(uefaPts);
-            leagueEuroClubs[targetComp] += 1;
+        static float GetClubLatestUefaCoeff(const CLUB* club) {
+        if (!IsReadablePtr(club, 0x199) || !club->uefa_coeff_list || club->uefa_coeff_cnt == 0 || club->uefa_coeff_cnt > 5) {
+            return 0.0f;
         }
     }
 
