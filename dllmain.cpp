@@ -23,7 +23,7 @@ constexpr uintptr_t ADDR_GET_UNCOMP_SIZE  = 0x00DDFF00; // FUN_00ddff00
 constexpr uintptr_t ADDR_WRITE_UINT32     = 0x00DDC2B0; // FUN_00ddc2b0
 constexpr uintptr_t ADDR_READ_UINT32      = 0x00DDBEF0; // FUN_00ddbef0
 
-// Dynamic League Reputation Addresses (Verified from Ghidra)
+// Dynamic Reputation & Finance Addresses (Verified from Ghidra)
 constexpr uintptr_t ADDR_G_DATABASE       = 0x0183FE98; // DAT_0183fe98
 constexpr uintptr_t ADDR_DAY_OF_YEAR      = 0x0183FFD8; // short (0..364)
 constexpr uintptr_t ADDR_CURRENT_YEAR     = 0x0183FFDA; // short (e.g. 2007)
@@ -31,35 +31,45 @@ constexpr uintptr_t ADDR_FINANCE_TICK     = 0x0076B520; // FINANCE_MANAGER::rece
 
 // Zstandard frame magic number (little-endian: 28 B5 2F FD)
 constexpr uint32_t ZSTD_MAGIC = 0xFD2FB528;
-constexpr int ZSTD_COMPRESSION_LEVEL = 2; // Fast & compact speed-to-size sweet spot
-constexpr int ZSTD_WORKER_THREADS    = 4; // Parallel compression across 4 CPU threads
+constexpr int ZSTD_COMPRESSION_LEVEL = 2;
+constexpr int ZSTD_WORKER_THREADS    = 4;
 
 // ============================================================================
 // Sports Interactive Internal Stream & Database Structs (Verified from Ghidra)
 // ============================================================================
 #pragma pack(push, 1)
 struct SI_CompressorContext {
-    uint8_t* inBuffer;      // +0x00 (*param_1)
-    uint8_t* outBuffer;     // +0x04 (param_1[1])
-    int32_t  inBufSize;     // +0x08 (param_1[2])
-    int32_t  outBufSize;    // +0x0C (param_1[3])
-    uint8_t  isCompressed;  // +0x10 ((char)param_1[4])
+    uint8_t* inBuffer;      // +0x00
+    uint8_t* outBuffer;     // +0x04
+    int32_t  inBufSize;     // +0x08
+    int32_t  outBufSize;    // +0x0C
+    uint8_t  isCompressed;  // +0x10
     uint8_t  pad[3];
-    void (__cdecl* progressCallback)(); // +0x14 (param_1[5])
+    void (__cdecl* progressCallback)(); // +0x14
 };
 
 struct SI_Stream {
-    void** vtable;          // +0x00: vtable[2] (+0x08) = Read(void* buf, int len)
-    int32_t* vbptr;         // +0x04: virtual base table pointer
-    void** writeVtable;     // +0x08: writeVtable[1] (+0x04) = Write(void* buf, int len)
+    void** vtable;          // +0x00
+    int32_t* vbptr;         // +0x04
+    void** writeVtable;     // +0x08
 };
 
 struct SI_String {
     void*          vtable;    // +0x00
-    const wchar_t* data;      // +0x04 (UTF-16 wide string buffer)
+    const wchar_t* data;      // +0x04
     int32_t        length;    // +0x08
     int32_t        capacity;  // +0x0C
 }; // 0x10 bytes
+
+struct NATION {
+    uint8_t   pad_00[0x18];
+    int32_t   uid;            // +0x18
+    int16_t   reputation;     // +0x1C (1..10000)
+    int16_t   youth_rating;   // +0x1E
+    uint8_t   pad_20[0x0C];
+    SI_String name;           // +0x2C
+    SI_String short_name;     // +0x3C
+};
 
 struct COMP {
     uint8_t   pad_00[0x18];
@@ -68,8 +78,8 @@ struct COMP {
     SI_String name;           // +0x24 (Full competition name)
     SI_String short_name;     // +0x34 (Short competition name)
     uint8_t   pad_44[0x0C];
-    void*     nation;         // +0x50 (NATION* pointer)
-    void*     continent;      // +0x54 (CONTINENT* pointer)
+    void*     continent;      // +0x50 (CONTINENT* pointer)
+    NATION*   nation;         // +0x54 (NATION* pointer, verified in 00bd35f0)
     COMP*     parent_comp;    // +0x58 (Parent COMP* if split/sub-division)
     uint8_t   pad_5c[0x10];
     int16_t   reputation;     // +0x6C (1..10000)
@@ -77,30 +87,35 @@ struct COMP {
     int8_t    division_level; // +0x70
     uint8_t   pad_71[0x0B];
 }; // Total size: 0x7C
-#pragma pack(pop)
 
 struct CLUB {
     uint8_t  pad_00[0x18];
-    int32_t  uid;            // +0x18
+    int32_t  uid;             // +0x18
     uint8_t  pad_1c[0xC0];
-    COMP*    division;       // +0xDC
+    COMP*    division;        // +0xDC
     uint8_t  pad_e0[0x0C];
-    int16_t  reputation;     // +0xEC (1..10000)
+    int16_t  reputation;      // +0xEC (1..10000)
+    uint8_t  pad_ee[0xA2];
+    void*    uefa_coeff_list; // +0x190 (UEFA 5-year coefficient array)
+    uint8_t  pad_194[0x04];
+    uint8_t  uefa_coeff_cnt;  // +0x198 (0..5 seasons)
 };
+#pragma pack(pop)
+
 
 // ============================================================================
 // Virtual Method Dispatch Helpers (Verified from Ghidra Vtable Offsets)
 // ============================================================================
 static inline bool Stream_Read(SI_Stream* stream, void* dst, int32_t len) {
     using ReadFn = char(__thiscall*)(void*, void*, int32_t);
-    auto fn = reinterpret_cast<ReadFn>(stream->vtable[2]); // +0x08
+    auto fn = reinterpret_cast<ReadFn>(stream->vtable[2]);
     return fn(stream, dst, len) != 0;
 }
 
 static inline bool Stream_Write(SI_Stream* stream, const void* src, int32_t len) {
     void* writeSubObj = reinterpret_cast<uint8_t*>(stream) + 8;
     using WriteFn = char(__thiscall*)(void*, const void*, int32_t);
-    auto fn = reinterpret_cast<WriteFn>(stream->writeVtable[1]); // +0x04
+    auto fn = reinterpret_cast<WriteFn>(stream->writeVtable[1]);
     return fn(writeSubObj, src, len) != 0;
 }
 
@@ -115,7 +130,7 @@ static inline uint32_t Stream_Tell(SI_Stream* stream) {
     using TellFn = uint32_t(__thiscall*)(void*);
     int32_t vbOffset = stream->vbptr[1];
     void* baseObj = reinterpret_cast<uint8_t*>(stream) + 4 + vbOffset;
-    return reinterpret_cast<TellFn>(vbVtable[4])(baseObj); // +0x10
+    return reinterpret_cast<TellFn>(vbVtable[4])(baseObj);
 }
 
 static inline void Stream_Seek(SI_Stream* stream, uint32_t pos) {
@@ -123,7 +138,7 @@ static inline void Stream_Seek(SI_Stream* stream, uint32_t pos) {
     using SeekFn = void(__thiscall*)(void*, uint32_t);
     int32_t vbOffset = stream->vbptr[1];
     void* baseObj = reinterpret_cast<uint8_t*>(stream) + 4 + vbOffset;
-    reinterpret_cast<SeekFn>(vbVtable[3])(baseObj, pos); // +0x0C
+    reinterpret_cast<SeekFn>(vbVtable[3])(baseObj, pos);
 }
 
 // ============================================================================
@@ -142,7 +157,7 @@ static int32_t Call_GetUncompressedSize(SI_Stream* srcStream) {
 
 static bool Call_WriteUint32(SI_Stream* dstStream, uint32_t value) {
     uint8_t ok = 0;
-    void* writeSubObj = reinterpret_cast<uint8_t*>(dstStream) + 8; // LEA ECX, [EBP + 0x8]
+    void* writeSubObj = reinterpret_cast<uint8_t*>(dstStream) + 8;
     __asm {
         mov ecx, writeSubObj
         push value
@@ -243,7 +258,6 @@ uint32_t __fastcall Hooked_WriteCompressed(
 
         if (!success) break;
 
-        // Throttle UI progress bar updates to every 16 chunks to avoid GDI repaint bottlenecks
         if (thisPtr->progressCallback && ((++chunkCounter & 15) == 0 || remaining == 0)) {
             thisPtr->progressCallback();
         }
@@ -340,27 +354,45 @@ ZSTD_freeDCtx(dctx);
 return success;
 }
 // ============================================================================
-// Hook 3: FUN_0076b520 -> Annual Dynamic League Reputation Recalculation
+// Hook 3: FUN_0076b520 -> Annual Dynamic League & Nation Reputation Engine
 // ============================================================================
 static int16_t g_LastProcessedYear = -1;
-static std::string GetCompNameUTF8(const COMP* comp) {
-    if (!comp || !comp->name.data || comp->name.length <= 0 || comp->name.length > 256) {
-        return "Unknown Competition";
+
+static std::string GetSIStringUTF8(const SI_String& str) {
+    if (!str.data || str.length <= 0 || str.length > 256) {
+        return "Unknown";
     }
     int utf8Len = WideCharToMultiByte(
         CP_UTF8, 0,
-        comp->name.data, comp->name.length,
+        str.data, str.length,
         nullptr, 0, nullptr, nullptr
     );
-    if (utf8Len <= 0) return "Unknown Competition";
+    if (utf8Len <= 0) return "Unknown";
 
     std::string result(utf8Len, '\0');
     WideCharToMultiByte(
         CP_UTF8, 0,
-        comp->name.data, comp->name.length,
+        str.data, str.length,
         &result[0], utf8Len, nullptr, nullptr
     );
     return result;
+}
+
+static float GetClubLatestUefaCoeff(const CLUB* club) {
+    if (!club || !club->uefa_coeff_list || club->uefa_coeff_cnt == 0) {
+        return 0.0f;
+    }
+    void** vtable = *reinterpret_cast<void***>(club->uefa_coeff_list);
+    if (!vtable) return 0.0f;
+
+    using GetCoeffFn = float*(__thiscall*)(void*, int);
+    auto fn = reinterpret_cast<GetCoeffFn>(vtable[0x2C / 4]);
+    float* latestPtr = fn(club->uefa_coeff_list, 0);
+    if (!latestPtr) return 0.0f;
+
+    float pts = *latestPtr;
+    if (pts < 0.0f || pts > 100.0f) return 0.0f;
+    return pts;
 }
 
 static void RecalculateLeagueReputations(int16_t currentYear) {
@@ -378,8 +410,11 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
     int    compCnt = *(int*)(compArray + 0x08);
     if (!clubs || !comps || clubCnt <= 0 || compCnt <= 0) return;
 
-    // 1. Group club reputations into their root league (rolling child stages up to parent_comp)
+    // 1. Group club reputations & latest European coefficient points into root leagues
     std::vector<std::vector<int>> leagueClubReps(compCnt);
+    std::vector<double>           leagueUefaSum(compCnt, 0.0);
+    std::vector<int>              leagueEuroClubs(compCnt, 0);
+
     for (int i = 0; i < clubCnt; ++i) {
         CLUB* c = clubs[i];
         if (!c || !c->division) continue;
@@ -394,6 +429,11 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
             if (c->reputation > 0 && c->reputation <= 10000) {
                 leagueClubReps[compIdx].push_back(c->reputation);
             }
+            float uefaPts = GetClubLatestUefaCoeff(c);
+            if (uefaPts > 0.0f) {
+                leagueUefaSum[compIdx] += static_cast<double>(uefaPts);
+                leagueEuroClubs[compIdx] += 1;
+            }
         }
     }
 
@@ -403,7 +443,7 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
         fprintf(logFile, "=== Season Rollover %d (June 25) ===\n", currentYear);
     }
 
-    // 2. Recalculate reputation for each root domestic league
+    // 2. Recalculate reputation for each root domestic league + European overachievement bonus
     int updatedCount = 0;
     for (int i = 0; i < compCnt; ++i) {
         COMP* comp = comps[i];
@@ -424,9 +464,23 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
             totalWeight += w;
         }
 
-        double targetRep  = weightedSum / totalWeight;
-        int    oldRep     = comp->reputation;
+        double targetRep = weightedSum / totalWeight;
+        int    oldRep    = comp->reputation;
+
+        // Smooth 15% annual shift toward weighted club average
         double updatedRep = static_cast<double>(oldRep) + (targetRep - static_cast<double>(oldRep)) * 0.15;
+
+        // European Overachievement Bonus (based on average UEFA season points earned by participating clubs)
+        int euroBonus = 0;
+        if (leagueEuroClubs[i] > 0) {
+            double avgUefaPts = leagueUefaSum[i] / static_cast<double>(leagueEuroClubs[i]);
+            if (avgUefaPts > 6.0) {
+                double rawBonus = (avgUefaPts - 6.0) * 12.0;
+                if (rawBonus > 150.0) rawBonus = 150.0;
+                euroBonus = static_cast<int>(rawBonus + 0.5);
+                updatedRep += static_cast<double>(euroBonus);
+            }
+        }
 
         int finalRep = static_cast<int>(updatedRep + 0.5);
         if (finalRep < 100)   finalRep = 100;
@@ -435,25 +489,71 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
         if (finalRep != oldRep) {
             comp->reputation = static_cast<int16_t>(finalRep);
             ++updatedCount;
+
+            // 3. If this is the nation's top flight (division_level == 1), sync Nation Reputation & Economic Multiplier
+            int oldNationRep = 0;
+            int newNationRep = 0;
+            if (comp->division_level == 1 && comp->nation != nullptr) {
+                NATION* nat = comp->nation;
+                if (nat->reputation > 0 && nat->reputation <= 10000) {
+                    oldNationRep = nat->reputation;
+                    double targetNat = static_cast<double>(finalRep);
+                    double updatedNat = static_cast<double>(oldNationRep) + (targetNat - static_cast<double>(oldNationRep)) * 0.10;
+                    newNationRep = static_cast<int>(updatedNat + 0.5);
+                    if (newNationRep < 100)   newNationRep = 100;
+                    if (newNationRep > 10000) newNationRep = 10000;
+                    nat->reputation = static_cast<int16_t>(newNationRep);
+
+                    // Scale NATION's economic factor (+0x1AC float, 0.25..1.0) so TV & sponsorship deals rise too
+                    float* econFactor = reinterpret_cast<float*>(reinterpret_cast<uint8_t*>(nat) + 0x1AC);
+                    if (*econFactor >= 0.20f && *econFactor <= 1.05f) {
+                        float targetEcon = 0.25f + (static_cast<float>(newNationRep) / 10000.0f) * 0.75f;
+                        if (targetEcon > *econFactor) {
+                            *econFactor = *econFactor + (targetEcon - *econFactor) * 0.15f;
+                            if (*econFactor > 1.0f) *econFactor = 1.0f;
+                        }
+                    }
+                }
+            }
+
             if (logFile) {
-                std::string compName = GetCompNameUTF8(comp);
-                fprintf(
-                    logFile,
-                    "  [UID %4d | %-32s | %2d clubs] %4d -> %4d (%+d) | 1-20 Scale: %.2f -> %.2f\n",
-                    comp->uid,
-                    compName.c_str(),
-                    count,
-                    oldRep,
-                    finalRep,
-                    finalRep - oldRep,
-                    oldRep / 500.0,
-                    finalRep / 500.0
-                );
+                std::string compName = GetSIStringUTF8(comp->name);
+                if (oldNationRep > 0 && newNationRep != oldNationRep) {
+                    fprintf(
+                        logFile,
+                        "  [UID %4d | %-30s | %2d clubs] %4d -> %4d (%+d, UEFA +%d) | 1-20: %.2f -> %.2f | Nation: %4d -> %4d\n",
+                        comp->uid,
+                        compName.c_str(),
+                        count,
+                        oldRep,
+                        finalRep,
+                        finalRep - oldRep,
+                        euroBonus,
+                        oldRep / 500.0,
+                        finalRep / 500.0,
+                        oldNationRep,
+                        newNationRep
+                    );
+                } else {
+                    fprintf(
+                        logFile,
+                        "  [UID %4d | %-30s | %2d clubs] %4d -> %4d (%+d, UEFA +%d) | 1-20: %.2f -> %.2f\n",
+                        comp->uid,
+                        compName.c_str(),
+                        count,
+                        oldRep,
+                        finalRep,
+                        finalRep - oldRep,
+                        euroBonus,
+                        oldRep / 500.0,
+                        finalRep / 500.0
+                    );
+                }
             }
         }
     }
 
-    // 3. Propagate updated parent league reputation down to all child stages/groups
+    // 4. Propagate updated parent league reputation down to all child stages/groups
     for (int i = 0; i < compCnt; ++i) {
         COMP* comp = comps[i];
         if (comp && comp->parent_comp != nullptr) {
@@ -479,6 +579,7 @@ void __fastcall Hooked_FinanceTick(void* thisPtr, void* edx) {
         RecalculateLeagueReputations(currentYear);
     }
 }
+
 
 // ============================================================================
 // DirectSoundCreate Proxy Forwarder (Loads 32-bit SysWOW64/System32 dsound.dll)
