@@ -2,6 +2,7 @@
 #define ZSTD_STATIC_LINKING_ONLY
 #define NOMINMAX
 #include <cstdio>
+#include <cstdarg>
 #include <string>
 #include <windows.h>
 #include <cstdint>
@@ -419,14 +420,41 @@ static float GetClubLatestUefaCoeff(const CLUB* club) {
     return pts;
 }
 
+static std::string GetGameFolderLogPath(const char* filename) {
+    char exePath[MAX_PATH] = { 0 };
+    GetModuleFileNameA(nullptr, exePath, MAX_PATH);
+    std::string dir(exePath);
+    size_t pos = dir.find_last_of("\\/");
+    if (pos != std::string::npos) {
+        dir = dir.substr(0, pos + 1);
+    }
+    return dir + filename;
+}
+
+static void WriteDebugLine(const char* fmt, ...) {
+    static std::string logPath = GetGameFolderLogPath("fm07_reputation.log");
+    FILE* f = nullptr;
+    fopen_s(&f, logPath.c_str(), "a");
+    if (f) {
+        va_list args;
+        va_start(args, fmt);
+        vfprintf(f, fmt, args);
+        va_end(args);
+        fclose(f);
+    }
+}
+
 static void RecalculateLeagueReputations(int16_t currentYear) {
     // 1. Ensure database is initialized (0x0183FFEC == 1) and pointers are valid
     if (*reinterpret_cast<uint8_t*>(ADDR_DB_INITIALIZED) == 0) return;
 
     uintptr_t clubTable = *reinterpret_cast<uintptr_t*>(ADDR_G_DATABASE + 0x10);
     uintptr_t compTable = *reinterpret_cast<uintptr_t*>(ADDR_G_DATABASE + 0x14);
-    if (!IsReadablePtr(reinterpret_cast<void*>(clubTable), 8) ||
-        !IsReadablePtr(reinterpret_cast<void*>(compTable), 8)) return;
+        if (!IsReadablePtr(reinterpret_cast<void*>(clubTable), 8) ||
+        !IsReadablePtr(reinterpret_cast<void*>(compTable), 8)) {
+        WriteDebugLine("[DIAG] Invalid clubTable (0x%08X) or compTable (0x%08X)\n", clubTable, compTable);
+        return;
+     }
 
     uintptr_t clubArray = *reinterpret_cast<uintptr_t*>(clubTable + 0x04);
     uintptr_t compArray = *reinterpret_cast<uintptr_t*>(compTable + 0x04);
@@ -466,8 +494,10 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
         }
     }
 
+    static std::string repLogPath = GetGameFolderLogPath("fm07_reputation.log");
     FILE* logFile = nullptr;
-    fopen_s(&logFile, "fm07_reputation.log", "a");
+    fopen_s(&logFile, repLogPath.c_str(), "a");
+
     if (logFile) {
         fprintf(logFile, "=== Season Rollover %d (June 25) ===\n", currentYear);
     }
@@ -583,16 +613,29 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
     }
 }
 
+static bool g_LoggedStartupDiag = false;
+
 void __fastcall Hooked_FinanceTick(void* thisPtr, void* edx, void* msgArg) {
     g_LastHookStage = "Hooked_FinanceTick";
     Original_FinanceTick(thisPtr, edx, msgArg);
 
-    // Do not run during initial database load or new-game competition setup
-    if (*reinterpret_cast<uint8_t*>(ADDR_DB_INITIALIZED) == 0) return;
-    if (GetTickCount() - g_StartupTick < 15000) return;
-
+    uint8_t dbInit      = *reinterpret_cast<uint8_t*>(ADDR_DB_INITIALIZED);
     int16_t currentYear = *reinterpret_cast<int16_t*>(ADDR_CURRENT_YEAR);
     int16_t dayOfYear   = *reinterpret_cast<int16_t*>(ADDR_DAY_OF_YEAR);
+
+    if (!g_LoggedStartupDiag && GetTickCount() - g_StartupTick >= 15000) {
+        g_LoggedStartupDiag = true;
+        uintptr_t db0 = *reinterpret_cast<uintptr_t*>(ADDR_G_DATABASE);
+        uintptr_t t10 = *reinterpret_cast<uintptr_t*>(ADDR_G_DATABASE + 0x10);
+        uintptr_t t14 = *reinterpret_cast<uintptr_t*>(ADDR_G_DATABASE + 0x14);
+        WriteDebugLine(
+            "[DIAG] Hook active | dbInit=%u | year=%d | day=%d | db0=0x%08X | +0x10=0x%08X | +0x14=0x%08X\n",
+            dbInit, currentYear, dayOfYear, db0, t10, t14
+        );
+    }
+
+    if (dbInit == 0) return;
+    if (GetTickCount() - g_StartupTick < 15000) return;
 
     // Run once per season starting at the end of the 2006/07 season (June 25, 2007)
     if (dayOfYear >= 175 && currentYear >= 2007 && currentYear != g_LastProcessedYear) {
