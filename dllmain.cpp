@@ -434,20 +434,40 @@ static T* ResolveVirtualBase(void* outer) {
     return reinterpret_cast<T*>(basePtr);
 }
 
-static float GetClubLatestUefaCoeff(const CLUB* club) {
-    const uint8_t* base = reinterpret_cast<const uint8_t*>(club);
-    if (!IsReadablePtr(base, 0x10C)) {
+static float GetClubLatestUefaCoeff(void* outerClub) {
+    const uint8_t* clubBytes = reinterpret_cast<const uint8_t*>(outerClub);
+    if (!IsReadablePtr(clubBytes, 0x1A8)) return 0.0f;
+
+    const uint8_t* uefaInfo = *reinterpret_cast<const uint8_t* const*>(clubBytes + 0x1A4);
+    if (!IsReadablePtr(uefaInfo, 0x10)) return 0.0f;
+
+    const float* seasons = *reinterpret_cast<const float* const*>(uefaInfo + 0x08);
+    int cnt              = *reinterpret_cast<const int*>(uefaInfo + 0x0C);
+    if (cnt <= 0 || cnt > 5 || !IsReadablePtr(seasons, static_cast<size_t>(cnt) * sizeof(float))) {
         return 0.0f;
     }
 
-    const float* data = *reinterpret_cast<const float* const*>(base + 0x104);
-    int arrayCount    = *reinterpret_cast<const int*>(base + 0x108);
-    if (arrayCount <= 0 || arrayCount > 5 || !IsReadablePtr(data, static_cast<size_t>(arrayCount) * sizeof(float))) {
-        return 0.0f;
+    // Latest completed season is at the end (or index 0 if newest-first); take the most recent non-zero entry
+    float latest = seasons[cnt - 1];
+    if (latest <= 0.0f && cnt > 1) {
+        latest = seasons[0];
     }
+    return (latest >= 0.0f && latest <= 100.0f) ? latest : 0.0f;
+}
 
-    float pts = data[0];
-    return (pts >= 0.0f && pts <= 100.0f) ? pts : 0.0f;
+static uint8_t* GetClubNation(void* outerClub) {
+    const uint8_t* clubBytes = reinterpret_cast<const uint8_t*>(outerClub);
+    if (!IsReadablePtr(clubBytes, 0x124)) return nullptr;
+
+    uint8_t* nat = *reinterpret_cast<uint8_t* const*>(clubBytes + 0x120);
+    if (!IsReadablePtr(nat, 0x18)) return nullptr;
+
+    int16_t rep   = *reinterpret_cast<const int16_t*>(nat + 0x0E);
+    int16_t youth = *reinterpret_cast<const int16_t*>(nat + 0x14);
+    if (rep < 100 || rep > 10000 || youth < 1 || youth > 200) {
+        return nullptr;
+    }
+    return nat;
 }
 
 static void* Native_GetClubDivision(void* outerClub) {
@@ -540,10 +560,11 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
     if (clubCnt <= 0 || clubCnt > 100000) return;
     if (!IsReadablePtr(rawClubs, static_cast<size_t>(clubCnt) * sizeof(void*))) return;
 
-    std::unordered_map<COMP*, std::vector<int>> leagueClubReps;
-    std::unordered_map<COMP*, double>           leagueUefaSum;
-    std::unordered_map<COMP*, int>              leagueEuroClubs;
-    std::unordered_map<COMP*, void*>            compToOuter;
+    std::unordered_map<COMP*, std::vector<int>>              leagueClubReps;
+    std::unordered_map<COMP*, double>                        leagueUefaSum;
+    std::unordered_map<COMP*, int>                           leagueEuroClubs;
+    std::unordered_map<COMP*, void*>                         compToOuter;
+    std::unordered_map<COMP*, std::unordered_map<uint8_t*, int>> leagueNationVotes;
 
     for (int i = 0; i < clubCnt; ++i) {
         void* outerClub = rawClubs[i];
@@ -560,8 +581,12 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
             leagueClubReps[targetComp].push_back(clubRep);
         }
 
-        const CLUB* baseClub = ResolveVirtualBase<CLUB>(outerClub);
-        float uefaPts = GetClubLatestUefaCoeff(baseClub);
+        uint8_t* nat = GetClubNation(outerClub);
+        if (nat != nullptr) {
+            leagueNationVotes[targetComp][nat] += 1;
+        }
+
+        float uefaPts = GetClubLatestUefaCoeff(outerClub);
         if (uefaPts > 0.0f) {
             leagueUefaSum[targetComp] += static_cast<double>(uefaPts);
             leagueEuroClubs[targetComp] += 1;
@@ -576,49 +601,8 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
         fprintf(logFile, "=== Season Rollover %d (June 25) | Active Divisions: %zu ===\n",
             currentYear, leagueClubReps.size());
     }
-    
-if (logFile) {
-    for (int i = 0; i < clubCnt; ++i) {
-        void* outerClub = rawClubs[i];
-        if (Native_GetClubReputation(outerClub) < 8500) continue;
-        const uint8_t* p = reinterpret_cast<const uint8_t*>(outerClub);
-        if (!IsReadablePtr(p, 0x1E4)) continue;
 
-        // 1. Inspect the 5 entries at +0x188 (count at +0x18C)
-       const void* const* coeffEntries = *reinterpret_cast<const void* const* const*>(p + 0x188);
-        int coeffCnt = *reinterpret_cast<const int*>(p + 0x18C);
-        fprintf(logFile, "  [DIAG UEFA] cnt=%d entries=%p\n", coeffCnt, coeffEntries);
-        if (coeffCnt > 0 && coeffCnt <= 5 && IsReadablePtr(coeffEntries, coeffCnt * 4)) {
-            for (int k = 0; k < coeffCnt; ++k) {
-                const uint8_t* e = reinterpret_cast<const uint8_t*>(coeffEntries[k]);
-                if (IsReadablePtr(e, 0x18)) {
-                    fprintf(logFile, "    entry[%d]=%p: [0]=0x%08X [4]=0x%08X (f=%.3f) [8]=0x%08X (f=%.3f) [C]=0x%08X\n",
-                        k, e,
-                        *reinterpret_cast<const uint32_t*>(e + 0x00),
-                        *reinterpret_cast<const uint32_t*>(e + 0x04), *reinterpret_cast<const float*>(e + 0x04),
-                        *reinterpret_cast<const uint32_t*>(e + 0x08), *reinterpret_cast<const float*>(e + 0x08),
-                        *reinterpret_cast<const uint32_t*>(e + 0x0C));
-                }
-            }
-        }
-
-        // 2. Check candidate NATION* pointers (+0x080, +0x118, +0x11C, +0x120, +0x128, +0x134, +0x168, +0x174, +0x1D0)
-        for (int off : { 0x080, 0x118, 0x11C, 0x120, 0x128, 0x134, 0x168, 0x174, 0x1D0 }) {
-            const uint8_t* sub = *reinterpret_cast<const uint8_t* const*>(p + off);
-            if (IsReadablePtr(sub, 0x40)) {
-                fprintf(logFile, "    cand +0x%03X -> %p: ", off, sub);
-                for (int wOff = 0x08; wOff <= 0x28; wOff += 2) {
-                    int16_t w = *reinterpret_cast<const int16_t*>(sub + wOff);
-                    if (w != 0) fprintf(logFile, "+0x%02X=%d ", wOff, w);
-                }
-                fprintf(logFile, "\n");
-            }
-        }
-        break;
-    }
-}
-
-    std::unordered_set<NATION*> updatedNations;
+    std::unordered_set<uint8_t*> updatedNations;
     int updatedCount = 0;
 
     for (auto& kv : leagueClubReps) {
@@ -634,6 +618,12 @@ if (logFile) {
             g_BaselineLeagueRep[comp] = oldRep;
         }
 
+        void*   outerDiv = compToOuter[comp];
+        int32_t realUid  = Native_GetCompUID(outerDiv);
+        int8_t  divLevel = IsReadablePtr(outerDiv, 0xE6)
+            ? *reinterpret_cast<int8_t*>(reinterpret_cast<uint8_t*>(outerDiv) + 0xE4)
+            : comp->division_level;
+
         std::sort(reps.begin(), reps.end(), std::greater<int>());
 
         double weightedSum = 0.0;
@@ -641,12 +631,14 @@ if (logFile) {
         int eliteCount = std::min(count, 6);
 
         for (int j = 0; j < count; ++j) {
-            double w = (j < eliteCount) ? 3.0 : 1.0;
+            double w = (j < eliteCount) ? 3.5 : 1.0;
             weightedSum += static_cast<double>(reps[j]) * w;
             totalWeight += w;
         }
 
-        double targetRep  = std::min(10000.0, (weightedSum / totalWeight) + 950.0);
+        // Top-flight leagues carry a +1350 prestige offset (lower divisions +850) to match FM07's equilibrium
+        double prestigeOffset = (divLevel == 1 || oldRep >= 6500) ? 1350.0 : 850.0;
+        double targetRep  = std::min(10000.0, (weightedSum / totalWeight) + prestigeOffset);
         double updatedRep = static_cast<double>(oldRep) + (targetRep - static_cast<double>(oldRep)) * 0.05;
 
         int euroBonus = 0;
@@ -666,32 +658,42 @@ if (logFile) {
         comp->reputation = static_cast<int16_t>(finalRep);
         ++updatedCount;
 
-        void*   outerDiv = compToOuter[comp];
-        int32_t realUid  = Native_GetCompUID(outerDiv);
-        int8_t  divLevel = IsReadablePtr(outerDiv, 0xE6)
-            ? *reinterpret_cast<int8_t*>(reinterpret_cast<uint8_t*>(outerDiv) + 0xE4)
-            : comp->division_level;
+        // Pick majority NATION* of the clubs in this top-flight league
+        uint8_t* nat = nullptr;
+        int bestVotes = 0;
+        for (const auto& nv : leagueNationVotes[comp]) {
+            if (nv.second > bestVotes) {
+                bestVotes = nv.second;
+                nat = nv.first;
+            }
+        }
 
         int oldYouth = 0;
         int newYouth = 0;
 
-        NATION* nat = (divLevel == 1 || oldRep >= 6000) ? Native_GetCompNation(outerDiv, comp) : nullptr;
-        if (IsReadablePtr(nat, 0x20) && updatedNations.insert(nat).second) {
-            double updatedNat = static_cast<double>(nat->reputation) +
-                                (static_cast<double>(finalRep) - static_cast<double>(nat->reputation)) * 0.10;
-            nat->reputation = static_cast<int16_t>(ClampVal(static_cast<int>(updatedNat + 0.5), 100, 10000));
+        if ((divLevel == 1 || oldRep >= 6500) && nat != nullptr && updatedNations.insert(nat).second) {
+            int16_t* natRepPtr   = reinterpret_cast<int16_t*>(nat + 0x0E);
+            int16_t* natYouthPtr = reinterpret_cast<int16_t*>(nat + 0x14);
 
-            oldYouth = nat->youth_rating;
+            int oldNatRep = *natRepPtr;
+            double updatedNat = static_cast<double>(oldNatRep) +
+                                (static_cast<double>(finalRep) - static_cast<double>(oldNatRep)) * 0.10;
+            *natRepPtr = static_cast<int16_t>(ClampVal(static_cast<int>(updatedNat + 0.5), 100, 10000));
+
+            oldYouth = *natYouthPtr;
+            newYouth = oldYouth;
             double targetYouth = 25.0 + (static_cast<double>(finalRep) / 10000.0) * 140.0;
-            double gap   = targetYouth - static_cast<double>(oldYouth);
-            double delta = ClampVal(gap * 0.06, -2.0, 2.0);
+            double gap = targetYouth - static_cast<double>(oldYouth);
 
-            int step = (delta >= 0.0) ? static_cast<int>(delta + 0.5) : static_cast<int>(delta - 0.5);
-            if (step == 0 && gap >= 8.0)  step = 1;
-            if (step == 0 && gap <= -8.0) step = -1;
-
-            newYouth = ClampVal(oldYouth + step, 15, 165);
-            nat->youth_rating = static_cast<int16_t>(newYouth);
+            // Only raise youth rating if the league actually grew, and only lower it if the league declined
+            if (finalRep > oldRep && gap > 4.0) {
+                int step = ClampVal(static_cast<int>(gap * 0.06 + 0.5), 1, 2);
+                newYouth = ClampVal(oldYouth + step, 15, 195);
+            } else if (finalRep < oldRep && gap < -4.0) {
+                int step = ClampVal(static_cast<int>(gap * 0.06 - 0.5), -2, -1);
+                newYouth = ClampVal(oldYouth + step, 15, 195);
+            }
+            *natYouthPtr = static_cast<int16_t>(newYouth);
         }
 
         if (logFile) {
