@@ -789,7 +789,10 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
     (void)reserved;
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(hModule);
-        AddVectoredExceptionHandler(1, Fm07CrashHandler);
+
+        std::string path = GetGameFolderPath("fm07_crash.log");
+        strncpy_s(g_CrashLogPath, path.c_str(), _TRUNCATE);
+        SetUnhandledExceptionFilter(Fm07CrashHandler);
 
         if (MH_Initialize() == MH_OK) {
             MH_CreateHook(
