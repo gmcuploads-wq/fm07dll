@@ -435,17 +435,13 @@ static T* ResolveVirtualBase(void* outer) {
 }
 
 static float GetClubLatestUefaCoeff(const CLUB* club) {
-    if (!IsReadablePtr(club, 0x199) || !club->uefa_coeff_list || club->uefa_coeff_cnt == 0 || club->uefa_coeff_cnt > 5) {
+    const uint8_t* base = reinterpret_cast<const uint8_t*>(club);
+    if (!IsReadablePtr(base, 0x10C)) {
         return 0.0f;
     }
 
-    const uint8_t* listPtr = reinterpret_cast<const uint8_t*>(club->uefa_coeff_list);
-    if (!IsReadablePtr(listPtr, 12)) {
-        return 0.0f;
-    }
-
-    const float* data = *reinterpret_cast<const float* const*>(listPtr + 0x04);
-    int arrayCount    = *reinterpret_cast<const int*>(listPtr + 0x08);
+    const float* data = *reinterpret_cast<const float* const*>(base + 0x104);
+    int arrayCount    = *reinterpret_cast<const int*>(base + 0x108);
     if (arrayCount <= 0 || arrayCount > 5 || !IsReadablePtr(data, static_cast<size_t>(arrayCount) * sizeof(float))) {
         return 0.0f;
     }
