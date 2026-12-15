@@ -578,37 +578,32 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
     }
     
 if (logFile) {
-    int dumped = 0;
-    for (int i = 0; i < clubCnt && dumped < 3; ++i) {
+    for (int i = 0; i < clubCnt; ++i) {
         void* outerClub = rawClubs[i];
         int16_t rep = Native_GetClubReputation(outerClub);
-        if (rep < 8200) continue;
+        if (rep < 8500) continue;
 
-        const uint8_t* base = reinterpret_cast<const uint8_t*>(ResolveVirtualBase<CLUB>(outerClub));
-        if (!IsReadablePtr(base, 0x110)) continue;
+        const uint8_t* p = reinterpret_cast<const uint8_t*>(outerClub);
+        if (!IsReadablePtr(p, 0x1E4)) continue;
 
-        fprintf(logFile, "  [DIAG ELITE CLUB %d] outer=%p base=%p delta=0x%X rep=%d\n    base+0xFC..+0x110: ",
-            i, outerClub, base, static_cast<unsigned>(base - reinterpret_cast<const uint8_t*>(outerClub)), rep);
-        for (int off = 0xFC; off <= 0x10C; off += 4) {
-            fprintf(logFile, "+0x%03X=0x%08X ", off, *reinterpret_cast<const uint32_t*>(base + off));
-        }
-        fprintf(logFile, "\n    base ptrs (+0x00..+0x9C): ");
-        for (int off = 0x00; off < 0xA0; off += 4) {
-            uintptr_t sub = *reinterpret_cast<const uintptr_t*>(base + off);
-            if (IsReadablePtr(reinterpret_cast<void*>(sub), 0x24)) {
-                fprintf(logFile, "+0x%02X->%p(id8=%d,idC=%d,w1C=%d,w1E=%d) ",
-                    off, reinterpret_cast<void*>(sub),
-                    *reinterpret_cast<const int32_t*>(sub + 0x08),
-                    *reinterpret_cast<const int32_t*>(sub + 0x0C),
-                    *reinterpret_cast<const int16_t*>(sub + 0x1C),
-                    *reinterpret_cast<const int16_t*>(sub + 0x1E));
+        fprintf(logFile, "  [DIAG ELITE %d] outer=%p rep=%d\n", i, p, rep);
+        for (int off = 0x00; off < 0x1E4; off += 4) {
+            uint32_t val = *reinterpret_cast<const uint32_t*>(p + off);
+            if (val != 0) {
+                fprintf(logFile, "    +0x%03X = 0x%08X", off, val);
+                if (IsReadablePtr(reinterpret_cast<void*>(val), 0x20)) {
+                    fprintf(logFile, " -> [0]=0x%08X [4]=0x%08X [8]=0x%08X [C]=0x%08X",
+                        *reinterpret_cast<const uint32_t*>(val + 0x00),
+                        *reinterpret_cast<const uint32_t*>(val + 0x04),
+                        *reinterpret_cast<const uint32_t*>(val + 0x08),
+                        *reinterpret_cast<const uint32_t*>(val + 0x0C));
+                }
+                fprintf(logFile, "\n");
             }
         }
-        fprintf(logFile, "\n");
-        ++dumped;
+        break;
     }
 }
-
 
     std::unordered_set<NATION*> updatedNations;
     int updatedCount = 0;
