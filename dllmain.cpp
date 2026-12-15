@@ -751,7 +751,7 @@ static LONG WINAPI Fm07CrashHandler(EXCEPTION_POINTERS* ep) {
         {
             static std::string crashLogPath = GetGameFolderPath("fm07_crash.log");
             FILE* f = nullptr;
-            fopen_s(&f, crashLogPath.c_str(), "a");
+            fopen_s(&f, crashLogPath.c_str(), "w");
             if (f) {
                 fprintf(f, "Exception Code : 0x%08lX\n", code);
                 fprintf(f, "Crash EIP      : 0x%08lX\n", reinterpret_cast<uintptr_t>(ep->ExceptionRecord->ExceptionAddress));
