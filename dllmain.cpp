@@ -119,8 +119,8 @@ FinanceTick_t     Original_FinanceTick     = nullptr;
 static volatile const char* g_LastHookStage     = "None";
 static int16_t              g_LastProcessedYear = -1;
 static DWORD                g_StartupTick       = GetTickCount();
-using ProcessPayment_t = void(__cdecl*)(uintptr_t paymentPtr);
-ProcessPayment_t Original_ProcessPayment = nullptr;
+using ProcessPayment_t = void (__fastcall*)(void* thisPtr, void* edx, uintptr_t paymentPtr);
+static ProcessPayment_t Original_ProcessPayment = nullptr;
 
 static std::unordered_map<COMP*, int> g_BaselineLeagueRep;
 
