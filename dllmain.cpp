@@ -285,7 +285,7 @@ uint32_t __fastcall Hooked_WriteCompressed(
     Stream_Seek(dstStream, headerPos);
     Call_WriteUint32(dstStream, compressedBytes);
     Stream_Seek(dstStream, endPos);
-
+    g_LastHookStage = "Idle";
     return 1;
 }
 
@@ -370,15 +370,29 @@ bool __fastcall Hooked_ReadCompressed(
     }
 
     ZSTD_freeDCtx(dctx);
+    g_LastHookStage = "Idle";
     return success;
 }
 
 // ============================================================================
 // Database Memory & Inspection Helpers
 // ============================================================================
-static bool IsReadablePtr(const void* ptr, size_t bytes = 4) {
-    if (!ptr || reinterpret_cast<uintptr_t>(ptr) < 0x10000) return false;
-    return !IsBadReadPtr(ptr, bytes);
+static bool IsReadablePtr(const void* ptr, size_t size) {
+    uintptr_t addr = reinterpret_cast<uintptr_t>(ptr);
+    if (addr < 0x10000 || addr > 0x7FFEFFFF) return false;
+
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (VirtualQuery(ptr, &mbi, sizeof(mbi)) == 0) return false;
+    if (mbi.State != MEM_COMMIT) return false;
+
+    DWORD prot = mbi.Protect & 0xFF;
+    bool readable = (prot == PAGE_READONLY || prot == PAGE_READWRITE ||
+                     prot == PAGE_WRITECOPY || prot == PAGE_EXECUTE_READ ||
+                     prot == PAGE_EXECUTE_READWRITE || prot == PAGE_EXECUTE_WRITECOPY);
+    if (!readable) return false;
+
+    uintptr_t regionEnd = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+    return (addr + size) <= regionEnd;
 }
 
 static std::string GetGameFolderPath(const char* filename) {
@@ -408,21 +422,16 @@ static float GetClubLatestUefaCoeff(const CLUB* club) {
     if (!IsReadablePtr(club, 0x199) || !club->uefa_coeff_list || club->uefa_coeff_cnt == 0 || club->uefa_coeff_cnt > 5) {
         return 0.0f;
     }
-    if (!IsReadablePtr(club->uefa_coeff_list, 12)) return 0.0f;
-    int arrayCount = *reinterpret_cast<const int*>(reinterpret_cast<const uint8_t*>(club->uefa_coeff_list) + 0x08);
-    if (arrayCount <= 0 || arrayCount > 5) return 0.0f;
+    const uint8_t* listPtr = reinterpret_cast<const uint8_t*>(club->uefa_coeff_list);
+    if (!IsReadablePtr(listPtr, 12)) return 0.0f;
 
-    void** vtable = *reinterpret_cast<void***>(club->uefa_coeff_list);
-    if (!IsReadablePtr(vtable, 0x30)) return 0.0f;
+    const float* data = *reinterpret_cast<const float* const*>(listPtr + 0x04);
+    int arrayCount    = *reinterpret_cast<const int*>(listPtr + 0x08);
+    if (arrayCount <= 0 || arrayCount > 5 || !IsReadablePtr(data, arrayCount * sizeof(float))) {
+        return 0.0f;
+    }
 
-    using GetCoeffFn = float*(__thiscall*)(void*, int);
-    auto fn = reinterpret_cast<GetCoeffFn>(vtable[0x2C / 4]);
-    if (!IsReadablePtr(reinterpret_cast<const void*>(fn), 4)) return 0.0f;
-
-    float* latestPtr = fn(club->uefa_coeff_list, 0);
-    if (!IsReadablePtr(latestPtr, sizeof(float))) return 0.0f;
-
-    float pts = *latestPtr;
+    float pts = data[0];
     return (pts >= 0.0f && pts <= 100.0f) ? pts : 0.0f;
 }
 
@@ -519,8 +528,12 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
     std::unordered_map<COMP*, int>              leagueEuroClubs;
     std::unordered_map<COMP*, void*>            compToOuter;
 
+    if (clubCnt <= 0 || clubCnt > 100000) return;
+    if (!IsReadablePtr(rawClubs, static_cast<size_t>(clubCnt) * sizeof(void*))) return;
+    
     for (int i = 0; i < clubCnt; ++i) {
-        void* outerClub  = rawClubs[i];
+        void* outerClub = rawClubs[i];
+        if (!IsReadablePtr(outerClub, 0x20)) continue;
         void* outerDiv   = Native_GetClubDivision(outerClub);
         COMP* targetComp = ResolveCompBase(outerDiv);
         if (!targetComp) continue;
@@ -651,6 +664,7 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
     }
 }
 
+typedef void (__fastcall* tProcessPayment)(void* thisPtr, void* edx, uintptr_t paymentPtr);
 void __cdecl Hooked_ProcessPayment(uintptr_t paymentPtr) {
     g_LastHookStage = "Hooked_ProcessPayment";
 
@@ -687,7 +701,8 @@ void __cdecl Hooked_ProcessPayment(uintptr_t paymentPtr) {
         }
     }
 
-    Original_ProcessPayment(paymentPtr);
+    Original_ProcessPayment(thisPtr, edx, paymentPtr);
+    g_LastHookStage = "Idle";
 }
 
 void __fastcall Hooked_FinanceTick(void* thisPtr, void* edx, void* msgArg) {
@@ -704,6 +719,7 @@ void __fastcall Hooked_FinanceTick(void* thisPtr, void* edx, void* msgArg) {
         g_LastProcessedYear = currentYear;
         RecalculateLeagueReputations(currentYear);
     }
+    g_LastHookStage = "Idle";
 }
 
 // ============================================================================
