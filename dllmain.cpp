@@ -576,45 +576,48 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
         fprintf(logFile, "=== Season Rollover %d (June 25) | Active Divisions: %zu ===\n",
             currentYear, leagueClubReps.size());
     }
+    
     if (logFile) {
-    // 1. Dump raw uint32_t / float values from CLUB + 0x100..0x10C for up to 5 clubs with non-empty UEFA arrays
-    int dumpedClubs = 0;
-    for (int i = 0; i < clubCnt && dumpedClubs < 5; ++i) {
-        const uint8_t* base = reinterpret_cast<const uint8_t*>(ResolveVirtualBase<CLUB>(rawClubs[i]));
-        if (!IsReadablePtr(base, 0x10C)) continue;
-
-        const uint32_t* data = *reinterpret_cast<const uint32_t* const*>(base + 0x104);
-        int arrayCount       = *reinterpret_cast<const int*>(base + 0x108);
-        if (arrayCount > 0 && arrayCount <= 5 && IsReadablePtr(data, arrayCount * 4)) {
-            fprintf(logFile, "  [DIAG CLUB %d] uefa_cnt=%d | raw_u32: ", i, arrayCount);
-            for (int k = 0; k < arrayCount; ++k) {
-                float asFloat = *reinterpret_cast<const float*>(&data[k]);
-                fprintf(logFile, "0x%08X (u=%u, f=%.3f) ", data[k], data[k], asFloat);
-            }
-            fprintf(logFile, "\n");
-            ++dumpedClubs;
-        }
-    }
-
-    // 2. Dump int16_t words at +0x00..+0x5E of COMP->nation for a top-flight league (e.g., UID 761 / 45 / 800)
     for (auto& kv : leagueClubReps) {
         COMP* comp = kv.first;
         void* outerDiv = compToOuter[comp];
         int32_t uid = Native_GetCompUID(outerDiv);
-        if ((uid == 761 || uid == 45 || uid == 800) && IsReadablePtr(comp, sizeof(COMP))) {
-            const uint8_t* natBytes = reinterpret_cast<const uint8_t*>(comp->nation);
-            fprintf(logFile, "  [DIAG COMP UID %d] comp->nation=%p | readable=%d\n",
-                uid, natBytes, IsReadablePtr(natBytes, 0x60) ? 1 : 0);
-            if (IsReadablePtr(natBytes, 0x60)) {
-                fprintf(logFile, "    NATION int16 words (+0x00..+0x5E): ");
-                for (int off = 0x00; off < 0x60; off += 2) {
-                    int16_t w = *reinterpret_cast<const int16_t*>(natBytes + off);
-                    if (w != 0) fprintf(logFile, "+0x%02X=%d ", off, w);
+        if (uid == 761) {
+            // 1. Dump outerDiv pointers (+0x00..+0x15C) to find the exact NATION* offset
+            const uint8_t* divBytes = reinterpret_cast<const uint8_t*>(outerDiv);
+            if (IsReadablePtr(divBytes, 0x160)) {
+                fprintf(logFile, "  [DIAG UID 761 outerDiv=%p]\n", divBytes);
+                for (int off = 0x00; off < 0x160; off += 4) {
+                    uintptr_t ptrVal = *reinterpret_cast<const uintptr_t*>(divBytes + off);
+                    if (IsReadablePtr(reinterpret_cast<void*>(ptrVal), 0x30)) {
+                        int32_t subUid = *reinterpret_cast<const int32_t*>(ptrVal + 0x08);
+                        int32_t subUid2 = *reinterpret_cast<const int32_t*>(ptrVal + 0x0C);
+                        int16_t w1C = *reinterpret_cast<const int16_t*>(ptrVal + 0x1C);
+                        int16_t w1E = *reinterpret_cast<const int16_t*>(ptrVal + 0x1E);
+                        fprintf(logFile, "    +0x%03X -> %p (id8=%d, idC=%d, w1C=%d, w1E=%d)\n",
+                            off, reinterpret_cast<void*>(ptrVal), subUid, subUid2, w1C, w1E);
+                    }
                 }
-                fprintf(logFile, "\n");
             }
             break;
         }
+    }
+
+    // 2. Dump CLUB + 0xFC..0x114 for the first 3 clubs with rep >= 7500 (e.g., Arsenal/Chelsea/Man Utd)
+    int dumpedClubs = 0;
+    for (int i = 0; i < clubCnt && dumpedClubs < 3; ++i) {
+        int16_t rep = Native_GetClubReputation(rawClubs[i]);
+        if (rep < 7500) continue;
+        const uint8_t* base = reinterpret_cast<const uint8_t*>(ResolveVirtualBase<CLUB>(rawClubs[i]));
+        if (!IsReadablePtr(base, 0x118)) continue;
+
+        fprintf(logFile, "  [DIAG CLUB rep=%d base=%p]\n    ", rep, base);
+        for (int off = 0xFC; off <= 0x114; off += 4) {
+            uint32_t val = *reinterpret_cast<const uint32_t*>(base + off);
+            fprintf(logFile, "+0x%03X=0x%08X ", off, val);
+        }
+        fprintf(logFile, "\n");
+        ++dumpedClubs;
     }
 }
 
