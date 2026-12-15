@@ -580,23 +580,36 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
 if (logFile) {
     for (int i = 0; i < clubCnt; ++i) {
         void* outerClub = rawClubs[i];
-        int16_t rep = Native_GetClubReputation(outerClub);
-        if (rep < 8500) continue;
-
+        if (Native_GetClubReputation(outerClub) < 8500) continue;
         const uint8_t* p = reinterpret_cast<const uint8_t*>(outerClub);
         if (!IsReadablePtr(p, 0x1E4)) continue;
 
-        fprintf(logFile, "  [DIAG ELITE %d] outer=%p rep=%d\n", i, p, rep);
-        for (int off = 0x00; off < 0x1E4; off += 4) {
-            uint32_t val = *reinterpret_cast<const uint32_t*>(p + off);
-            if (val != 0) {
-                fprintf(logFile, "    +0x%03X = 0x%08X", off, val);
-                if (IsReadablePtr(reinterpret_cast<void*>(val), 0x20)) {
-                    fprintf(logFile, " -> [0]=0x%08X [4]=0x%08X [8]=0x%08X [C]=0x%08X",
-                        *reinterpret_cast<const uint32_t*>(val + 0x00),
-                        *reinterpret_cast<const uint32_t*>(val + 0x04),
-                        *reinterpret_cast<const uint32_t*>(val + 0x08),
-                        *reinterpret_cast<const uint32_t*>(val + 0x0C));
+        // 1. Inspect the 5 entries at +0x188 (count at +0x18C)
+        void** coeffEntries = *reinterpret_cast<void***>(p + 0x188);
+        int coeffCnt = *reinterpret_cast<const int*>(p + 0x18C);
+        fprintf(logFile, "  [DIAG UEFA] cnt=%d entries=%p\n", coeffCnt, coeffEntries);
+        if (coeffCnt > 0 && coeffCnt <= 5 && IsReadablePtr(coeffEntries, coeffCnt * 4)) {
+            for (int k = 0; k < coeffCnt; ++k) {
+                const uint8_t* e = reinterpret_cast<const uint8_t*>(coeffEntries[k]);
+                if (IsReadablePtr(e, 0x18)) {
+                    fprintf(logFile, "    entry[%d]=%p: [0]=0x%08X [4]=0x%08X (f=%.3f) [8]=0x%08X (f=%.3f) [C]=0x%08X\n",
+                        k, e,
+                        *reinterpret_cast<const uint32_t*>(e + 0x00),
+                        *reinterpret_cast<const uint32_t*>(e + 0x04), *reinterpret_cast<const float*>(e + 0x04),
+                        *reinterpret_cast<const uint32_t*>(e + 0x08), *reinterpret_cast<const float*>(e + 0x08),
+                        *reinterpret_cast<const uint32_t*>(e + 0x0C));
+                }
+            }
+        }
+
+        // 2. Check candidate NATION* pointers (+0x080, +0x118, +0x11C, +0x120, +0x128, +0x134, +0x168, +0x174, +0x1D0)
+        for (int off : { 0x080, 0x118, 0x11C, 0x120, 0x128, 0x134, 0x168, 0x174, 0x1D0 }) {
+            const uint8_t* sub = *reinterpret_cast<const uint8_t* const*>(p + off);
+            if (IsReadablePtr(sub, 0x40)) {
+                fprintf(logFile, "    cand +0x%03X -> %p: ", off, sub);
+                for (int wOff = 0x08; wOff <= 0x28; wOff += 2) {
+                    int16_t w = *reinterpret_cast<const int16_t*>(sub + wOff);
+                    if (w != 0) fprintf(logFile, "+0x%02X=%d ", wOff, w);
                 }
                 fprintf(logFile, "\n");
             }
