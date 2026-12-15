@@ -379,20 +379,36 @@ bool __fastcall Hooked_ReadCompressed(
 // ============================================================================
 static bool IsReadablePtr(const void* ptr, size_t size) {
     uintptr_t addr = reinterpret_cast<uintptr_t>(ptr);
-    if (addr < 0x10000 || addr > 0x7FFEFFFF) return false;
+    if (addr < 0x10000 || addr > 0x7FFEFFFF || size == 0 || addr > UINTPTR_MAX - size) {
+        return false;
+    }
 
-    MEMORY_BASIC_INFORMATION mbi{};
-    if (VirtualQuery(ptr, &mbi, sizeof(mbi)) == 0) return false;
-    if (mbi.State != MEM_COMMIT) return false;
+    uintptr_t cur = addr;
+    uintptr_t end = addr + size;
+    while (cur < end) {
+        MEMORY_BASIC_INFORMATION mbi{};
+        if (VirtualQuery(reinterpret_cast<const void*>(cur), &mbi, sizeof(mbi)) == 0) {
+            return false;
+        }
+        if (mbi.State != MEM_COMMIT) {
+            return false;
+        }
 
-    DWORD prot = mbi.Protect & 0xFF;
-    bool readable = (prot == PAGE_READONLY || prot == PAGE_READWRITE ||
-                     prot == PAGE_WRITECOPY || prot == PAGE_EXECUTE_READ ||
-                     prot == PAGE_EXECUTE_READWRITE || prot == PAGE_EXECUTE_WRITECOPY);
-    if (!readable) return false;
+        DWORD prot = mbi.Protect & 0xFF;
+        bool readable = (prot == PAGE_READONLY || prot == PAGE_READWRITE ||
+                         prot == PAGE_WRITECOPY || prot == PAGE_EXECUTE_READ ||
+                         prot == PAGE_EXECUTE_READWRITE || prot == PAGE_EXECUTE_WRITECOPY);
+        if (!readable) {
+            return false;
+        }
 
-    uintptr_t regionEnd = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
-    return (addr + size) <= regionEnd;
+        uintptr_t regionEnd = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+        if (regionEnd <= cur) {
+            return false;
+        }
+        cur = regionEnd;
+    }
+    return true;
 }
 
 static std::string GetGameFolderPath(const char* filename) {
@@ -422,12 +438,15 @@ static float GetClubLatestUefaCoeff(const CLUB* club) {
     if (!IsReadablePtr(club, 0x199) || !club->uefa_coeff_list || club->uefa_coeff_cnt == 0 || club->uefa_coeff_cnt > 5) {
         return 0.0f;
     }
+
     const uint8_t* listPtr = reinterpret_cast<const uint8_t*>(club->uefa_coeff_list);
-    if (!IsReadablePtr(listPtr, 12)) return 0.0f;
+    if (!IsReadablePtr(listPtr, 12)) {
+        return 0.0f;
+    }
 
     const float* data = *reinterpret_cast<const float* const*>(listPtr + 0x04);
     int arrayCount    = *reinterpret_cast<const int*>(listPtr + 0x08);
-    if (arrayCount <= 0 || arrayCount > 5 || !IsReadablePtr(data, arrayCount * sizeof(float))) {
+    if (arrayCount <= 0 || arrayCount > 5 || !IsReadablePtr(data, static_cast<size_t>(arrayCount) * sizeof(float))) {
         return 0.0f;
     }
 
@@ -510,6 +529,7 @@ template <typename T>
 static inline T ClampVal(T val, T lo, T hi) {
     return (val < lo) ? lo : ((val > hi) ? hi : val);
 }
+
 static void RecalculateLeagueReputations(int16_t currentYear) {
     if (*reinterpret_cast<uint8_t*>(ADDR_DB_INITIALIZED) == 0) return;
 
@@ -521,19 +541,18 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
 
     void** rawClubs = *reinterpret_cast<void***>(clubArray + 0x04);
     int    clubCnt  = *reinterpret_cast<int*>(clubArray + 0x08);
-    if (!IsReadablePtr(rawClubs, 4) || clubCnt <= 0) return;
+    if (clubCnt <= 0 || clubCnt > 100000) return;
+    if (!IsReadablePtr(rawClubs, static_cast<size_t>(clubCnt) * sizeof(void*))) return;
 
     std::unordered_map<COMP*, std::vector<int>> leagueClubReps;
     std::unordered_map<COMP*, double>           leagueUefaSum;
     std::unordered_map<COMP*, int>              leagueEuroClubs;
     std::unordered_map<COMP*, void*>            compToOuter;
 
-    if (clubCnt <= 0 || clubCnt > 100000) return;
-    if (!IsReadablePtr(rawClubs, static_cast<size_t>(clubCnt) * sizeof(void*))) return;
-    
     for (int i = 0; i < clubCnt; ++i) {
         void* outerClub = rawClubs[i];
         if (!IsReadablePtr(outerClub, 0x20)) continue;
+
         void* outerDiv   = Native_GetClubDivision(outerClub);
         COMP* targetComp = ResolveCompBase(outerDiv);
         if (!targetComp) continue;
@@ -573,8 +592,7 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
 
         int oldRep = comp->reputation;
         if (oldRep < 500 || oldRep > 10000) continue;
-        
-        // Snapshot initial 2006/07 league reputation once for TV/prize money scaling
+
         if (g_BaselineLeagueRep.find(comp) == g_BaselineLeagueRep.end()) {
             g_BaselineLeagueRep[comp] = oldRep;
         }
@@ -621,7 +639,7 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
         int newYouth = 0;
 
         NATION* nat = (divLevel == 1 || oldRep >= 6000) ? Native_GetCompNation(outerDiv, comp) : nullptr;
-        if (nat != nullptr && updatedNations.insert(nat).second) {
+        if (IsReadablePtr(nat, 0x20) && updatedNations.insert(nat).second) {
             double updatedNat = static_cast<double>(nat->reputation) +
                                 (static_cast<double>(finalRep) - static_cast<double>(nat->reputation)) * 0.10;
             nat->reputation = static_cast<int16_t>(ClampVal(static_cast<int>(updatedNat + 0.5), 100, 10000));
@@ -664,7 +682,7 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
     }
 }
 
-typedef void (__fastcall* tProcessPayment)(void* thisPtr, void* edx, uintptr_t paymentPtr);
+typedef void (__cdecl* tProcessPayment)(uintptr_t paymentPtr);
 void __cdecl Hooked_ProcessPayment(uintptr_t paymentPtr) {
     g_LastHookStage = "Hooked_ProcessPayment";
 
@@ -676,13 +694,13 @@ void __cdecl Hooked_ProcessPayment(uintptr_t paymentPtr) {
         uint8_t flag0E = *reinterpret_cast<uint8_t*>(paymentPtr + 0x0E);
         uint8_t flag20 = *reinterpret_cast<uint8_t*>(paymentPtr + 0x20);
         void*   ptr30  = *reinterpret_cast<void**>(paymentPtr + 0x30);
-        void*   club   = *reinterpret_cast<void**>(paymentPtr + 0x2C);
+        void*   club   = *reinterpret_cast<void**>(paymentPtr + 0x18);
 
         // Only scale pure TV / competition prize / sponsor payouts (never transfer fees or player clauses)
-        if (flag0C == 0 && flag0D == 0 && flag0E == 0 && flag20 == 0 && ptr30 == nullptr && club != nullptr) {
+        if (flag0C == 0 && flag0D == 0 && flag0E == 0 && flag20 == 0 && ptr30 == nullptr && IsReadablePtr(club, 0x20)) {
             void* outerDiv = Native_GetClubDivision(club);
             COMP* comp     = ResolveCompBase(outerDiv);
-            if (comp != nullptr) {
+            if (IsReadablePtr(comp, 0x72)) {
                 auto it = g_BaselineLeagueRep.find(comp);
                 if (it != g_BaselineLeagueRep.end() && it->second >= 500) {
                     double ratio = static_cast<double>(comp->reputation) / static_cast<double>(it->second);
@@ -701,7 +719,7 @@ void __cdecl Hooked_ProcessPayment(uintptr_t paymentPtr) {
         }
     }
 
-    Original_ProcessPayment(thisPtr, edx, paymentPtr);
+    Original_ProcessPayment(paymentPtr);
     g_LastHookStage = "Idle";
 }
 
@@ -709,16 +727,18 @@ void __fastcall Hooked_FinanceTick(void* thisPtr, void* edx, void* msgArg) {
     g_LastHookStage = "Hooked_FinanceTick";
     Original_FinanceTick(thisPtr, edx, msgArg);
 
-    if (*reinterpret_cast<uint8_t*>(ADDR_DB_INITIALIZED) == 0) return;
-    if (GetTickCount() - g_StartupTick < 15000) return;
+    if (*reinterpret_cast<uint8_t*>(ADDR_DB_INITIALIZED) != 0 &&
+        GetTickCount() - g_StartupTick >= 15000)
+    {
+        int16_t currentYear = *reinterpret_cast<int16_t*>(ADDR_CURRENT_YEAR);
+        int16_t dayOfYear   = *reinterpret_cast<int16_t*>(ADDR_DAY_OF_YEAR);
 
-    int16_t currentYear = *reinterpret_cast<int16_t*>(ADDR_CURRENT_YEAR);
-    int16_t dayOfYear   = *reinterpret_cast<int16_t*>(ADDR_DAY_OF_YEAR);
-
-    if (dayOfYear >= 175 && currentYear >= 2007 && currentYear != g_LastProcessedYear) {
-        g_LastProcessedYear = currentYear;
-        RecalculateLeagueReputations(currentYear);
+        if (dayOfYear >= 175 && currentYear >= 2007 && currentYear != g_LastProcessedYear) {
+            g_LastProcessedYear = currentYear;
+            RecalculateLeagueReputations(currentYear);
+        }
     }
+
     g_LastHookStage = "Idle";
 }
 
