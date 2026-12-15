@@ -434,37 +434,6 @@ static T* ResolveVirtualBase(void* outer) {
     return reinterpret_cast<T*>(basePtr);
 }
 
-static float GetClubLatestUefaCoeff(void* outerClub) {
-    const uint8_t* clubBytes = reinterpret_cast<const uint8_t*>(outerClub);
-    if (!IsReadablePtr(clubBytes, 0x1A8)) return 0.0f;
-
-    const uint8_t* uefaInfo = *reinterpret_cast<const uint8_t* const*>(clubBytes + 0x1A4);
-    if (!IsReadablePtr(uefaInfo, 0x10)) return 0.0f;
-
-    // uefaInfo + 0x00 holds the 5-year total UEFA coefficient (float, e.g. 98.542f)
-    float fiveYearTotal = *reinterpret_cast<const float*>(uefaInfo + 0x00);
-    if (fiveYearTotal > 0.0f && fiveYearTotal <= 500.0f) {
-        return fiveYearTotal / 5.0f;
-    }
-
-    const float* seasons = *reinterpret_cast<const float* const*>(uefaInfo + 0x08);
-    int cnt              = *reinterpret_cast<const int*>(uefaInfo + 0x0C);
-    if (cnt <= 0 || cnt > 5 || !IsReadablePtr(seasons, static_cast<size_t>(cnt) * sizeof(float))) {
-        return 0.0f;
-    }
-
-    float sum = 0.0f;
-    int validSeasons = 0;
-    for (int i = 0; i < cnt; ++i) {
-        if (seasons[i] > 0.0f && seasons[i] <= 100.0f) {
-            sum += seasons[i];
-            ++validSeasons;
-        }
-    }
-    return (validSeasons > 0) ? (sum / static_cast<float>(validSeasons)) : 0.0f;
-}
-
-
 static uint8_t* GetClubNation(void* outerClub) {
     const uint8_t* clubBytes = reinterpret_cast<const uint8_t*>(outerClub);
     if (!IsReadablePtr(clubBytes, 0x124)) return nullptr;
