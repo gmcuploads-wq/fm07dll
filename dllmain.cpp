@@ -441,18 +441,27 @@ static float GetClubLatestUefaCoeff(void* outerClub) {
     const uint8_t* uefaInfo = *reinterpret_cast<const uint8_t* const*>(clubBytes + 0x1A4);
     if (!IsReadablePtr(uefaInfo, 0x10)) return 0.0f;
 
+    // uefaInfo + 0x00 holds the 5-year total UEFA coefficient (float, e.g. 98.542f)
+    float fiveYearTotal = *reinterpret_cast<const float*>(uefaInfo + 0x00);
+    if (fiveYearTotal > 0.0f && fiveYearTotal <= 500.0f) {
+        return fiveYearTotal / 5.0f;
+    }
+
     const float* seasons = *reinterpret_cast<const float* const*>(uefaInfo + 0x08);
     int cnt              = *reinterpret_cast<const int*>(uefaInfo + 0x0C);
     if (cnt <= 0 || cnt > 5 || !IsReadablePtr(seasons, static_cast<size_t>(cnt) * sizeof(float))) {
         return 0.0f;
     }
 
-    // Latest completed season is at the end (or index 0 if newest-first); take the most recent non-zero entry
-    float latest = seasons[cnt - 1];
-    if (latest <= 0.0f && cnt > 1) {
-        latest = seasons[0];
+    float sum = 0.0f;
+    int validSeasons = 0;
+    for (int i = 0; i < cnt; ++i) {
+        if (seasons[i] > 0.0f && seasons[i] <= 100.0f) {
+            sum += seasons[i];
+            ++validSeasons;
+        }
     }
-    return (latest >= 0.0f && latest <= 100.0f) ? latest : 0.0f;
+    return (validSeasons > 0) ? (sum / static_cast<float>(validSeasons)) : 0.0f;
 }
 
 static uint8_t* GetClubNation(void* outerClub) {
