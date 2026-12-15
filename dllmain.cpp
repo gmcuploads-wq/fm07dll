@@ -585,7 +585,7 @@ if (logFile) {
         if (!IsReadablePtr(p, 0x1E4)) continue;
 
         // 1. Inspect the 5 entries at +0x188 (count at +0x18C)
-        void** coeffEntries = *reinterpret_cast<void***>(p + 0x188);
+       const void* const* coeffEntries = *reinterpret_cast<const void* const* const*>(p + 0x188);
         int coeffCnt = *reinterpret_cast<const int*>(p + 0x18C);
         fprintf(logFile, "  [DIAG UEFA] cnt=%d entries=%p\n", coeffCnt, coeffEntries);
         if (coeffCnt > 0 && coeffCnt <= 5 && IsReadablePtr(coeffEntries, coeffCnt * 4)) {
