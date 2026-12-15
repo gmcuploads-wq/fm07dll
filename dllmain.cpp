@@ -682,8 +682,9 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
     }
 }
 
-typedef void (__cdecl* tProcessPayment)(uintptr_t paymentPtr);
-void __cdecl Hooked_ProcessPayment(uintptr_t paymentPtr) {
+typedef void (__fastcall* tProcessPayment)(void* thisPtr, void* edx, uintptr_t paymentPtr);
+
+void __fastcall Hooked_ProcessPayment(void* thisPtr, void* edx, uintptr_t paymentPtr) {
     g_LastHookStage = "Hooked_ProcessPayment";
 
     if (IsReadablePtr(reinterpret_cast<void*>(paymentPtr), 0x34) &&
@@ -719,7 +720,7 @@ void __cdecl Hooked_ProcessPayment(uintptr_t paymentPtr) {
         }
     }
 
-    Original_ProcessPayment(paymentPtr);
+    Original_ProcessPayment(thisPtr, edx, paymentPtr);
     g_LastHookStage = "Idle";
 }
 
