@@ -577,26 +577,31 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
             currentYear, leagueClubReps.size());
     }
     
-   if (logFile) {
+if (logFile) {
     int dumped = 0;
     for (int i = 0; i < clubCnt && dumped < 5; ++i) {
         void* outerClub = rawClubs[i];
         void* outerDiv  = Native_GetClubDivision(outerClub);
         if (Native_GetCompUID(outerDiv) != 761) continue;
 
-        const uint8_t* base = reinterpret_cast<const uint8_t*>(ResolveVirtualBase<CLUB>(outerClub));
-        if (!IsReadablePtr(base, 0x118)) continue;
+        const uint8_t* p = reinterpret_cast<const uint8_t*>(outerClub);
+        if (!IsReadablePtr(p, 0x120)) continue;
 
         int16_t natRep = Native_GetClubReputation(outerClub);
-        fprintf(logFile, "  [DIAG EPL CLUB %d] outer=%p base=%p NativeRep=%d\n", i, outerClub, base, natRep);
-        fprintf(logFile, "    +0xFC..+0x114: ");
-        for (int off = 0xFC; off <= 0x114; off += 4) {
-            fprintf(logFile, "+0x%03X=0x%08X ", off, *reinterpret_cast<const uint32_t*>(base + off));
+        fprintf(logFile, "  [DIAG EPL %d] outer=%p NativeRep=%d\n    u32 (+0xF8..+0x11C): ", i, p, natRep);
+        for (int off = 0xF8; off <= 0x11C; off += 4) {
+            fprintf(logFile, "+0x%03X=0x%08X ", off, *reinterpret_cast<const uint32_t*>(p + off));
         }
-        fprintf(logFile, "\n    int16 (+0x50..+0x8E): ");
-        for (int off = 0x50; off < 0x90; off += 2) {
-            int16_t w = *reinterpret_cast<const int16_t*>(base + off);
-            if (w >= 500 && w <= 10000) fprintf(logFile, "+0x%02X=%d ", off, w);
+        fprintf(logFile, "\n    ptrs (+0x00..+0x9C): ");
+        for (int off = 0x00; off < 0xA0; off += 4) {
+            uintptr_t sub = *reinterpret_cast<const uintptr_t*>(p + off);
+            if (IsReadablePtr(reinterpret_cast<void*>(sub), 0x24)) {
+                int32_t id8 = *reinterpret_cast<const int32_t*>(sub + 0x08);
+                int32_t idC = *reinterpret_cast<const int32_t*>(sub + 0x0C);
+                if (id8 == 765 || idC == 765) { // 765 = England Nation UID in FM 2007!
+                    fprintf(logFile, "NATION@+0x%02X=%p ", off, reinterpret_cast<void*>(sub));
+                }
+            }
         }
         fprintf(logFile, "\n");
         ++dumped;
