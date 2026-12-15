@@ -742,6 +742,8 @@ void __fastcall Hooked_FinanceTick(void* thisPtr, void* edx, void* msgArg) {
 // ============================================================================
 // Crash Logger & DLL Entry Point
 // ============================================================================
+static char g_CrashLogPath[MAX_PATH] = { 0 }; // Initialize once in DllMain via GetModuleFileNameA
+
 static LONG WINAPI Fm07CrashHandler(EXCEPTION_POINTERS* ep) {
     if (ep && ep->ExceptionRecord) {
         DWORD code = ep->ExceptionRecord->ExceptionCode;
@@ -749,18 +751,20 @@ static LONG WINAPI Fm07CrashHandler(EXCEPTION_POINTERS* ep) {
             code == EXCEPTION_STACK_OVERFLOW ||
             code == EXCEPTION_INT_DIVIDE_BY_ZERO)
         {
-            static std::string crashLogPath = GetGameFolderPath("fm07_crash.log");
+            const char* path = (g_CrashLogPath[0] != '\0') ? g_CrashLogPath : "fm07_crash.log";
             FILE* f = nullptr;
-            fopen_s(&f, crashLogPath.c_str(), "w");
+            fopen_s(&f, path, "w");
             if (f) {
                 fprintf(f, "Exception Code : 0x%08lX\n", code);
-                fprintf(f, "Crash EIP      : 0x%08lX\n", reinterpret_cast<uintptr_t>(ep->ExceptionRecord->ExceptionAddress));
+                fprintf(f, "Crash EIP      : 0x%08lX\n",
+                        static_cast<unsigned long>(reinterpret_cast<uintptr_t>(ep->ExceptionRecord->ExceptionAddress)));
                 fprintf(f, "Last Hook Stage: %s\n", g_LastHookStage ? g_LastHookStage : "Unknown");
-                if (ep->ExceptionRecord->NumberParameters >= 2) {
-                    fprintf(f, "Access Type    : %s at 0x%08lX\n\n",
-                        ep->ExceptionRecord->ExceptionInformation[0] == 1 ? "WRITE" : "READ",
-                        static_cast<uintptr_t>(ep->ExceptionRecord->ExceptionInformation[1]));
+                if (code == EXCEPTION_ACCESS_VIOLATION && ep->ExceptionRecord->NumberParameters >= 2) {
+                    fprintf(f, "Access Type    : %s at 0x%08lX\n",
+                            ep->ExceptionRecord->ExceptionInformation[0] == 1 ? "WRITE" : "READ",
+                            static_cast<unsigned long>(ep->ExceptionRecord->ExceptionInformation[1]));
                 }
+                fflush(f);
                 fclose(f);
             }
         }
