@@ -576,6 +576,47 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
         fprintf(logFile, "=== Season Rollover %d (June 25) | Active Divisions: %zu ===\n",
             currentYear, leagueClubReps.size());
     }
+    if (logFile) {
+    // 1. Dump raw uint32_t / float values from CLUB + 0x100..0x10C for up to 5 clubs with non-empty UEFA arrays
+    int dumpedClubs = 0;
+    for (int i = 0; i < clubCnt && dumpedClubs < 5; ++i) {
+        const uint8_t* base = reinterpret_cast<const uint8_t*>(ResolveVirtualBase<CLUB>(rawClubs[i]));
+        if (!IsReadablePtr(base, 0x10C)) continue;
+
+        const uint32_t* data = *reinterpret_cast<const uint32_t* const*>(base + 0x104);
+        int arrayCount       = *reinterpret_cast<const int*>(base + 0x108);
+        if (arrayCount > 0 && arrayCount <= 5 && IsReadablePtr(data, arrayCount * 4)) {
+            fprintf(logFile, "  [DIAG CLUB %d] uefa_cnt=%d | raw_u32: ", i, arrayCount);
+            for (int k = 0; k < arrayCount; ++k) {
+                float asFloat = *reinterpret_cast<const float*>(&data[k]);
+                fprintf(logFile, "0x%08X (u=%u, f=%.3f) ", data[k], data[k], asFloat);
+            }
+            fprintf(logFile, "\n");
+            ++dumpedClubs;
+        }
+    }
+
+    // 2. Dump int16_t words at +0x00..+0x5E of COMP->nation for a top-flight league (e.g., UID 761 / 45 / 800)
+    for (auto& kv : leagueClubReps) {
+        COMP* comp = kv.first;
+        void* outerDiv = compToOuter[comp];
+        int32_t uid = Native_GetCompUID(outerDiv);
+        if ((uid == 761 || uid == 45 || uid == 800) && IsReadablePtr(comp, sizeof(COMP))) {
+            const uint8_t* natBytes = reinterpret_cast<const uint8_t*>(comp->nation);
+            fprintf(logFile, "  [DIAG COMP UID %d] comp->nation=%p | readable=%d\n",
+                uid, natBytes, IsReadablePtr(natBytes, 0x60) ? 1 : 0);
+            if (IsReadablePtr(natBytes, 0x60)) {
+                fprintf(logFile, "    NATION int16 words (+0x00..+0x5E): ");
+                for (int off = 0x00; off < 0x60; off += 2) {
+                    int16_t w = *reinterpret_cast<const int16_t*>(natBytes + off);
+                    if (w != 0) fprintf(logFile, "+0x%02X=%d ", off, w);
+                }
+                fprintf(logFile, "\n");
+            }
+            break;
+        }
+    }
+}
 
     std::unordered_set<NATION*> updatedNations;
     int updatedCount = 0;
