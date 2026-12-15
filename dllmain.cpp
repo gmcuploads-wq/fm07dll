@@ -464,6 +464,7 @@ static float GetClubLatestUefaCoeff(void* outerClub) {
     return (validSeasons > 0) ? (sum / static_cast<float>(validSeasons)) : 0.0f;
 }
 
+
 static uint8_t* GetClubNation(void* outerClub) {
     const uint8_t* clubBytes = reinterpret_cast<const uint8_t*>(outerClub);
     if (!IsReadablePtr(clubBytes, 0x124)) return nullptr;
@@ -600,6 +601,7 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
             leagueUefaSum[targetComp] += static_cast<double>(uefaPts);
             leagueEuroClubs[targetComp] += 1;
         }
+
     }
 
     static std::string repLogPath = GetGameFolderPath("fm07_reputation.log");
