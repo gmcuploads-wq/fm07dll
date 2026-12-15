@@ -611,25 +611,29 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
             currentYear, leagueClubReps.size());
     }
 if (logFile) {
-    for (auto& kv : leagueClubReps) {
-        COMP* comp = kv.first;
-        if (Native_GetCompUID(compToOuter[comp]) != 761) continue;
-        uint8_t* nat = nullptr;
-        for (const auto& nv : leagueNationVotes[comp]) { nat = nv.first; break; }
-        if (IsReadablePtr(nat, 0x80)) {
-            fprintf(logFile, "  [DIAG ENG NATION=%p]\n", nat);
-            for (int off = 0x00; off < 0x80; off += 4) {
-                uint32_t u = *reinterpret_cast<const uint32_t*>(nat + off);
-                float f    = *reinterpret_cast<const float*>(nat + off);
-                if (u != 0) {
-                    fprintf(logFile, "    +0x%02X: u32=0x%08X (f=%.3f, lo16=%d, hi16=%d)\n",
-                        off, u, f, static_cast<int16_t>(u & 0xFFFF), static_cast<int16_t>(u >> 16));
+    for (const auto& kv : leagueNationVotes) {
+        for (const auto& nv : kv.second) {
+            uint8_t* nat = nv.first;
+            if (!IsReadablePtr(nat, 0x80)) continue;
+            int16_t nRep   = *reinterpret_cast<const int16_t*>(nat + 0x0E);
+            int16_t nYouth = *reinterpret_cast<const int16_t*>(nat + 0x14);
+            if (nRep >= 8500 && nYouth >= 130) {
+                fprintf(logFile, "  [DIAG NATION=%p rep=%d youth=%d]\n", nat, nRep, nYouth);
+                for (int off = 0x00; off < 0x80; off += 4) {
+                    uint32_t u = *reinterpret_cast<const uint32_t*>(nat + off);
+                    float f    = *reinterpret_cast<const float*>(nat + off);
+                    if (u != 0) {
+                        fprintf(logFile, "    +0x%02X: u32=0x%08X (f=%.3f, lo16=%d, hi16=%d)\n",
+                            off, u, f, static_cast<int16_t>(u & 0xFFFF), static_cast<int16_t>(u >> 16));
+                    }
                 }
+                goto done_nat_diag;
             }
         }
-        break;
     }
+    done_nat_diag:;
 }
+
 
     std::unordered_set<uint8_t*> updatedNations;
     int updatedCount = 0;
