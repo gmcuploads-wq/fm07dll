@@ -577,47 +577,29 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
             currentYear, leagueClubReps.size());
     }
     
-    if (logFile) {
-    for (auto& kv : leagueClubReps) {
-        COMP* comp = kv.first;
-        void* outerDiv = compToOuter[comp];
-        int32_t uid = Native_GetCompUID(outerDiv);
-        if (uid == 761) {
-            // 1. Dump outerDiv pointers (+0x00..+0x15C) to find the exact NATION* offset
-            const uint8_t* divBytes = reinterpret_cast<const uint8_t*>(outerDiv);
-            if (IsReadablePtr(divBytes, 0x160)) {
-                fprintf(logFile, "  [DIAG UID 761 outerDiv=%p]\n", divBytes);
-                for (int off = 0x00; off < 0x160; off += 4) {
-                    uintptr_t ptrVal = *reinterpret_cast<const uintptr_t*>(divBytes + off);
-                    if (IsReadablePtr(reinterpret_cast<void*>(ptrVal), 0x30)) {
-                        int32_t subUid = *reinterpret_cast<const int32_t*>(ptrVal + 0x08);
-                        int32_t subUid2 = *reinterpret_cast<const int32_t*>(ptrVal + 0x0C);
-                        int16_t w1C = *reinterpret_cast<const int16_t*>(ptrVal + 0x1C);
-                        int16_t w1E = *reinterpret_cast<const int16_t*>(ptrVal + 0x1E);
-                        fprintf(logFile, "    +0x%03X -> %p (id8=%d, idC=%d, w1C=%d, w1E=%d)\n",
-                            off, reinterpret_cast<void*>(ptrVal), subUid, subUid2, w1C, w1E);
-                    }
-                }
-            }
-            break;
-        }
-    }
+   if (logFile) {
+    int dumped = 0;
+    for (int i = 0; i < clubCnt && dumped < 5; ++i) {
+        void* outerClub = rawClubs[i];
+        void* outerDiv  = Native_GetClubDivision(outerClub);
+        if (Native_GetCompUID(outerDiv) != 761) continue;
 
-    // 2. Dump CLUB + 0xFC..0x114 for the first 3 clubs with rep >= 7500 (e.g., Arsenal/Chelsea/Man Utd)
-    int dumpedClubs = 0;
-    for (int i = 0; i < clubCnt && dumpedClubs < 3; ++i) {
-        int16_t rep = Native_GetClubReputation(rawClubs[i]);
-        if (rep < 7500) continue;
-        const uint8_t* base = reinterpret_cast<const uint8_t*>(ResolveVirtualBase<CLUB>(rawClubs[i]));
+        const uint8_t* base = reinterpret_cast<const uint8_t*>(ResolveVirtualBase<CLUB>(outerClub));
         if (!IsReadablePtr(base, 0x118)) continue;
 
-        fprintf(logFile, "  [DIAG CLUB rep=%d base=%p]\n    ", rep, base);
+        int16_t natRep = Native_GetClubReputation(outerClub);
+        fprintf(logFile, "  [DIAG EPL CLUB %d] outer=%p base=%p NativeRep=%d\n", i, outerClub, base, natRep);
+        fprintf(logFile, "    +0xFC..+0x114: ");
         for (int off = 0xFC; off <= 0x114; off += 4) {
-            uint32_t val = *reinterpret_cast<const uint32_t*>(base + off);
-            fprintf(logFile, "+0x%03X=0x%08X ", off, val);
+            fprintf(logFile, "+0x%03X=0x%08X ", off, *reinterpret_cast<const uint32_t*>(base + off));
+        }
+        fprintf(logFile, "\n    int16 (+0x50..+0x8E): ");
+        for (int off = 0x50; off < 0x90; off += 2) {
+            int16_t w = *reinterpret_cast<const int16_t*>(base + off);
+            if (w >= 500 && w <= 10000) fprintf(logFile, "+0x%02X=%d ", off, w);
         }
         fprintf(logFile, "\n");
-        ++dumpedClubs;
+        ++dumped;
     }
 }
 
