@@ -150,19 +150,22 @@ static const char* kPositiveMediaPrefixes[] = {
     "<%person#3-surname> will be as solid as ever but I think our attackers have the ability to cause him a few problems.",
     "I think <%person#3-surname> has done ok recently. It's nothing to worry about.",
     "I'm positive an improvement from <%person#3-surname> will be just around the corner.",
+
     // 4. National Team Manager Questions
     "It would be difficult to include <%person#3-surname> in future squads if he does not apologise.",
     "I have no comment on this subject. My only concern is preparing the squad for the upcoming game.",
     "I understand their concerns and will work harder to keep good relations between myself and club managers.",
-    "I feel international friendlies play an important part in preparation for competitive games."
+    "I feel international friendlies play an important part in preparation for competitive games.",
+
     // 5. Post-Match Referee Decisions (Safe / Positive Rapport, No FA Ban)
     "These things happen in football. Referees do a difficult job.",
     "I'm obviously disappointed but I can take it on the chin.",
     "I'm not happy but I can accept the decision.",
     "Unfortunately these things happen in football.",
     "I have sympathy for <%team#1-short> but that's football sometimes.",
-    "I feel sorry for <%team#1-short> but these things happen.",
-    };
+    "I feel sorry for <%team#1-short> but these things happen."
+};
+
 static bool IsPositiveMediaChoice(const char* str) {
     uintptr_t addr = reinterpret_cast<uintptr_t>(str);
     if (addr < 0x01100000 || addr > 0x01300000) {
@@ -185,8 +188,15 @@ static int __fastcall hkBuildLocalizedString(void* pThis, void* /*edx*/, const c
     }
     return oBuildLocalizedString(pThis, str, arg3);
 }
+
 void InitMediaHelperHooks() {
-    if (MH_CreateHook((LPVOID)0x00DD5BB0, &hkBuildLocalizedString, (LPVOID*)&oBuildLocalizedString) == MH_OK) {
+    MH_STATUS st = MH_CreateHook((LPVOID)0x00DD5BB0, &hkBuildLocalizedString, (LPVOID*)&oBuildLocalizedString);
+    FILE* f = std::fopen("fm07_media.log", "w");
+    if (f) {
+        std::fprintf(f, "InitMediaHelperHooks status: %d\n", (int)st);
+        std::fclose(f);
+    }
+    if (st == MH_OK) {
         MH_EnableHook((LPVOID)0x00DD5BB0);
     }
 }
