@@ -180,21 +180,16 @@ static bool IsPositiveMediaChoice(const char* str) {
     return false;
 }
 
+typedef int(__thiscall* tStringInsert)(void* pThis, int index, const char* prefix, int count);
+static const tStringInsert fnStringInsert = reinterpret_cast<tStringInsert>(0x00DD3DE0);
+
 static int __fastcall hkBuildLocalizedString(void* pThis, void* /*edx*/, const char* str, int arg3) {
-    uintptr_t addr = reinterpret_cast<uintptr_t>(str);
-    if (addr >= 0x0121a100 && addr <= 0x0121a200) {
-        FILE* f = std::fopen("fm07_media.log", "a");
-        if (f) {
-            std::fprintf(f, "Hit 0x%08X: %.60s | match=%d\n", (unsigned)addr, str, IsPositiveMediaChoice(str));
-            std::fclose(f);
-        }
+    bool isPos = (str && IsPositiveMediaChoice(str));
+    int ret = oBuildLocalizedString(pThis, str, arg3);
+    if (isPos && pThis) {
+        fnStringInsert(pThis, 0, "[+] ", 4);
     }
-    if (str && IsPositiveMediaChoice(str)) {
-        thread_local char tagged[512];
-        std::snprintf(tagged, sizeof(tagged), "[+] %s", str);
-        return oBuildLocalizedString(pThis, tagged, arg3);
-    }
-    return oBuildLocalizedString(pThis, str, arg3);
+    return ret;
 }
 
 void InitMediaHelperHooks() {
