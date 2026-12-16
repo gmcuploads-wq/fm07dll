@@ -199,17 +199,6 @@ static int __fastcall hkBuildLocalizedString(void* pThis, void* /*edx*/, const c
     return ret;
 }
 
-void InitMediaHelperHooks() {
-    MH_STATUS st = MH_CreateHook((LPVOID)0x00DD5BB0, &hkBuildLocalizedString, (LPVOID*)&oBuildLocalizedString);
-    FILE* f = std::fopen("fm07_media.log", "w");
-    if (f) {
-        std::fprintf(f, "InitMediaHelperHooks status: %d\n", (int)st);
-        std::fclose(f);
-    }
-    if (st == MH_OK) {
-        MH_EnableHook((LPVOID)0x00DD5BB0);
-    }
-}
 static uint8_t __fastcall hkMediaMustRespond(void* pThis, void* /*edx*/) {
     uint8_t flags = *reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(pThis) + 0x22);
     return ((flags & 0x08) == 0) ? 1 : 0;
