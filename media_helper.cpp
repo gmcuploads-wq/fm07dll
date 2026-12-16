@@ -211,6 +211,13 @@ static void PatchVtableSlot(uintptr_t slotAddr, void* newFn) {
         VirtualProtect(reinterpret_cast<LPVOID>(slotAddr), sizeof(void*), oldProt, &oldProt);
     }
 }
+typedef void(__thiscall* tAddNewsItem)(void* pNewsMgr, void* pNews);
+static tAddNewsItem oAddNewsItem = nullptr;
+
+static void __fastcall hkAddNewsItem(void* pNewsMgr, void* /*edx*/, void* pNews) {
+    PromoteMediaToMustRespond(pNews);
+    oAddNewsItem(pNewsMgr, pNews);
+}
 
 typedef void(__thiscall* tGetNewsStatusIcon)(void* pNews, void* pOutColor);
 static tGetNewsStatusIcon oGetNewsStatusIcon = nullptr;
@@ -238,5 +245,8 @@ void InitMediaHelperHooks() {
     }
     if (MH_CreateHook((LPVOID)0x00B0C0A0, &hkGetNewsStatusIcon, (LPVOID*)&oGetNewsStatusIcon) == MH_OK) {
         MH_EnableHook((LPVOID)0x00B0C0A0);
+    }
+    if (MH_CreateHook((LPVOID)0x004654E0, &hkAddNewsItem, (LPVOID*)&oAddNewsItem) == MH_OK) {
+        MH_EnableHook((LPVOID)0x004654E0);
     }
 }
