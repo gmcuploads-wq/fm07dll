@@ -219,34 +219,33 @@ static void __fastcall hkAddNewsItem(void* pNewsMgr, void* /*edx*/, void* pNews)
     oAddNewsItem(pNewsMgr, pNews);
 }
 
-typedef void(__thiscall* tGetNewsStatusIcon)(void* pNews, void* pOutColor);
-static tGetNewsStatusIcon oGetNewsStatusIcon = nullptr;
+typedef void* (__thiscall* tGetNewsItem)(void* pThis, int index);
+static tGetNewsItem oGetNewsItem = nullptr;
 
 static void PromoteMediaToMustRespond(void* pNews) {
     if (!pNews) return;
     uintptr_t vtable = *reinterpret_cast<uintptr_t*>(pNews);
+    // Journalist media vtables (club, pre/post-match, and national team)
     if (vtable == 0x010A4554 || vtable == 0x012E7B4C || vtable == 0x010A45C4) {
         int16_t* pState = reinterpret_cast<int16_t*>(reinterpret_cast<uintptr_t>(pNews) + 0x20);
         uint8_t flags = *reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(pNews) + 0x22);
         if ((*pState == -3 || *pState == -4) && (flags & 0x08) == 0) {
-            *pState = -2;
+            *pState = -2; // 0xFFFE = Must Respond
         }
     }
 }
 
-static void __fastcall hkGetNewsStatusIcon(void* pNews, void* /*edx*/, void* pOutColor) {
+static void* __fastcall hkGetNewsItem(void* pThis, void* /*edx*/, int index) {
+    void* pNews = oGetNewsItem(pThis, index);
     PromoteMediaToMustRespond(pNews);
-    oGetNewsStatusIcon(pNews, pOutColor);
+    return pNews;
 }
 
 void InitMediaHelperHooks() {
     if (MH_CreateHook((LPVOID)0x00DD5BB0, &hkBuildLocalizedString, (LPVOID*)&oBuildLocalizedString) == MH_OK) {
         MH_EnableHook((LPVOID)0x00DD5BB0);
     }
-    if (MH_CreateHook((LPVOID)0x00B0C0A0, &hkGetNewsStatusIcon, (LPVOID*)&oGetNewsStatusIcon) == MH_OK) {
-        MH_EnableHook((LPVOID)0x00B0C0A0);
-    }
-    if (MH_CreateHook((LPVOID)0x004654E0, &hkAddNewsItem, (LPVOID*)&oAddNewsItem) == MH_OK) {
-        MH_EnableHook((LPVOID)0x004654E0);
+    if (MH_CreateHook((LPVOID)0x00727110, &hkGetNewsItem, (LPVOID*)&oGetNewsItem) == MH_OK) {
+        MH_EnableHook((LPVOID)0x00727110);
     }
 }
