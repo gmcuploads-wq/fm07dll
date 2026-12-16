@@ -184,15 +184,17 @@ typedef void* (__thiscall* tStringInsert)(void* pThis, int index, const char* pr
 static const tStringInsert fnStringInsert = reinterpret_cast<tStringInsert>(0x00DD3DE0);
 
 static int __fastcall hkBuildLocalizedString(void* pThis, void* /*edx*/, const char* str, int arg3) {
-    bool isPos = (str && IsPositiveMediaChoice(str));
-    int ret = oBuildLocalizedString(pThis, str, arg3);
-    if (isPos && pThis) {
-        void* newBuf = fnStringInsert(pThis, 0, "[+] ", 4);
-        if (newBuf) {
-            *reinterpret_cast<void**>(reinterpret_cast<uintptr_t>(pThis) + 8) = newBuf;
+    if (str && IsPositiveMediaChoice(str)) {
+        thread_local char tagged[512];
+        const char* comment = std::strstr(str, "<COMMENT");
+        size_t cleanLen = comment ? static_cast<size_t>(comment - str) : std::strlen(str);
+        if (cleanLen > sizeof(tagged) - 6) {
+            cleanLen = sizeof(tagged) - 6;
         }
+        std::snprintf(tagged, sizeof(tagged), "[+] %.*s", static_cast<int>(cleanLen), str);
+        return oBuildLocalizedString(pThis, tagged, arg3);
     }
-    return ret;
+    return oBuildLocalizedString(pThis, str, arg3);
 }
 
 void InitMediaHelperHooks() {
