@@ -180,14 +180,17 @@ static bool IsPositiveMediaChoice(const char* str) {
     return false;
 }
 
-typedef int(__thiscall* tStringInsert)(void* pThis, int index, const char* prefix, int count);
+typedef void* (__thiscall* tStringInsert)(void* pThis, int index, const char* prefix, int count);
 static const tStringInsert fnStringInsert = reinterpret_cast<tStringInsert>(0x00DD3DE0);
 
 static int __fastcall hkBuildLocalizedString(void* pThis, void* /*edx*/, const char* str, int arg3) {
     bool isPos = (str && IsPositiveMediaChoice(str));
     int ret = oBuildLocalizedString(pThis, str, arg3);
     if (isPos && pThis) {
-        fnStringInsert(pThis, 0, "[+] ", 4);
+        void* newBuf = fnStringInsert(pThis, 0, "[+] ", 4);
+        if (newBuf) {
+            *reinterpret_cast<void**>(reinterpret_cast<uintptr_t>(pThis) + 8) = newBuf;
+        }
     }
     return ret;
 }
