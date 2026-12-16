@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstring>
 #include <cstdio>
+#include <windows.h>
 
 typedef int(__thiscall* tBuildLocalizedString)(void* pThis, const char* str, int arg3);
 static tBuildLocalizedString oBuildLocalizedString = nullptr;
@@ -208,4 +209,27 @@ void InitMediaHelperHooks() {
     if (st == MH_OK) {
         MH_EnableHook((LPVOID)0x00DD5BB0);
     }
+}
+static uint8_t __fastcall hkMediaMustRespond(void* pThis, void* /*edx*/) {
+    uint8_t flags = *reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(pThis) + 0x22);
+    return ((flags & 0x08) == 0) ? 1 : 0;
+}
+
+static void PatchVtableSlot(uintptr_t slotAddr, void* newFn) {
+    DWORD oldProt = 0;
+    if (VirtualProtect(reinterpret_cast<LPVOID>(slotAddr), sizeof(void*), PAGE_READWRITE, &oldProt)) {
+        *reinterpret_cast<void**>(slotAddr) = newFn;
+        VirtualProtect(reinterpret_cast<LPVOID>(slotAddr), sizeof(void*), oldProt, &oldProt);
+    }
+}
+
+void InitMediaHelperHooks() {
+    MH_STATUS st = MH_CreateHook((LPVOID)0x00DD5BB0, &hkBuildLocalizedString, (LPVOID*)&oBuildLocalizedString);
+    if (st == MH_OK) {
+        MH_EnableHook((LPVOID)0x00DD5BB0);
+    }
+
+    // Make pre-match/transfer (0x010A4554) and post-match/club (0x012E7B4C) media questions Must Respond until answered:
+    PatchVtableSlot(0x010A4554 + 0x2C, reinterpret_cast<void*>(&hkMediaMustRespond));
+    PatchVtableSlot(0x012E7B4C + 0x2C, reinterpret_cast<void*>(&hkMediaMustRespond));
 }
