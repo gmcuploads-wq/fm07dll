@@ -172,6 +172,38 @@ static const char* kPositiveMediaPrefixes[] = {
     "He is playing well at the moment and deserves all the praise he is getting.",
     "<%person#1-first> has been in great form recently and I'm delighted with him.",
     "I'm delighted with <%person#1-first>{s} form and hope he can keep it up.",
+
+    // 7. Youth Prospects, Breakthroughs & New Contracts
+    "He is a great prospect and I expect him to have a big future at this club.",
+    "<%person#1-first> has a bright future ahead of him if he continues to work hard.",
+    "I'm delighted <%person#1-first> has signed a new deal. He is a key part of our future.",
+    "We are always looking to tie our best players down to long-term contracts.",
+    "<%person#1-first> deserves his new contract after the way he has performed.",
+
+    // 8. Cup Draws, Giant-Killing & Underdog Matches
+    "It's a tough draw against <%team#1-short> but we'll give it our best shot.",
+    "We're looking forward to testing ourselves against <%team#1-short>.",
+    "Cup football is all about upsets and we believe we can cause one.",
+    "We won't be taking <%team#1-short> lightly. We'll prepare as we do for any game.",
+    "<%team#1-short> deserve respect and we'll have to be at our best to beat them.",
+
+    // 9. Opposing Manager Praise / Mind Games (Respectful / Positive Rapport)
+    "I have a lot of respect for <%person#1> and the job he has done at <%team#1-short>.",
+    "<%person#1> is a fine manager and it's always a tough test against his teams.",
+    "I get on well with <%person#1> and I'm looking forward to the match.",
+    "<%person#1> has built a strong side at <%team#1-short>.",
+
+    // 10. Player Unhappiness / Transfer Speculation / Squad Harmony
+    "<%person#1-first> is happy here and remains fully committed to <%team#1-short>.",
+    "There is no problem between myself and <%person#1-first>.",
+    "I'm confident we can resolve any issues and keep <%person#1-first> at the club.",
+    "The dressing room spirit here is fantastic and everyone is pulling in the same direction.",
+    "We have a great bunch of lads here and team spirit has never been better.",
+
+    // 11. Returning From Long-Term Injury
+    "It's great to have <%person#1-first> back in contention after so long out.",
+    "<%person#1-first> has worked really hard on his fitness and it's a boost to have him back.",
+    "Having <%person#1-first> fit again is like signing a new player for us."
 };
 
 static bool IsPositiveMediaChoice(const char* str) {
