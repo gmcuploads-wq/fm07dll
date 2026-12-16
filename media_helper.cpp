@@ -164,6 +164,14 @@ static const char* kPositiveMediaPrefixes[] = {
     "Unfortunately these things happen in football.",
     "I have sympathy for <%team#1-short> but that's football sometimes.",
     "I feel sorry for <%team#1-short> but these things happen."
+
+    // 6. Player Draws the Plaudits / Good Form Praise
+    "<%person#1-first> is the first name on the team-sheet as far as I'm concerned.",
+    "I think there's more to come from <%person#1-first> and I will look to get that out of him.",
+    "<%person#1-first> is enjoying his football and I hope it continues.",
+    "He is playing well at the moment and deserves all the praise he is getting.",
+    "<%person#1-first> has been in great form recently and I'm delighted with him.",
+    "I'm delighted with <%person#1-first>{s} form and hope he can keep it up.",
 };
 
 static bool IsPositiveMediaChoice(const char* str) {
