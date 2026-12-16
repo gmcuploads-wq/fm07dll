@@ -211,14 +211,6 @@ static void PatchVtableSlot(uintptr_t slotAddr, void* newFn) {
         VirtualProtect(reinterpret_cast<LPVOID>(slotAddr), sizeof(void*), oldProt, &oldProt);
     }
 }
-typedef void(__thiscall* tAddNewsItem)(void* pNewsMgr, void* pNews);
-static tAddNewsItem oAddNewsItem = nullptr;
-
-static void __fastcall hkAddNewsItem(void* pNewsMgr, void* /*edx*/, void* pNews) {
-    PromoteMediaToMustRespond(pNews);
-    oAddNewsItem(pNewsMgr, pNews);
-}
-
 typedef void* (__thiscall* tGetNewsItem)(void* pThis, int index);
 static tGetNewsItem oGetNewsItem = nullptr;
 
