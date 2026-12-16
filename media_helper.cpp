@@ -3,7 +3,6 @@
 #include <cstdint>
 #include <cstring>
 #include <cstdio>
-#include <windows.h>
 
 typedef int(__thiscall* tBuildLocalizedString)(void* pThis, const char* str, int arg3);
 static tBuildLocalizedString oBuildLocalizedString = nullptr;
@@ -199,20 +198,13 @@ static int __fastcall hkBuildLocalizedString(void* pThis, void* /*edx*/, const c
     return ret;
 }
 
-static uint8_t __fastcall hkMediaMustRespond(void* pThis, void* /*edx*/) {
-    uint8_t flags = *reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(pThis) + 0x22);
-    return ((flags & 0x08) == 0) ? 1 : 0;
-}
+typedef int16_t(__thiscall* tGetNewsCount)(void* pInbox);
+typedef void* (__thiscall* tGetNewsItem)(void* pInbox, int index);
+typedef void* (__thiscall* tFindMustRespondItem)(void* pInbox);
 
-static void PatchVtableSlot(uintptr_t slotAddr, void* newFn) {
-    DWORD oldProt = 0;
-    if (VirtualProtect(reinterpret_cast<LPVOID>(slotAddr), sizeof(void*), PAGE_READWRITE, &oldProt)) {
-        *reinterpret_cast<void**>(slotAddr) = newFn;
-        VirtualProtect(reinterpret_cast<LPVOID>(slotAddr), sizeof(void*), oldProt, &oldProt);
-    }
-}
-typedef void* (__thiscall* tGetNewsItem)(void* pThis, int index);
-static tGetNewsItem oGetNewsItem = nullptr;
+static const tGetNewsCount fnGetNewsCount = reinterpret_cast<tGetNewsCount>(0x00727100);
+static const tGetNewsItem fnGetNewsItem = reinterpret_cast<tGetNewsItem>(0x00727110);
+static tFindMustRespondItem oFindMustRespondItem = nullptr;
 
 static void PromoteMediaToMustRespond(void* pNews) {
     if (!pNews) return;
@@ -221,33 +213,27 @@ static void PromoteMediaToMustRespond(void* pNews) {
     if (vtable == 0x010A4554 || vtable == 0x012E7B4C || vtable == 0x010A45C4) {
         int16_t* pState = reinterpret_cast<int16_t*>(reinterpret_cast<uintptr_t>(pNews) + 0x20);
         if (*pState == -3 || *pState == -4) {
-            *pState = -2; // 0xFFFE = Must Respond!
+            *pState = -2; // 0xFFFE = Must Respond
         }
     }
 }
 
-static void* __fastcall hkGetNewsItem(void* pThis, void* /*edx*/, int index) {
-    void* pNews = oGetNewsItem(pThis, index);
-    PromoteMediaToMustRespond(pNews);
-    return pNews;
-}
-
-typedef void(__thiscall* tAddNewsItem)(void* pNewsMgr, void* pNews);
-static tAddNewsItem oAddNewsItem = nullptr;
-
-static void __fastcall hkAddNewsItem(void* pNewsMgr, void* /*edx*/, void* pNews) {
-    PromoteMediaToMustRespond(pNews);
-    oAddNewsItem(pNewsMgr, pNews);
+static void* __fastcall hkFindMustRespondItem(void* pInbox, void* /*edx*/) {
+    if (pInbox) {
+        int16_t count = fnGetNewsCount(pInbox);
+        int start = (count > 150) ? (count - 150) : 0;
+        for (int i = start; i < count; ++i) {
+            PromoteMediaToMustRespond(fnGetNewsItem(pInbox, i));
+        }
+    }
+    return oFindMustRespondItem(pInbox);
 }
 
 void InitMediaHelperHooks() {
     if (MH_CreateHook((LPVOID)0x00DD5BB0, &hkBuildLocalizedString, (LPVOID*)&oBuildLocalizedString) == MH_OK) {
         MH_EnableHook((LPVOID)0x00DD5BB0);
     }
-    if (MH_CreateHook((LPVOID)0x00727110, &hkGetNewsItem, (LPVOID*)&oGetNewsItem) == MH_OK) {
-        MH_EnableHook((LPVOID)0x00727110);
-    }
-    if (MH_CreateHook((LPVOID)0x004654E0, &hkAddNewsItem, (LPVOID*)&oAddNewsItem) == MH_OK) {
-        MH_EnableHook((LPVOID)0x004654E0);
+    if (MH_CreateHook((LPVOID)0x007271B0, &hkFindMustRespondItem, (LPVOID*)&oFindMustRespondItem) == MH_OK) {
+        MH_EnableHook((LPVOID)0x007271B0);
     }
 }
