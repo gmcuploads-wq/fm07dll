@@ -156,29 +156,29 @@ static const char* kPositiveMediaPrefixes[] = {
     "I understand their concerns and will work harder to keep good relations between myself and club managers.",
     "I feel international friendlies play an important part in preparation for competitive games."
     };
-  static bool IsPositiveMediaChoice(const char* str) {
-  uintptr_t addr = reinterpret_cast<uintptr_t>(str);
+static bool IsPositiveMediaChoice(const char* str) {
+uintptr_t addr = reinterpret_cast<uintptr_t>(str);
     if (addr < 0x011E0000 || addr > 0x01240000) {
-    return false;
+        return false;
     }
     for (const char* prefix : kPositiveMediaPrefixes) {
-    size_t len = std::strlen(prefix);
-    if (std::strncmp(str, prefix, len) == 0) {
-    return true;
+        size_t len = std::strlen(prefix);
+        if (std::strncmp(str, prefix, len) == 0) {
+            return true;
+        }
     }
-  }
-  return false;
-  }
-  static int __fastcall hkBuildLocalizedString(void* pThis, void* /edx/, const char* str, int arg3) {
+    return false;
+}
+static int __fastcall hkBuildLocalizedString(void* pThis, void* /*edx*/, const char* str, int arg3) {
     if (str && IsPositiveMediaChoice(str)) {
-    thread_local char tagged[512];
-    std::snprintf(tagged, sizeof(tagged), "[+] %s", str);
-    return oBuildLocalizedString(pThis, tagged, arg3);
+        thread_local char tagged[512];
+        std::snprintf(tagged, sizeof(tagged), "[+] %s", str);
+        return oBuildLocalizedString(pThis, tagged, arg3);
     }
-  return oBuildLocalizedString(pThis, str, arg3);
-  }
-  void InitMediaHelperHooks() {
+    return oBuildLocalizedString(pThis, str, arg3);
+}
+void InitMediaHelperHooks() {
     if (MH_CreateHook((LPVOID)0x00DD5BB0, &hkBuildLocalizedString, (LPVOID*)&oBuildLocalizedString) == MH_OK) {
-    MH_EnableHook((LPVOID)0x00DD5BB0);
+        MH_EnableHook((LPVOID)0x00DD5BB0);
     }
 }
