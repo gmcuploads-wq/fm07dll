@@ -218,7 +218,7 @@ void InitMediaHelperHooks() {
         MH_EnableHook((LPVOID)0x00DD5BB0);
     }
 
-    // Slot +0x28 is bool NEWS_ITEM::must_respond() (was 0x0049bcc0 = return 0)
-    PatchVtableSlot(0x010A4554 + 0x28, reinterpret_cast<void*>(&hkMediaMustRespond));
-    PatchVtableSlot(0x012E7B4C + 0x28, reinterpret_cast<void*>(&hkMediaMustRespond));
+    // Slot +0x48 (right after +0x44 "Respond") is bool NEWS_ITEM::must_respond()
+    PatchVtableSlot(0x010A4554 + 0x48, reinterpret_cast<void*>(&hkMediaMustRespond));
+    PatchVtableSlot(0x012E7B4C + 0x48, reinterpret_cast<void*>(&hkMediaMustRespond));
 }
