@@ -212,13 +212,31 @@ static void PatchVtableSlot(uintptr_t slotAddr, void* newFn) {
     }
 }
 
+typedef void(__thiscall* tGetNewsStatusIcon)(void* pNews, void* pOutColor);
+static tGetNewsStatusIcon oGetNewsStatusIcon = nullptr;
+
+static void PromoteMediaToMustRespond(void* pNews) {
+    if (!pNews) return;
+    uintptr_t vtable = *reinterpret_cast<uintptr_t*>(pNews);
+    if (vtable == 0x010A4554 || vtable == 0x012E7B4C || vtable == 0x010A45C4) {
+        int16_t* pState = reinterpret_cast<int16_t*>(reinterpret_cast<uintptr_t>(pNews) + 0x20);
+        uint8_t flags = *reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(pNews) + 0x22);
+        if ((*pState == -3 || *pState == -4) && (flags & 0x08) == 0) {
+            *pState = -2;
+        }
+    }
+}
+
+static void __fastcall hkGetNewsStatusIcon(void* pNews, void* /*edx*/, void* pOutColor) {
+    PromoteMediaToMustRespond(pNews);
+    oGetNewsStatusIcon(pNews, pOutColor);
+}
+
 void InitMediaHelperHooks() {
-    MH_STATUS st = MH_CreateHook((LPVOID)0x00DD5BB0, &hkBuildLocalizedString, (LPVOID*)&oBuildLocalizedString);
-    if (st == MH_OK) {
+    if (MH_CreateHook((LPVOID)0x00DD5BB0, &hkBuildLocalizedString, (LPVOID*)&oBuildLocalizedString) == MH_OK) {
         MH_EnableHook((LPVOID)0x00DD5BB0);
     }
-
-    // Slot +0x48 (right after +0x44 "Respond") is bool NEWS_ITEM::must_respond()
-    PatchVtableSlot(0x010A4554 + 0x48, reinterpret_cast<void*>(&hkMediaMustRespond));
-    PatchVtableSlot(0x012E7B4C + 0x48, reinterpret_cast<void*>(&hkMediaMustRespond));
+    if (MH_CreateHook((LPVOID)0x00B0C0A0, &hkGetNewsStatusIcon, (LPVOID*)&oGetNewsStatusIcon) == MH_OK) {
+        MH_EnableHook((LPVOID)0x00B0C0A0);
+    }
 }
