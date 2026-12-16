@@ -1,0 +1,184 @@
+#include "media_helper.h"
+#include "MinHook.h"
+#include <cstdint>
+#include <cstring>
+#include <cstdio>
+
+typedef int(__thiscall* tBuildLocalizedString)(void* pThis, const char* str, int arg3);
+static tBuildLocalizedString oBuildLocalizedString = nullptr;
+
+static const char* kPositiveMediaPrefixes[] = {
+    // 1. Pre-Match & Bookie Odds
+    "I believe my team has what it takes to beat <%team#1-short>",
+    "I think my team has what it takes to beat <%team#1-short>, although it could be tough",
+    "I think we're as well prepared as we need to be. I am quietly confident",
+    "We definitely have the quality to beat <%team#1-short> but we will still have to be a little bit careful",
+    "<%team#1-short> are not as bad as they are being made out, but I'm confident we can beat them",
+    "I think this game could be tough but I am confident that we have enough quality to overpower <%team#1-short>",
+    "<%team#2-short> are a team that I really expect us to beat.",
+    "I can see us beating <%team#2-short> today.",
+    "I honestly think we have what it takes to beat <%team#2-short> today.",
+    "<%team#2-short> are a good team but if my boys play to their full potential then we can win.",
+    "<%team#2-short> are a good side but I think we can win this one today.",
+    "<%team#2-short> have the ability to cause us problems but I think we can win if we play to our best.",
+    "This is a great club and I'm just praying that the team can get off to a good start",
+    "I'm now really starting to feel the pressure, this is a great club and I don't want to let anyone down",
+    "This is a massive test for me. I just hope I don't let anyone down",
+    "There's bound to be pressure in any game and this one's no different",
+    "I am feeling a bit of pressure, it's a great club and I want to do well for them",
+    "I just want to get this game over and done with. I'll think about my nerves afterwards",
+    "I think that by getting in one or two players we should have a squad capable of avoiding the drop",
+    "Changes will have to be made and I intend to bring in players who are capable of saving this club from the drop",
+    "I'm intending to make some changes and bring in some players capable of saving this club from relegation",
+    "Definitely. I believe we've got the players with the ability to win the division.",
+    "Yes, I think the players we've got here are good enough to clinch promotion.",
+    "Definitely. We are by far the best team and we have the strongest squad.",
+    "We have a chance of winning the title but the players must stay focussed and give their best in every match.",
+
+    // 2. Team Form, Title Wins, Promotion & Relegation
+    "We have played some nice football",
+    "I can't complain. We've played some",
+    "I'm pleased we've been getting the",
+    "My players know how I feel about the amount of goals we concede but we have the ability to improve.",
+    "I accept that we're conceding too many goals but I have no concerns about my team's commitment.",
+    "I think that's slightly unfair. We've played well at times and just not got the lucky breaks.",
+    "I think we all know that my destiny is already decided. You know it and I know it.",
+    "That's not for me to decide. My job is to manage the team and that's what I'm doing.",
+    "That's a question for the powers that be. I'm just concentrating on the job in hand.",
+    "I'm here to do a job and I'll carry on unless I'm told otherwise.",
+    "There's no manager alive who hasn't endured such speculation at some time. It's part and parcel of the job we do.",
+    "I have been feeling the pressure lately but it's nothing I can't handle.",
+    "My boys have proved themselves the best in the league and they seem to be getting better with age.",
+    "This team may be old but I believe they can win anything. I will not be making changes for the sake of it.",
+    "This team has done wonders to win the title and there is no way I will break up this side. Bring on next season!",
+    "I'm loving every minute at this club and I want nothing more than to stay and help <%team#1-short> onto greater things.",
+    "There's nowhere else in the world I'd rather be right now. I want to stay and lead this club on to better things.",
+    "I couldn't dream of leaving this club and promotion has been the icing on the cake. I will certainly be staying.",
+    "Managing <%team#1-short> gives me a lot of enjoyment and I want to stay.",
+    "I'm enjoying the challenge of managing <%team#1-short> and I want to stay.",
+    "Winning promotion has been a great achievement for me and I want to stay.",
+    "I am very confident that these players who have won promotion will go on to save us from relegation next season.",
+    "These players are fantastic and I firmly believe that they will relish the opportunity to step up a level next season.",
+    "I have no doubts in my mind that these players of mine will be able to make the step up.",
+    "I love this club and I want nothing more than to stay and help <%team#1-short> get back where they belong.",
+    "I'm distraught about relegation but I won't be leaving. I want to stay and get this club back where they belong.",
+    "I couldn't dream of leaving this club and I want to get them back where they belong. I will certainly be staying.",
+    "Managing <%team#1-short> still gives me a lot of enjoyment and I want to stay.",
+    "I'm still enjoying the challenge of managing <%team#1-short> and I want to stay.",
+    "Getting relegated has been a blow but I want to stay.",
+    "I have no doubts whatsoever that we can bounce straight back up.",
+    "I'm fully confident that we can get over this disappointment and bounce straight back up.",
+    "These things happen in football. I'm very confident we can bounce straight back up.",
+    "I was disappointed to be relegated but I think we have an good chance of reclaiming promotion.",
+    "I was disappointed to be relegated but we have an good chance of bouncing straight back.",
+    "I don't think we deserved to get relegated and we have a good chance of coming straight back up.",
+
+    // 3. Individual Players, Injuries, Debuts & Transfers
+    "<%person#3-first> has been superb",
+    "Any team wanting <%person#3-first>",
+    "<%person#3-first> is an <%team#1-short>",
+    "<%person#1-first> is a quality player and there's no way I would think about dropping him.",
+    "He's the first name on the team-sheet as far as I'm concerned. I will certainly not be dropping him.",
+    "I don't think <%person#1-first> has been playing badly at all. I'm certainly not going to drop him.",
+    "<%person#1-first> is an essential part of my team and I will give him as much time as he needs to turn his game around.",
+    "I have full confidence in <%person#1-first>{s} ability to improve his form and I will give him the opportunity to do so.",
+    "I don't think it's fair to focus your criticism on <%person#3>. I have full faith in <%person#1-first>{s} ability to play himself into form.",
+    "I'm not sure a player of his ability is replaceable",
+    "Most teams would miss a player of his quality",
+    "<%person#3-first>{s} a big player for us, we'll definitely miss him",
+    "<%person#3-first> is a good player but so are some of my squad players",
+    "He'll be missed but hopefully we'll get by without him",
+    "We'll miss him but I feel we've got adequate cover",
+    "I have no doubt that <%person#6-surname> can come in and do well",
+    "I am very confident that <%person#6-surname> can step in for <%person#3-surname>",
+    "I will have no hesitation in putting <%person#6-first> in for <%person#3-surname>",
+    "It's a blow to lose <%person#3-first> but I feel <%person#6-first> can step up",
+    "<%person#3-first>{s} an important part of this team but I feel <%person#6-first> will provide adequate cover",
+    "We'll miss <%person#3-first> but I feel <%person#6-first> has what it takes",
+    "<%person#3-first> is a vital part of our team and we'll certainly feel his absence",
+    "<%person#3-first> can't be replaced - he's a big loss",
+    "<%person#3-first>{s} a big player for us - we'll definitely miss him",
+    "It's a blow to lose <%person#3-first> but I feel we've got adequate cover for him",
+    "<%person#3-first>{s} an important part of this team but I feel we've got adequate cover",
+    "We'll miss <%person#3-first> but I feel we've got adequate cover",
+    "<%person#3-first> is {an}<%team#1-short> player and I'm confident he'll be staying",
+    "I'm confident <%person#3-first> will stay with us",
+    "<%person#3-first> is not going anywhere. He will stay at <%team#1-short>",
+    "<%person#3-first> has a contract with us and I hope he will honour that",
+    "I want <%person#3-first> to stay and I hope he feels the same",
+    "I don't want <%person#3-first> to go anywhere. I really hope he will stay at <%team#1-short>",
+    "I am very pleased to have <%person#1-first> in my team and he will undoubtedly play a major role for us",
+    "<%person#1-first> is a quality player and he is bound to have a massive impact on my current squad",
+    "I fully expect <%person#1-first> to have a massive impact on the club",
+    "<%person#1-first> is a fine player and he will definitely bring more quality to the side",
+    "I'm sure <%person#1-first> can do well for us",
+    "I think <%person#1-first> is a quality player and I'm sure he will do well for us",
+    "I am very pleased to have signed <%person#1-first> and I think he will make a big impact for us when he eventually makes the first-team",
+    "<%person#1-first> has great potential and he is bound to have a massive impact in a few years",
+    "I think <%person#1-first> can go on to become a key player for us over the next five years",
+    "<%person#1-first> is a promising player but he still has a lot to learn before he's ready for first-team action",
+    "<%person#1-first> is not ready for first-team action yet but he certainly has the potential if he works hard",
+    "<%person#1-first> is a long way from the finished article but with hard work he can make it to the top",
+    "I couldn't have asked any more from the lad. I'm delighted he has signed for <%team#1-short> and I'm sure <%person#1-first> will be a big hit with the fans.",
+    "What a performance! <%person#1-first> will be a great signing for this club and I'm delighted to have captured his signature.",
+    "I'm delighted for the lad. Signing <%person#1-first> was a great moment for <%team#1-short> and I think we'll see more of these sort of performances from him.",
+    "I don't think too many people would complain about that performance. <%person#1-first> has what it takes to do well at this club and I hope he can take this form and build on it.",
+    "I thought it was an excellent debut performance. I brought <%person#1-first> here to do a job and he's shown that he's ready to repay me.",
+    "It was an outstanding debut performance from <%person#1-first> and I hope he'll be able to build on this performance.",
+    "It was a good performance from <%person#1-first> and I'm delighted to have captured his signature.",
+    "I'm very pleased with him. I believe <%person#1-first> will prove to be an excellent signing for this club and there will be lots more to come from him.",
+    "I thought it was a good debut performance and I'm very pleased. I brought <%person#1-first> here to do a job and he's shown that he's ready to repay me.",
+    "It was a good debut performance from <%person#1-first> and I hope he'll be able to build on this performance.",
+    "I think it was great to finally see him making his <%team#1-short> debut. I have no doubt that <%person#1-first> will become an excellent signing for us.",
+    "It was great to finally see <%person#1-first> in {an}<%team#1-short> shirt and I have no doubt he will be an excellent signing for us.",
+    "I was very happy to see <%person#1-first> get through his first game and I firmly believe he will be a great signing for <%team#1-short>.",
+    "I thought <%person#1-first> did very well considering it was his first game for us. I firmly believe that you will see the best of him as he gets used to the way we play.",
+    "I signed <%person#1-first> because I believe he'll be a very good player for this club and I think his game will go from strength to strength as he gets used to our system.",
+    "I was happy with <%person#1-first>{s} performance and I think he can do well for <%team#1-short> once he gets used to the way we play.",
+    "I signed <%person#1-first> because I think he's a fantastic player and I haven't seen anything that changes my view.",
+    "I'm sure you don't expect me to pay any attention to debuts. {upper}<%person#1-first> has joined this club because I think he will be a great signing for us.",
+    "I'm not interested in talking about debut performances. I signed <%person#1-first> because he's a great player.",
+    "One performance doesn't change a player's ability. I think it was great to see <%person#1-first> finally making his <%team#1-short> debut and I have no doubt that he will become an excellent signing for us.",
+    "I don't think the press should pay much attention to one performance. I felt it was great to finally see <%person#1-first> in {an}<%team#1-short> shirt and I have no doubt he will be an excellent signing for us.",
+    "It wasn't the best of starts but plenty of players have poor debuts and I firmly believe <%person#1-first> will be a great signing for <%team#1-short>.",
+    "<%person#3-first> would be a great signing and I hope to make him {an}<%team#1-short> player as soon as possible.",
+    "I think <%person#3> would definitely be a great addition to our <%team#1-short> squad.",
+    "I'm a big fan of <%person#3> and I'd love to make him {an}<%team#1-short> player.",
+    "<%person#3-first> is just one of a number of players I'm looking at.",
+    "Definitely. <%person#3-surname> is an excellent player and I'll be telling my players to mark him tightly.",
+    "I'm a big fan of <%person#3-surname> but I hope he doesn't have a good game!",
+    "<%person#3-surname> will be as solid as ever but I think our attackers have the ability to cause him a few problems.",
+    "I think <%person#3-surname> has done ok recently. It's nothing to worry about.",
+    "I'm positive an improvement from <%person#3-surname> will be just around the corner.",
+    // 4. National Team Manager Questions
+    "It would be difficult to include <%person#3-surname> in future squads if he does not apologise.",
+    "I have no comment on this subject. My only concern is preparing the squad for the upcoming game.",
+    "I understand their concerns and will work harder to keep good relations between myself and club managers.",
+    "I feel international friendlies play an important part in preparation for competitive games."
+    };
+  static bool IsPositiveMediaChoice(const char* str) {
+  uintptr_t addr = reinterpret_cast<uintptr_t>(str);
+    if (addr < 0x011E0000 || addr > 0x01240000) {
+    return false;
+    }
+    for (const char* prefix : kPositiveMediaPrefixes) {
+    size_t len = std::strlen(prefix);
+    if (std::strncmp(str, prefix, len) == 0) {
+    return true;
+    }
+  }
+  return false;
+  }
+  static int __fastcall hkBuildLocalizedString(void* pThis, void* /edx/, const char* str, int arg3) {
+    if (str && IsPositiveMediaChoice(str)) {
+    thread_local char tagged[512];
+    std::snprintf(tagged, sizeof(tagged), "[+] %s", str);
+    return oBuildLocalizedString(pThis, tagged, arg3);
+    }
+  return oBuildLocalizedString(pThis, str, arg3);
+  }
+  void InitMediaHelperHooks() {
+    if (MH_CreateHook((LPVOID)0x00DD5BB0, &hkBuildLocalizedString, (LPVOID*)&oBuildLocalizedString) == MH_OK) {
+    MH_EnableHook((LPVOID)0x00DD5BB0);
+    }
+}
