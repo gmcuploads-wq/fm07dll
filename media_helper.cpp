@@ -217,15 +217,26 @@ static tGetNewsItem oGetNewsItem = nullptr;
 static void PromoteMediaToMustRespond(void* pNews) {
     if (!pNews) return;
     uintptr_t vtable = *reinterpret_cast<uintptr_t*>(pNews);
-    // Journalist media vtables (club, pre/post-match, and national team)
+    int16_t* pState = reinterpret_cast<int16_t*>(reinterpret_cast<uintptr_t>(pNews) + 0x20);
+    uint8_t flags = *reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(pNews) + 0x22);
+
+    static int logged = 0;
+    if (logged < 30 && (*pState < 0 || vtable == 0x010A4554 || vtable == 0x012E7B4C || vtable == 0x010A45C4)) {
+        FILE* f = std::fopen("fm07_media.log", "a");
+        if (f) {
+            std::fprintf(f, "News vtable=0x%08X state=%d flags=0x%02X\n", (unsigned)vtable, (int)*pState, (unsigned)flags);
+            std::fclose(f);
+        }
+        logged++;
+    }
+
     if (vtable == 0x010A4554 || vtable == 0x012E7B4C || vtable == 0x010A45C4) {
-        int16_t* pState = reinterpret_cast<int16_t*>(reinterpret_cast<uintptr_t>(pNews) + 0x20);
-        uint8_t flags = *reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(pNews) + 0x22);
         if ((*pState == -3 || *pState == -4) && (flags & 0x08) == 0) {
             *pState = -2; // 0xFFFE = Must Respond
         }
     }
 }
+
 
 static void* __fastcall hkGetNewsItem(void* pThis, void* /*edx*/, int index) {
     void* pNews = oGetNewsItem(pThis, index);
