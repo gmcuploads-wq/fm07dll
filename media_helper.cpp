@@ -218,7 +218,7 @@ void InitMediaHelperHooks() {
         MH_EnableHook((LPVOID)0x00DD5BB0);
     }
 
-    // Make pre-match/transfer (0x010A4554) and post-match/club (0x012E7B4C) media questions Must Respond until answered:
-    PatchVtableSlot(0x010A4554 + 0x2C, reinterpret_cast<void*>(&hkMediaMustRespond));
-    PatchVtableSlot(0x012E7B4C + 0x2C, reinterpret_cast<void*>(&hkMediaMustRespond));
+    // Slot +0x28 is bool NEWS_ITEM::must_respond() (was 0x0049bcc0 = return 0)
+    PatchVtableSlot(0x010A4554 + 0x28, reinterpret_cast<void*>(&hkMediaMustRespond));
+    PatchVtableSlot(0x012E7B4C + 0x28, reinterpret_cast<void*>(&hkMediaMustRespond));
 }
