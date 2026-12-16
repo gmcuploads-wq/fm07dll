@@ -183,18 +183,22 @@ static bool IsPositiveMediaChoice(const char* str) {
 typedef void* (__thiscall* tStringInsert)(void* pThis, int index, const char* prefix, int count);
 static const tStringInsert fnStringInsert = reinterpret_cast<tStringInsert>(0x00DD3DE0);
 
+typedef void* (__thiscall* tStringInsert)(void* pInnerStr, int index, const char* prefix, int count);
+static const tStringInsert fnStringInsert = reinterpret_cast<tStringInsert>(0x00DD3DE0);
+
 static int __fastcall hkBuildLocalizedString(void* pThis, void* /*edx*/, const char* str, int arg3) {
-    if (str && IsPositiveMediaChoice(str)) {
-        thread_local char tagged[512];
-        const char* comment = std::strstr(str, "<COMMENT");
-        size_t cleanLen = comment ? static_cast<size_t>(comment - str) : std::strlen(str);
-        if (cleanLen > sizeof(tagged) - 6) {
-            cleanLen = sizeof(tagged) - 6;
+    bool isPos = (str && IsPositiveMediaChoice(str));
+    int ret = oBuildLocalizedString(pThis, str, arg3);
+    if (isPos && pThis) {
+        void** ppInner = reinterpret_cast<void**>(reinterpret_cast<uintptr_t>(pThis) + 8);
+        if (*ppInner) {
+            void* newBuf = fnStringInsert(*ppInner, 0, "[+] ", 4);
+            if (newBuf) {
+                *ppInner = newBuf;
+            }
         }
-        std::snprintf(tagged, sizeof(tagged), "[+] %.*s", static_cast<int>(cleanLen), str);
-        return oBuildLocalizedString(pThis, tagged, arg3);
     }
-    return oBuildLocalizedString(pThis, str, arg3);
+    return ret;
 }
 
 void InitMediaHelperHooks() {
