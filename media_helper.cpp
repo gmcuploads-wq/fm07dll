@@ -163,7 +163,7 @@ static const char* kPositiveMediaPrefixes[] = {
     "I'm not happy but I can accept the decision.",
     "Unfortunately these things happen in football.",
     "I have sympathy for <%team#1-short> but that's football sometimes.",
-    "I feel sorry for <%team#1-short> but these things happen."
+    "I feel sorry for <%team#1-short> but these things happen.",
 
     // 6. Player Draws the Plaudits / Good Form Praise
     "<%person#1-first> is the first name on the team-sheet as far as I'm concerned.",
