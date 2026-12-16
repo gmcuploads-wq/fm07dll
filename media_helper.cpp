@@ -198,42 +198,56 @@ static int __fastcall hkBuildLocalizedString(void* pThis, void* /*edx*/, const c
     return ret;
 }
 
+typedef void* (__cdecl* tGetHumanManager)(uint8_t flag);
 typedef int16_t(__thiscall* tGetNewsCount)(void* pInbox);
 typedef void* (__thiscall* tGetNewsItem)(void* pInbox, int index);
-typedef void* (__thiscall* tFindMustRespondItem)(void* pInbox);
 
+static tGetHumanManager oGetHumanManager = nullptr;
 static const tGetNewsCount fnGetNewsCount = reinterpret_cast<tGetNewsCount>(0x00727100);
 static const tGetNewsItem fnGetNewsItem = reinterpret_cast<tGetNewsItem>(0x00727110);
-static tFindMustRespondItem oFindMustRespondItem = nullptr;
 
-static void PromoteMediaToMustRespond(void* pNews) {
-    if (!pNews) return;
-    uintptr_t vtable = *reinterpret_cast<uintptr_t*>(pNews);
-    // Journalist media vtables (club, pre/post-match, and national team)
-    if (vtable == 0x010A4554 || vtable == 0x012E7B4C || vtable == 0x010A45C4) {
-        int16_t* pState = reinterpret_cast<int16_t*>(reinterpret_cast<uintptr_t>(pNews) + 0x20);
-        if (*pState == -3 || *pState == -4) {
-            *pState = -2; // 0xFFFE = Must Respond
-        }
-    }
-}
+static bool g_ForcedMustRespond = false;
 
-static void* __fastcall hkFindMustRespondItem(void* pInbox, void* /*edx*/) {
-    if (pInbox) {
-        int16_t count = fnGetNewsCount(pInbox);
+static void* __cdecl hkGetHumanManager(uint8_t flag) {
+    void* pHumanMgr = oGetHumanManager(flag);
+    if (flag == 1 && pHumanMgr) {
+        bool hasUnansweredMedia = false;
+        int16_t count = fnGetNewsCount(pHumanMgr);
         int start = (count > 150) ? (count - 150) : 0;
         for (int i = start; i < count; ++i) {
-            PromoteMediaToMustRespond(fnGetNewsItem(pInbox, i));
+            void* pNews = fnGetNewsItem(pHumanMgr, i);
+            if (!pNews) continue;
+            uintptr_t vtable = *reinterpret_cast<uintptr_t*>(pNews);
+            if (vtable == 0x010A4554 || vtable == 0x012E7B4C || vtable == 0x010A45C4) {
+                int16_t* pState = reinterpret_cast<int16_t*>(reinterpret_cast<uintptr_t>(pNews) + 0x20);
+                if (*pState == -3 || *pState == -4) {
+                    *pState = -2; // 0xFFFE = Must Respond dot
+                }
+                if (*pState == -2) {
+                    hasUnansweredMedia = true;
+                }
+            }
+        }
+
+        uint8_t* pMustRespondLock = reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(pHumanMgr) + 0x10);
+        if (hasUnansweredMedia) {
+            if (*pMustRespondLock == 0) {
+                *pMustRespondLock = 1;
+                g_ForcedMustRespond = true;
+            }
+        } else if (g_ForcedMustRespond) {
+            *pMustRespondLock = 0;
+            g_ForcedMustRespond = false;
         }
     }
-    return oFindMustRespondItem(pInbox);
+    return pHumanMgr;
 }
 
 void InitMediaHelperHooks() {
     if (MH_CreateHook((LPVOID)0x00DD5BB0, &hkBuildLocalizedString, (LPVOID*)&oBuildLocalizedString) == MH_OK) {
         MH_EnableHook((LPVOID)0x00DD5BB0);
     }
-    if (MH_CreateHook((LPVOID)0x007271B0, &hkFindMustRespondItem, (LPVOID*)&oFindMustRespondItem) == MH_OK) {
-        MH_EnableHook((LPVOID)0x007271B0);
+    if (MH_CreateHook((LPVOID)0x004EF160, &hkGetHumanManager, (LPVOID*)&oGetHumanManager) == MH_OK) {
+        MH_EnableHook((LPVOID)0x004EF160);
     }
 }
