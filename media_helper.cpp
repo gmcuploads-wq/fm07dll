@@ -180,9 +180,6 @@ static bool IsPositiveMediaChoice(const char* str) {
     return false;
 }
 
-typedef void* (__thiscall* tStringInsert)(void* pThis, int index, const char* prefix, int count);
-static const tStringInsert fnStringInsert = reinterpret_cast<tStringInsert>(0x00DD3DE0);
-
 typedef void* (__thiscall* tStringInsert)(void* pInnerStr, int index, const char* prefix, int count);
 static const tStringInsert fnStringInsert = reinterpret_cast<tStringInsert>(0x00DD3DE0);
 
