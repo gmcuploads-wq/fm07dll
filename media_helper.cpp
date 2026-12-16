@@ -206,14 +206,32 @@ static const char* kPositiveMediaPrefixes[] = {
     "Having <%person#1-first> fit again is like signing a new player for us."
 };
 
+static bool PrefixMatchesWithWildcard(const char* str, const char* prefix) {
+    while (*prefix) {
+        if (std::strncmp(prefix, "<%person#1", 10) == 0) {
+            if (std::strncmp(str, "<%person#", 9) != 0 || str[9] < '1' || str[9] > '9') {
+                return false;
+            }
+            prefix += 10;
+            str += 10;
+            continue;
+        }
+        if (*str != *prefix) {
+            return false;
+        }
+        ++str;
+        ++prefix;
+    }
+    return true;
+}
+
 static bool IsPositiveMediaChoice(const char* str) {
     uintptr_t addr = reinterpret_cast<uintptr_t>(str);
-    if (addr < 0x01100000 || addr > 0x01300000) {
+    if (addr < 0x01000000 || addr > 0x01400000) {
         return false;
     }
     for (const char* prefix : kPositiveMediaPrefixes) {
-        size_t len = std::strlen(prefix);
-        if (std::strncmp(str, prefix, len) == 0) {
+        if (PrefixMatchesWithWildcard(str, prefix)) {
             return true;
         }
     }
