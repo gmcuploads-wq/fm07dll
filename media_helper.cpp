@@ -232,11 +232,22 @@ static void* __fastcall hkGetNewsItem(void* pThis, void* /*edx*/, int index) {
     return pNews;
 }
 
+typedef void(__thiscall* tAddNewsItem)(void* pNewsMgr, void* pNews);
+static tAddNewsItem oAddNewsItem = nullptr;
+
+static void __fastcall hkAddNewsItem(void* pNewsMgr, void* /*edx*/, void* pNews) {
+    PromoteMediaToMustRespond(pNews);
+    oAddNewsItem(pNewsMgr, pNews);
+}
+
 void InitMediaHelperHooks() {
     if (MH_CreateHook((LPVOID)0x00DD5BB0, &hkBuildLocalizedString, (LPVOID*)&oBuildLocalizedString) == MH_OK) {
         MH_EnableHook((LPVOID)0x00DD5BB0);
     }
     if (MH_CreateHook((LPVOID)0x00727110, &hkGetNewsItem, (LPVOID*)&oGetNewsItem) == MH_OK) {
         MH_EnableHook((LPVOID)0x00727110);
+    }
+    if (MH_CreateHook((LPVOID)0x004654E0, &hkAddNewsItem, (LPVOID*)&oAddNewsItem) == MH_OK) {
+        MH_EnableHook((LPVOID)0x004654E0);
     }
 }
