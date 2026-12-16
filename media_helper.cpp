@@ -181,6 +181,14 @@ static bool IsPositiveMediaChoice(const char* str) {
 }
 
 static int __fastcall hkBuildLocalizedString(void* pThis, void* /*edx*/, const char* str, int arg3) {
+    uintptr_t addr = reinterpret_cast<uintptr_t>(str);
+    if (addr >= 0x0121a100 && addr <= 0x0121a200) {
+        FILE* f = std::fopen("fm07_media.log", "a");
+        if (f) {
+            std::fprintf(f, "Hit 0x%08X: %.60s | match=%d\n", (unsigned)addr, str, IsPositiveMediaChoice(str));
+            std::fclose(f);
+        }
+    }
     if (str && IsPositiveMediaChoice(str)) {
         thread_local char tagged[512];
         std::snprintf(tagged, sizeof(tagged), "[+] %s", str);
