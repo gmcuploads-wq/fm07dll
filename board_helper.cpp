@@ -118,18 +118,16 @@ uint8_t __fastcall Hook_CalcSeasonExpectations(void* pClubConfidence, void* /*ed
         }
     }
 
-    // 2. Read club bank balance (+0xF0) & remaining transfer budget (+0x3C) from CLUB->FINANCE (+0xFC)
+    // 2. Read club bank balance (+0x38) & remaining transfer budget (+0x3C) directly from outer CLUB*
     bool hasFinances = false;
     int32_t bankBalance = 0;
     int32_t transferBudget = 0;
     void* pOuterClub = fpTeamGetOuterClub(reinterpret_cast<void*>(teamAddr));
     if (pOuterClub) {
-        uintptr_t financeAddr = 0;
-        if (SafeRead(reinterpret_cast<uintptr_t>(pOuterClub) + 0xFC, financeAddr) && financeAddr) {
-            if (SafeRead(financeAddr + 0xF0, bankBalance) &&
-                SafeRead(financeAddr + 0x3C, transferBudget)) {
-                hasFinances = true;
-            }
+        uintptr_t clubAddr = reinterpret_cast<uintptr_t>(pOuterClub);
+        if (SafeRead(clubAddr + 0x38, bankBalance) &&
+            SafeRead(clubAddr + 0x3C, transferBudget)) {
+            hasFinances = true;
         }
     }
 
