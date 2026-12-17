@@ -105,7 +105,7 @@ namespace
         if (hwnd != nullptr)
         {
             // Step 1: Switch to Split View once
-            HardwareClickClient(hwnd, SPLIT_VIEW_CLIENT_X, SPLIT_VIEW_CLIENT_Y);
+            HardwareClickClient(hwnd, RATINGS_CLIENT_X, RATINGS_CLIENT_Y);
 
             // Step 2: Click Play once after Split View switches
             Sleep(350);
