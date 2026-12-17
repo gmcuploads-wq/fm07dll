@@ -17,6 +17,10 @@ static const char* kPositiveMediaPrefixes[] = {
     "<%team#1-short> shouldn't be underestimated but we're in good form at the moment.",
     "<%team#1-short> are a dangerous side but we're in great form at the moment.",
     "<%team#1-short> are a dangerous side but we're in good form at the moment.",
+    // Late-Season / Underdog Poor Form Pre-Match ("Media preview ... match")
+    "Our own form hasn't been good but today is the day we turn it round.",
+    "We're going to keep searching for a win and today's game will be no different.",
+    "We're starting to forget what winning feels like but I think <%team#1-short> may underestimate us.",
 
     // 1. Pre-Match & Bookie Oddsg
     "I believe my team has what it takes to beat <%team#1-short>",
