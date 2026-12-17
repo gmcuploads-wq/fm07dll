@@ -9,8 +9,8 @@
 namespace
 {
     // Exact fm.exe-calibrated client coordinates
-    constexpr int SPLIT_VIEW_CLIENT_X = 47;
-    constexpr int SPLIT_VIEW_CLIENT_Y = 300;
+    constexpr int RATINGS_CLIENT_X = 47;
+    constexpr int RATINGS_CLIENT_Y = 300;
 
     constexpr int PLAY_BUTTON_CLIENT_X = 43;
     constexpr int PLAY_BUTTON_CLIENT_Y = 575;
@@ -24,7 +24,24 @@ namespace
         void* thisPtr, uint32_t param2, uint8_t param3, uint8_t param4, int param5);
     HumanMatchScreenCtor_t fpHumanMatchScreenCtor = nullptr;
 
+    // GetCursorPos hook to spoof mouse location without moving the real cursor
+    typedef BOOL(WINAPI* GetCursorPos_t)(LPPOINT lpPoint);
+    GetCursorPos_t fpGetCursorPos = nullptr;
+
+    std::atomic<bool>  g_SpoofCursor{ false };
+    std::atomic<POINT> g_SpoofedPoint{ POINT{0, 0} };
+
     std::atomic<uint32_t> g_LastTriggeredMatchDate{ 0xFFFFFFFF };
+
+    BOOL WINAPI Hooked_GetCursorPos(LPPOINT lpPoint)
+    {
+        if (g_SpoofCursor.load() && lpPoint != nullptr)
+        {
+            *lpPoint = g_SpoofedPoint.load();
+            return TRUE;
+        }
+        return fpGetCursorPos(lpPoint);
+    }
 
     uint32_t GetCurrentMatchDateKey()
     {
@@ -60,11 +77,21 @@ namespace
 
     void VirtualClickClient(HWND hwnd, int clientX, int clientY)
     {
+        POINT screenPt{ clientX, clientY };
+        ClientToScreen(hwnd, &screenPt);
+
+        g_SpoofedPoint.store(screenPt);
+        g_SpoofCursor.store(true);
+
         LPARAM lParam = MAKELPARAM(clientX, clientY);
         PostMessageA(hwnd, WM_MOUSEMOVE, 0, lParam);
+        Sleep(20);
         PostMessageA(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lParam);
         Sleep(40);
         PostMessageA(hwnd, WM_LBUTTONUP, 0, lParam);
+        Sleep(20);
+
+        g_SpoofCursor.store(false);
     }
 
     DWORD WINAPI DelayedVirtualClickThread(LPVOID /*lpParam*/)
@@ -76,7 +103,7 @@ namespace
         if (hwnd != nullptr)
         {
             // Step 1: Switch to Split View once
-            VirtualClickClient(hwnd, SPLIT_VIEW_CLIENT_X, SPLIT_VIEW_CLIENT_Y);
+            VirtualClickClient(hwnd, RATINGS_CLIENT_X, RATINGS_CLIENT_Y);
 
             // Step 2: Click Play once after Split View switches
             Sleep(350);
@@ -110,6 +137,11 @@ namespace
 
 void InitMatchHelperHooks()
 {
+    if (MH_CreateHookApi(L"user32", "GetCursorPos", &Hooked_GetCursorPos, reinterpret_cast<LPVOID*>(&fpGetCursorPos)) == MH_OK)
+    {
+        MH_EnableHook(MH_ALL_HOOKS);
+    }
+
     LPVOID pTarget = reinterpret_cast<LPVOID>(0x006E10B0);
     if (MH_CreateHook(pTarget, &Hooked_HumanMatchScreenCtor, reinterpret_cast<LPVOID*>(&fpHumanMatchScreenCtor)) == MH_OK)
     {
