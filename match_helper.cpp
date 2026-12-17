@@ -3,6 +3,8 @@
 #include <cstdint>
 #include "MinHook.h"
 
+#pragma comment(lib, "user32.lib")
+
 namespace
 {
     constexpr int SPLIT_VIEW_X = 763;
