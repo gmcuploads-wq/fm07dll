@@ -7,7 +7,8 @@
 
 namespace
 {
-    constexpr int SPLIT_VIEW_X = 763;
+    // Window Spy Client coordinates for Split View button
+    constexpr int SPLIT_VIEW_X = -1149;
     constexpr int SPLIT_VIEW_Y = 632;
 
     // MATCH_SCREEN constructor @ 0x006DC3C0 (__thiscall)
@@ -40,21 +41,27 @@ namespace
 
     DWORD WINAPI DelayedClickThread(LPVOID /*lpParam*/)
     {
-        // Wait for match screen transition and team talk / kickoff bar to render
+        // Wait for the match screen and bottom bar to render
         Sleep(1000);
 
         HWND hwnd = GetFMWindow();
         if (hwnd != nullptr)
         {
+            POINT origPos{};
+            GetCursorPos(&origPos);
+
             POINT targetPos{ SPLIT_VIEW_X, SPLIT_VIEW_Y };
             ClientToScreen(hwnd, &targetPos);
 
             SetCursorPos(targetPos.x, targetPos.y);
-            Sleep(80);
+            Sleep(50);
 
             mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
-            Sleep(50);
+            Sleep(40);
             mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+            Sleep(30);
+
+            SetCursorPos(origPos.x, origPos.y);
         }
         return 0;
     }
@@ -81,4 +88,3 @@ void InitMatchHelperHooks()
         MH_EnableHook(pTarget);
     }
 }
-
