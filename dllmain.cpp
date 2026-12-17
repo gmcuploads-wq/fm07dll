@@ -827,6 +827,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
         SetUnhandledExceptionFilter(Fm07CrashHandler);
 
         if (MH_Initialize() == MH_OK) {
+            StartupProfiler::Init();
             MH_CreateHook(
                 reinterpret_cast<LPVOID>(ADDR_WRITE_COMPRESSED),
                 reinterpret_cast<LPVOID>(&Hooked_WriteCompressed),
@@ -854,7 +855,9 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
         }
     } else if (reason == DLL_PROCESS_DETACH) {
         MH_DisableHook(MH_ALL_HOOKS);
+        StartupProfiler::Shutdown();
         MH_Uninitialize();
+        break;
     }
     return TRUE;
 }
