@@ -1,46 +1,47 @@
 #include "match_helper.h"
 #include <Windows.h>
 #include <cstdint>
-#include <cstdio>
 #include "MinHook.h"
 
 namespace
 {
-    constexpr uint32_t MSG_INIT       = 0x696E6974; // 'init'
-    constexpr uint32_t MSG_SHOWN      = 0x7368776E; // 'shwn'
-    constexpr uint32_t MSG_SPLIT_VIEW = 0x736C7076; // 'slpv'
+    // MATCH_SCREEN::UpdateMatchPhase @ 0x006DF4C0 (__thiscall)
+    typedef void(__thiscall* UpdateMatchPhase_t)(void* thisPtr, char forceUpdate);
+    UpdateMatchPhase_t fpUpdateMatchPhase = nullptr;
 
-    typedef uint8_t(__thiscall* MatchScreenReceiveMsg_t)(void* thisPtr, uint32_t msgId, void* msgData);
-    MatchScreenReceiveMsg_t fpMatchScreenReceiveMsg = nullptr;
+    uintptr_t g_LastConfiguredMatchObj = 0;
 
-    void* g_LastSplitViewScreen = nullptr;
-
-    uint8_t __fastcall Hooked_MatchScreenReceiveMsg(void* thisPtr, void* /*edx*/, uint32_t msgId, void* msgData)
+    void __fastcall Hooked_UpdateMatchPhase(void* thisPtr, void* /*edx*/, char forceUpdate)
     {
-        if (thisPtr != nullptr && msgId == MSG_INIT)
+        if (thisPtr != nullptr)
         {
-            // Reset one-shot tracker for each new Match Screen instance
-            g_LastSplitViewScreen = nullptr;
+            // thisPtr + 0x1260 holds the active match UI controller object
+            uintptr_t matchObj = *reinterpret_cast<uintptr_t*>(
+                reinterpret_cast<uintptr_t>(thisPtr) + 0x1260);
+
+            if (matchObj != 0 && matchObj != g_LastConfiguredMatchObj)
+            {
+                // +0x268D: 0 = Overview ('bmin'), 1 = Split View ('mpdl')
+                // Setting this to 1 before FUN_006DF4C0 runs makes kickoff natively open Split View
+                uint8_t* pViewMode = reinterpret_cast<uint8_t*>(matchObj + 0x268D);
+                if (*pViewMode == 0 || *pViewMode == 3)
+                {
+                    *pViewMode = 1;
+                }
+                g_LastConfiguredMatchObj = matchObj;
+            }
         }
 
-        uint8_t result = fpMatchScreenReceiveMsg(thisPtr, msgId, msgData);
-
-        // Trigger 'slpv' once when the screen is actually shown ('shwn')
-        if (thisPtr != nullptr && msgId == MSG_SHOWN && thisPtr != g_LastSplitViewScreen)
-        {
-            g_LastSplitViewScreen = thisPtr;
-            fpMatchScreenReceiveMsg(thisPtr, MSG_SPLIT_VIEW, msgData);
-        }
-
-        return result;
+        fpUpdateMatchPhase(thisPtr, forceUpdate);
     }
 }
 
 void InitMatchHelperHooks()
 {
-    LPVOID pTarget = reinterpret_cast<LPVOID>(0x006E0330);
-    if (MH_CreateHook(pTarget, &Hooked_MatchScreenReceiveMsg, reinterpret_cast<LPVOID*>(&fpMatchScreenReceiveMsg)) == MH_OK)
+    LPVOID pTarget = reinterpret_cast<LPVOID>(0x006DF4C0);
+    if (MH_CreateHook(pTarget, &Hooked_UpdateMatchPhase, reinterpret_cast<LPVOID*>(&fpUpdateMatchPhase)) == MH_OK)
     {
         MH_EnableHook(pTarget);
     }
 }
+
