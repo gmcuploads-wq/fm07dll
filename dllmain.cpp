@@ -15,6 +15,7 @@
 #include "MinHook.h"
 #include "zstd.h"
 #include "media_helper.h"
+#include "match_helper.h"
 
 // ============================================================================
 // FM 2007 Address Table (Base address 0x00400000)
@@ -846,6 +847,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
                 reinterpret_cast<LPVOID*>(&Original_ProcessPayment)
             );
             InitMediaHelperHooks();
+            InitMatchHelperHooks();
             MH_EnableHook(MH_ALL_HOOKS);
         }
     } else if (reason == DLL_PROCESS_DETACH) {
