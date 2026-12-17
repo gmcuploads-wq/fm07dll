@@ -2,20 +2,19 @@
 #include <Windows.h>
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
 #include "MinHook.h"
 
 #pragma comment(lib, "user32.lib")
 
 namespace
 {
-    // Exact client coordinates inside FM 2007 window (read while FM 2007 is focused):
-    // Split View: Screen (771, 632) - Origin (300, 226) = Client (471, 406)
-    // Play:       Screen (762, 785) - Origin (300, 226) = Client (462, 559)
-    constexpr int SPLIT_VIEW_CLIENT_X = 471;
-    constexpr int SPLIT_VIEW_CLIENT_Y = 406;
+    // Default client coordinates (press F10 on Split View / F11 on Play in-game to log exact values)
+    int g_SplitViewClientX = 417;
+    int g_SplitViewClientY = 372;
 
-    constexpr int PLAY_BUTTON_CLIENT_X = 462;
-    constexpr int PLAY_BUTTON_CLIENT_Y = 559;
+    int g_PlayButtonClientX = 462;
+    int g_PlayButtonClientY = 559;
 
     // FM 2007 calendar globals (from verified memory map)
     constexpr uintptr_t ADDR_DAY_OF_YEAR  = 0x0183FFD8; // int16_t
@@ -27,6 +26,16 @@ namespace
     HumanMatchScreenCtor_t fpHumanMatchScreenCtor = nullptr;
 
     std::atomic<uint32_t> g_LastTriggeredMatchDate{ 0xFFFFFFFF };
+
+    void WriteMatchLog(const char* msg)
+    {
+        FILE* f = nullptr;
+        if (fopen_s(&f, "fm07_match.log", "a") == 0 && f != nullptr)
+        {
+            fprintf(f, "%s\n", msg);
+            fclose(f);
+        }
+    }
 
     uint32_t GetCurrentMatchDateKey()
     {
@@ -69,20 +78,57 @@ namespace
         PostMessageA(hwnd, WM_LBUTTONUP, 0, lParam);
     }
 
+    // Background hotkey listener: F10 records Split View client coords, F11 records Play client coords
+    DWORD WINAPI CalibrationHotkeyThread(LPVOID /*lpParam*/)
+    {
+        while (true)
+        {
+            Sleep(50);
+            HWND hwnd = GetFMWindow();
+            if (hwnd == nullptr || GetForegroundWindow() != hwnd)
+                continue;
+
+            if (GetAsyncKeyState(VK_F10) & 1)
+            {
+                POINT pt{};
+                GetCursorPos(&pt);
+                ScreenToClient(hwnd, &pt);
+                g_SplitViewClientX = pt.x;
+                g_SplitViewClientY = pt.y;
+
+                char buf[128]{};
+                sprintf_s(buf, "CALIBRATED Split View Client Coords: X=%ld, Y=%ld", pt.x, pt.y);
+                WriteMatchLog(buf);
+                MessageBeep(MB_OK);
+            }
+
+            if (GetAsyncKeyState(VK_F11) & 1)
+            {
+                POINT pt{};
+                GetCursorPos(&pt);
+                ScreenToClient(hwnd, &pt);
+                g_PlayButtonClientX = pt.x;
+                g_PlayButtonClientY = pt.y;
+
+                char buf[128]{};
+                sprintf_s(buf, "CALIBRATED Play Button Client Coords: X=%ld, Y=%ld", pt.x, pt.y);
+                WriteMatchLog(buf);
+                MessageBeep(MB_OK);
+            }
+        }
+        return 0;
+    }
+
     DWORD WINAPI DelayedVirtualClickThread(LPVOID /*lpParam*/)
     {
-        // Wait for match screen to finish initial render
         Sleep(1200);
 
         HWND hwnd = GetFMWindow();
         if (hwnd != nullptr)
         {
-            // Step 1: Switch to Split View once
-            VirtualClickClient(hwnd, SPLIT_VIEW_CLIENT_X, SPLIT_VIEW_CLIENT_Y);
-
-            // Step 2: Click Play once after Split View switches
+            VirtualClickClient(hwnd, g_SplitViewClientX, g_SplitViewClientY);
             Sleep(350);
-            VirtualClickClient(hwnd, PLAY_BUTTON_CLIENT_X, PLAY_BUTTON_CLIENT_Y);
+            VirtualClickClient(hwnd, g_PlayButtonClientX, g_PlayButtonClientY);
         }
 
         return 0;
@@ -96,7 +142,7 @@ namespace
         uint32_t todayKey = GetCurrentMatchDateKey();
         uint32_t prevKey  = g_LastTriggeredMatchDate.exchange(todayKey);
 
-        // Strictly trigger ONCE per match day — returning from Tactics/Team Talk will NOT re-trigger
+        // Strictly trigger ONCE per match day
         if (todayKey != prevKey)
         {
             HANDLE hThread = CreateThread(nullptr, 0, DelayedVirtualClickThread, nullptr, 0, nullptr);
@@ -116,5 +162,11 @@ void InitMatchHelperHooks()
     if (MH_CreateHook(pTarget, &Hooked_HumanMatchScreenCtor, reinterpret_cast<LPVOID*>(&fpHumanMatchScreenCtor)) == MH_OK)
     {
         MH_EnableHook(pTarget);
+    }
+
+    HANDLE hCalThread = CreateThread(nullptr, 0, CalibrationHotkeyThread, nullptr, 0, nullptr);
+    if (hCalThread != nullptr)
+    {
+        CloseHandle(hCalThread);
     }
 }
