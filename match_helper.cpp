@@ -8,10 +8,14 @@
 
 namespace
 {
-    // Verified screen coordinates of the Split View button center
-    // Tip: If 771, 632 was near the edge of the button, nudge by +/- 5..10 px toward the center
-    constexpr int INIT_SPLIT_VIEW_SCREEN_X = 771;
-    constexpr int INIT_SPLIT_VIEW_SCREEN_Y = 632;
+    // Exact client coordinates inside the FM 2007 window:
+    // Play button:       Screen (1047, 292) -> Client (693, 32)
+    // Split View button: Screen (771, 632)  -> Client (417, 372)
+    constexpr int SPLIT_VIEW_CLIENT_X = 417;
+    constexpr int SPLIT_VIEW_CLIENT_Y = 372;
+
+    constexpr int PLAY_BUTTON_CLIENT_X = 693;
+    constexpr int PLAY_BUTTON_CLIENT_Y = 32;
 
     // Human MATCH_SCREEN constructor @ 0x006E10B0 (__thiscall, 4 stack args)
     typedef void* (__thiscall* HumanMatchScreenCtor_t)(
@@ -19,9 +23,6 @@ namespace
     HumanMatchScreenCtor_t fpHumanMatchScreenCtor = nullptr;
 
     std::atomic<bool> g_ClickInProgress{ false };
-    bool g_HasBottomRightOffset = false;
-    int  g_OffsetFromRight  = 0;
-    int  g_OffsetFromBottom = 0;
 
     BOOL CALLBACK FindGameWindowProc(HWND hwnd, LPARAM lParam)
     {
@@ -47,35 +48,30 @@ namespace
         return hwnd;
     }
 
+    void VirtualClickClient(HWND hwnd, int clientX, int clientY)
+    {
+        LPARAM lParam = MAKELPARAM(clientX, clientY);
+        PostMessageA(hwnd, WM_MOUSEMOVE, 0, lParam);
+        Sleep(25);
+        PostMessageA(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lParam);
+        Sleep(45);
+        PostMessageA(hwnd, WM_LBUTTONUP, 0, lParam);
+    }
+
     DWORD WINAPI DelayedVirtualClickThread(LPVOID /*lpParam*/)
     {
-        // Wait for the match screen and bottom bar to finish rendering
+        // Wait for the match screen and controls to finish rendering
         Sleep(1100);
 
         HWND hwnd = GetFMWindow();
         if (hwnd != nullptr)
         {
-            RECT rc{};
-            GetClientRect(hwnd, &rc);
+            // Step 1: Switch to Split View once
+            VirtualClickClient(hwnd, SPLIT_VIEW_CLIENT_X, SPLIT_VIEW_CLIENT_Y);
 
-            if (!g_HasBottomRightOffset)
-            {
-                POINT pt{ INIT_SPLIT_VIEW_SCREEN_X, INIT_SPLIT_VIEW_SCREEN_Y };
-                ScreenToClient(hwnd, &pt);
-                g_OffsetFromRight  = rc.right - pt.x;
-                g_OffsetFromBottom = rc.bottom - pt.y;
-                g_HasBottomRightOffset = true;
-            }
-
-            int clickX = rc.right - g_OffsetFromRight;
-            int clickY = rc.bottom - g_OffsetFromBottom;
-
-            LPARAM lParam = MAKELPARAM(clickX, clickY);
-            PostMessageA(hwnd, WM_MOUSEMOVE, 0, lParam);
-            Sleep(25);
-            PostMessageA(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lParam);
-            Sleep(45);
-            PostMessageA(hwnd, WM_LBUTTONUP, 0, lParam);
+            // Step 2: Wait briefly for Split View layout to settle, then click Play once
+            Sleep(300);
+            VirtualClickClient(hwnd, PLAY_BUTTON_CLIENT_X, PLAY_BUTTON_CLIENT_Y);
         }
 
         g_ClickInProgress.store(false);
@@ -113,4 +109,3 @@ void InitMatchHelperHooks()
         MH_EnableHook(pTarget);
     }
 }
-
