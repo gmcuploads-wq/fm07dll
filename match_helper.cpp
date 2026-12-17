@@ -8,9 +8,9 @@
 
 namespace
 {
-    // Exact client coordinates inside the FM 2007 window:
-    // Play button:       Screen (1047, 292) -> Client (693, 32)
-    // Split View button: Screen (771, 632)  -> Client (417, 372)
+    // Exact client coordinates inside FM 2007 window (1024x768 windowed):
+    // Split View button: Client (417, 372)
+    // Play button:       Client (693, 32)
     constexpr int SPLIT_VIEW_CLIENT_X = 417;
     constexpr int SPLIT_VIEW_CLIENT_Y = 372;
 
@@ -52,25 +52,24 @@ namespace
     {
         LPARAM lParam = MAKELPARAM(clientX, clientY);
         PostMessageA(hwnd, WM_MOUSEMOVE, 0, lParam);
-        Sleep(25);
         PostMessageA(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lParam);
-        Sleep(45);
+        Sleep(40);
         PostMessageA(hwnd, WM_LBUTTONUP, 0, lParam);
     }
 
     DWORD WINAPI DelayedVirtualClickThread(LPVOID /*lpParam*/)
     {
-        // Wait for the match screen and controls to finish rendering
-        Sleep(1100);
+        // Exact 1200ms delay that worked reliably on match load
+        Sleep(1200);
 
         HWND hwnd = GetFMWindow();
         if (hwnd != nullptr)
         {
-            // Step 1: Switch to Split View once
+            // Step 1: Click Split View once
             VirtualClickClient(hwnd, SPLIT_VIEW_CLIENT_X, SPLIT_VIEW_CLIENT_Y);
 
-            // Step 2: Wait briefly for Split View layout to settle, then click Play once
-            Sleep(300);
+            // Step 2: Click Play once after Split View switches
+            Sleep(350);
             VirtualClickClient(hwnd, PLAY_BUTTON_CLIENT_X, PLAY_BUTTON_CLIENT_Y);
         }
 
