@@ -3,32 +3,72 @@
 #include <cstdint>
 #include "MinHook.h"
 
+#pragma comment(lib, "user32.lib")
+
 namespace
 {
-    constexpr uint32_t PROP_MATCH_LAYOUT_MODE = 0x6D706C6D; // 'mplm'
-    constexpr int      MATCH_VIEW_SPLIT       = 2;          // 0 = Overview, 2 = Split View
+    // Verified screen coordinates of the Split View button
+    constexpr int SPLIT_VIEW_SCREEN_X = 771;
+    constexpr int SPLIT_VIEW_SCREEN_Y = 632;
 
-    // WIDGET::get_property @ 0x00DED330 (__thiscall)
-    typedef uint32_t(__thiscall* WidgetGetProperty_t)(void* thisPtr, uint32_t propFourCC, void* outVariant);
-    typedef int(__thiscall* VariantGetInt_t)(void* variantPtr);
-    typedef void(__thiscall* VariantSetInt_t)(void* variantPtr, int value);
+    // Human MATCH_SCREEN constructor @ 0x006E10B0 (__thiscall, 4 stack args)
+    typedef void* (__thiscall* HumanMatchScreenCtor_t)(
+        void* thisPtr, uint32_t param2, uint8_t param3, uint8_t param4, int param5);
+    HumanMatchScreenCtor_t fpHumanMatchScreenCtor = nullptr;
 
-    WidgetGetProperty_t fpWidgetGetProperty = nullptr;
-    const VariantGetInt_t fnVariantGetInt = reinterpret_cast<VariantGetInt_t>(0x00DF1D00);
-    const VariantSetInt_t fnVariantSetInt = reinterpret_cast<VariantSetInt_t>(0x00DF4330);
-
-    uint32_t __fastcall Hooked_WidgetGetProperty(void* thisPtr, void* /*edx*/, uint32_t propFourCC, void* outVariant)
+    BOOL CALLBACK FindGameWindowProc(HWND hwnd, LPARAM lParam)
     {
-        uint32_t result = fpWidgetGetProperty(thisPtr, propFourCC, outVariant);
-
-        if (propFourCC == PROP_MATCH_LAYOUT_MODE && outVariant != nullptr)
+        DWORD pid = 0;
+        GetWindowThreadProcessId(hwnd, &pid);
+        if (pid == GetCurrentProcessId() && IsWindowVisible(hwnd))
         {
-            // When Match Screen queries 'mplm' and gets 0 (Overview), return 2 (Split View)
-            if (result == 0 || fnVariantGetInt(outVariant) == 0)
+            RECT rc{};
+            GetClientRect(hwnd, &rc);
+            if (rc.right >= 640 && rc.bottom >= 480)
             {
-                fnVariantSetInt(outVariant, MATCH_VIEW_SPLIT);
-                return 1;
+                *reinterpret_cast<HWND*>(lParam) = hwnd;
+                return FALSE;
             }
+        }
+        return TRUE;
+    }
+
+    HWND GetFMWindow()
+    {
+        HWND hwnd = nullptr;
+        EnumWindows(FindGameWindowProc, reinterpret_cast<LPARAM>(&hwnd));
+        return hwnd;
+    }
+
+    DWORD WINAPI DelayedVirtualClickThread(LPVOID /*lpParam*/)
+    {
+        // Wait for the match screen and bottom bar to render
+        Sleep(1200);
+
+        HWND hwnd = GetFMWindow();
+        if (hwnd != nullptr)
+        {
+            POINT clientPt{ SPLIT_VIEW_SCREEN_X, SPLIT_VIEW_SCREEN_Y };
+            ScreenToClient(hwnd, &clientPt);
+
+            LPARAM lParam = MAKELPARAM(clientPt.x, clientPt.y);
+            PostMessageA(hwnd, WM_MOUSEMOVE, 0, lParam);
+            PostMessageA(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lParam);
+            Sleep(40);
+            PostMessageA(hwnd, WM_LBUTTONUP, 0, lParam);
+        }
+        return 0;
+    }
+
+    void* __fastcall Hooked_HumanMatchScreenCtor(
+        void* thisPtr, void* /*edx*/, uint32_t param2, uint8_t param3, uint8_t param4, int param5)
+    {
+        void* result = fpHumanMatchScreenCtor(thisPtr, param2, param3, param4, param5);
+
+        HANDLE hThread = CreateThread(nullptr, 0, DelayedVirtualClickThread, nullptr, 0, nullptr);
+        if (hThread != nullptr)
+        {
+            CloseHandle(hThread);
         }
 
         return result;
@@ -37,8 +77,8 @@ namespace
 
 void InitMatchHelperHooks()
 {
-    LPVOID pTarget = reinterpret_cast<LPVOID>(0x00DED330);
-    if (MH_CreateHook(pTarget, &Hooked_WidgetGetProperty, reinterpret_cast<LPVOID*>(&fpWidgetGetProperty)) == MH_OK)
+    LPVOID pTarget = reinterpret_cast<LPVOID>(0x006E10B0);
+    if (MH_CreateHook(pTarget, &Hooked_HumanMatchScreenCtor, reinterpret_cast<LPVOID*>(&fpHumanMatchScreenCtor)) == MH_OK)
     {
         MH_EnableHook(pTarget);
     }
