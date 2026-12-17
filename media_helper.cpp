@@ -21,6 +21,18 @@ static const char* kPositiveMediaPrefixes[] = {
     "Our own form hasn't been good but today is the day we turn it round.",
     "We're going to keep searching for a win and today's game will be no different.",
     "We're starting to forget what winning feels like but I think <%team#1-short> may underestimate us.",
+    // Exact Pre-Match Bogey Team, Defence Form & Underdog Strings (01235688 - 012359A0)
+    "I'm confident we can do what we haven't done ",
+    "Our defence is playing incredibly well at the",
+    "People will expect us to lose again today but",
+    "One player doesn't make a team and I fancy a ",
+    // Exact Pre-Match Defensive Record & Unbeaten Run Strings (01234B98 & 01234DF8)
+    "Our defensive record is very good but we will",
+    "We're unbeaten in <%number#1-text> games and ",
+    // Exact Pre-Match Goal Drought Morale Booster (012351C8)
+    "We haven't scored for a while but I have fait",
+    // Exact Pre-Match Clean Sheet Streak Booster (01235258)
+    "We haven't conceded in <%number#1-text> games",
 
     // 1. Pre-Match & Bookie Oddsg
     "I believe my team has what it takes to beat <%team#1-short>",
