@@ -9,6 +9,7 @@ namespace {
 
 // Verified FM 2007 addresses (base 0x00400000)
 constexpr uintptr_t ADDR_CALC_SEASON_EXPECTATIONS = 0x00440000; // __thiscall uint8_t (void* pClubConfidence)
+constexpr uintptr_t ADDR_TEAM_GET_OUTER_CLUB      = 0x00B46D10; // __thiscall void* (void* pTeam)
 constexpr uintptr_t ADDR_G_CURRENT_YEAR           = 0x0183FFDA;
 
 enum LeagueExpectation : uint8_t {
@@ -26,7 +27,10 @@ enum LeagueExpectation : uint8_t {
 };
 
 typedef uint8_t(__thiscall* CalcSeasonExpectations_t)(void* pClubConfidence);
+typedef void*(__thiscall* TeamGetOuterClub_t)(void* pTeam);
+
 CalcSeasonExpectations_t fpCalcSeasonExpectations = nullptr;
+TeamGetOuterClub_t       fpTeamGetOuterClub       = reinterpret_cast<TeamGetOuterClub_t>(ADDR_TEAM_GET_OUTER_CLUB);
 
 bool IsReadableMemory(uintptr_t addr, size_t size) {
     if (addr < 0x00010000) return false;
@@ -103,7 +107,7 @@ uint8_t __fastcall Hook_CalcSeasonExpectations(void* pClubConfidence, void* /*ed
     SafeRead(teamAddr + 0x6C, teamRep);
     if (!currentDiv) return ok;
 
-    // Detect newly promoted teams: division changed and new division reputation > previous division reputation
+    // 1. Check promotion status
     bool isPromoted = false;
     if (lastDiv != 0 && lastDiv != currentDiv) {
         int16_t curDivRep = 0, lastDivRep = 0;
@@ -114,25 +118,69 @@ uint8_t __fastcall Hook_CalcSeasonExpectations(void* pClubConfidence, void* /*ed
         }
     }
 
-    if (!isPromoted) return ok;
+    // 2. Read club bank balance (+0xF0) & remaining transfer budget (+0x3C) from CLUB->FINANCE (+0xFC)
+    bool hasFinances = false;
+    int32_t bankBalance = 0;
+    int32_t transferBudget = 0;
+    void* pOuterClub = fpTeamGetOuterClub(reinterpret_cast<void*>(teamAddr));
+    if (pOuterClub) {
+        uintptr_t financeAddr = 0;
+        if (SafeRead(reinterpret_cast<uintptr_t>(pOuterClub) + 0xFC, financeAddr) && financeAddr) {
+            if (SafeRead(financeAddr + 0xF0, bankBalance) &&
+                SafeRead(financeAddr + 0x3C, transferBudget)) {
+                hasFinances = true;
+            }
+        }
+    }
 
     uint8_t newExpEnum = expEnum2C;
-    if (newExpEnum == EXP_SAFE_MID_TABLE ||
-        newExpEnum == EXP_STAY_CLEAR_RELEG ||
-        newExpEnum == EXP_RESPECTABLE_POSITION) {
-        newExpEnum = EXP_RELEGATION_BATTLE;
+    const char* reason = nullptr;
+
+    // Rule A: Newly promoted clubs -> cap unrealistic mid-table / stay-clear goals at Relegation Battle (5)
+    if (isPromoted) {
+        if (newExpEnum == EXP_SAFE_MID_TABLE ||
+            newExpEnum == EXP_STAY_CLEAR_RELEG ||
+            newExpEnum == EXP_RESPECTABLE_POSITION) {
+            newExpEnum = EXP_RELEGATION_BATTLE;
+            reason = "PROMOTED";
+        }
+    }
+    // Rule B: Non-promoted bottom-of-table underdogs (media predicts 18th or lower, predPos59 >= 17)
+    else if (predPos59 >= 17) {
+        if (hasFinances && (bankBalance < 0 || transferBudget <= 0)) {
+            if (newExpEnum == EXP_SAFE_MID_TABLE ||
+                newExpEnum == EXP_STAY_CLEAR_RELEG ||
+                newExpEnum == EXP_RESPECTABLE_POSITION) {
+                newExpEnum = EXP_RELEGATION_BATTLE;
+                reason = "UNDERDOG_BROKE";
+            }
+        } else if (newExpEnum == EXP_SAFE_MID_TABLE ||
+                   newExpEnum == EXP_RESPECTABLE_POSITION) {
+            newExpEnum = EXP_STAY_CLEAR_RELEG;
+            reason = "UNDERDOG";
+        }
+    }
+    // Rule C: Bottom-half clubs in debt (predPos59 >= 11 and negative bank balance)
+    else if (predPos59 >= 11 && hasFinances && bankBalance < 0) {
+        if (newExpEnum == EXP_SAFE_MID_TABLE ||
+            newExpEnum == EXP_RESPECTABLE_POSITION) {
+            newExpEnum = EXP_STAY_CLEAR_RELEG;
+            reason = "DEBT_AUSTERITY";
+        }
     }
 
     int16_t year = 0;
     SafeRead(ADDR_G_CURRENT_YEAR, year);
 
-    if (newExpEnum != expEnum2C) {
+    if (newExpEnum != expEnum2C && reason != nullptr) {
         SafeWrite<uint8_t>(confAddr + 0x2C, newExpEnum);
-        LogLine("a", "[%d] ADJUSTED Team=0x%p Rep=%d Enum: %u -> %u (PredPos=%u)\n",
-                year, reinterpret_cast<void*>(teamAddr), teamRep, expEnum2C, newExpEnum, predPos59);
-    } else {
-        LogLine("a", "[%d] PROMOTED_OK Team=0x%p Rep=%d Enum=%u (PredPos=%u)\n",
-                year, reinterpret_cast<void*>(teamAddr), teamRep, expEnum2C, predPos59);
+        LogLine("a", "[%d] ADJUSTED (%s) Team=0x%p Rep=%d PredPos=%u Bal=%d TB=%d Enum: %u -> %u\n",
+                year, reason, reinterpret_cast<void*>(teamAddr), teamRep, predPos59,
+                bankBalance, transferBudget, expEnum2C, newExpEnum);
+    } else if (isPromoted) {
+        LogLine("a", "[%d] PROMOTED_OK Team=0x%p Rep=%d PredPos=%u Bal=%d TB=%d Enum=%u\n",
+                year, reinterpret_cast<void*>(teamAddr), teamRep, predPos59,
+                bankBalance, transferBudget, expEnum2C);
     }
 
     return ok;
