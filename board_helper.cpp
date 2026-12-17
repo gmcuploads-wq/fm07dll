@@ -97,13 +97,21 @@ bool GetDivisionStatsFromTeams(int16_t targetTeamRep, uintptr_t targetDiv, int& 
     uint8_t dbInit = 0;
     if (!SafeRead(ADDR_G_DB_INITIALIZED, dbInit) || dbInit == 0) return false;
 
-    // 0x0183FE98 IS the g_Database object itself (not a pointer to it)
+    uintptr_t dbPtr = 0;
+    if (!SafeRead(ADDR_G_DATABASE, dbPtr) || !dbPtr) return false;
+
     uintptr_t clubTable = 0;
+    uintptr_t field14 = 0;
+    if (!SafeRead(dbPtr + 0x10, clubTable) || !clubTable) return false;
+    if (!SafeRead(dbPtr + 0x14, field14) || !field14) return false;
+
     int32_t clubCount = 0;
-    if (!SafeRead(ADDR_G_DATABASE + 0x10, clubTable) || !clubTable) return false;
-    if (!SafeRead(ADDR_G_DATABASE + 0x14, clubCount) || clubCount <= 0 || clubCount > 100000) {
-        if (!SafeRead(ADDR_G_DATABASE + 0x18, clubCount) || clubCount <= 0 || clubCount > 100000) return false;
+    if (field14 > clubTable && (field14 - clubTable) < 0x100000) {
+        clubCount = static_cast<int32_t>((field14 - clubTable) / 4);
+    } else {
+        clubCount = static_cast<int32_t>(field14);
     }
+    if (clubCount <= 0 || clubCount > 100000) return false;
 
     typedef int16_t(__thiscall* ClubGetRep_t)(void*);
     auto fnGetRep = reinterpret_cast<ClubGetRep_t>(0x00B55D50);
