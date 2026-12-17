@@ -15,33 +15,16 @@ namespace
     constexpr int PLAY_BUTTON_CLIENT_X = 43;
     constexpr int PLAY_BUTTON_CLIENT_Y = 575;
 
-    // FM 2007 calendar globals (from verified memory map)
+   // FM 2007 calendar globals (from verified memory map)
     constexpr uintptr_t ADDR_DAY_OF_YEAR  = 0x0183FFD8; // int16_t
     constexpr uintptr_t ADDR_CURRENT_YEAR = 0x0183FFDA; // int16_t
 
     // Human MATCH_SCREEN constructor @ 0x006E10B0 (__thiscall, 4 stack args)
     typedef void* (__thiscall* HumanMatchScreenCtor_t)(
-        void* thisPtr, uint32_t param2, uint8_t param3, uint8_t param4, int param5);
+    void* thisPtr, uint32_t param2, uint8_t param3, uint8_t param4, int param5);
     HumanMatchScreenCtor_t fpHumanMatchScreenCtor = nullptr;
 
-    // GetCursorPos hook to spoof mouse location without moving the real cursor
-    typedef BOOL(WINAPI* GetCursorPos_t)(LPPOINT lpPoint);
-    GetCursorPos_t fpGetCursorPos = nullptr;
-
-    std::atomic<bool>  g_SpoofCursor{ false };
-    std::atomic<POINT> g_SpoofedPoint{ POINT{0, 0} };
-
     std::atomic<uint32_t> g_LastTriggeredMatchDate{ 0xFFFFFFFF };
-
-    BOOL WINAPI Hooked_GetCursorPos(LPPOINT lpPoint)
-    {
-        if (g_SpoofCursor.load() && lpPoint != nullptr)
-        {
-            *lpPoint = g_SpoofedPoint.load();
-            return TRUE;
-        }
-        return fpGetCursorPos(lpPoint);
-    }
 
     uint32_t GetCurrentMatchDateKey()
     {
@@ -75,23 +58,42 @@ namespace
         return hwnd;
     }
 
-    void VirtualClickClient(HWND hwnd, int clientX, int clientY)
+    void HardwareClickClient(HWND hwnd, int clientX, int clientY)
     {
-        POINT screenPt{ clientX, clientY };
-        ClientToScreen(hwnd, &screenPt);
+        // Save the user's current real cursor position
+        POINT oldPos{};
+        GetCursorPos(&oldPos);
 
-        g_SpoofedPoint.store(screenPt);
-        g_SpoofCursor.store(true);
+        // Convert target client coordinates to screen coordinates
+        POINT targetPos{ clientX, clientY };
+        ClientToScreen(hwnd, &targetPos);
 
-        LPARAM lParam = MAKELPARAM(clientX, clientY);
-        PostMessageA(hwnd, WM_MOUSEMOVE, 0, lParam);
-        Sleep(20);
-        PostMessageA(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lParam);
+        // Ensure the game window is brought to the foreground so clicks aren't intercepted
+        if (GetForegroundWindow() != hwnd)
+        {
+            SetForegroundWindow(hwnd);
+            Sleep(50);
+        }
+
+        // Move cursor to the button so FM 2007's hover/hit-test registers it
+        SetCursorPos(targetPos.x, targetPos.y);
+        Sleep(30);
+
+        // Send real hardware-level left click
+        INPUT inputs[2]{};
+        inputs[0].type = INPUT_MOUSE;
+        inputs[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+
+        inputs[1].type = INPUT_MOUSE;
+        inputs[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+
+        SendInput(1, &inputs[0], sizeof(INPUT));
         Sleep(40);
-        PostMessageA(hwnd, WM_LBUTTONUP, 0, lParam);
+        SendInput(1, &inputs[1], sizeof(INPUT));
         Sleep(20);
 
-        g_SpoofCursor.store(false);
+        // Restore the user's real cursor position
+        SetCursorPos(oldPos.x, oldPos.y);
     }
 
     DWORD WINAPI DelayedVirtualClickThread(LPVOID /*lpParam*/)
@@ -103,11 +105,11 @@ namespace
         if (hwnd != nullptr)
         {
             // Step 1: Switch to Split View once
-            VirtualClickClient(hwnd, RATINGS_CLIENT_X, RATINGS_CLIENT_Y);
+            HardwareClickClient(hwnd, SPLIT_VIEW_CLIENT_X, SPLIT_VIEW_CLIENT_Y);
 
             // Step 2: Click Play once after Split View switches
             Sleep(350);
-            VirtualClickClient(hwnd, PLAY_BUTTON_CLIENT_X, PLAY_BUTTON_CLIENT_Y);
+            HardwareClickClient(hwnd, PLAY_BUTTON_CLIENT_X, PLAY_BUTTON_CLIENT_Y);
         }
 
         return 0;
@@ -137,11 +139,6 @@ namespace
 
 void InitMatchHelperHooks()
 {
-    if (MH_CreateHookApi(L"user32", "GetCursorPos", &Hooked_GetCursorPos, reinterpret_cast<LPVOID*>(&fpGetCursorPos)) == MH_OK)
-    {
-        MH_EnableHook(MH_ALL_HOOKS);
-    }
-
     LPVOID pTarget = reinterpret_cast<LPVOID>(0x006E10B0);
     if (MH_CreateHook(pTarget, &Hooked_HumanMatchScreenCtor, reinterpret_cast<LPVOID*>(&fpHumanMatchScreenCtor)) == MH_OK)
     {
