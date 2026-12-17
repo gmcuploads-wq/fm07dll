@@ -103,7 +103,7 @@ bool GetDivisionStatsFromTeams(int16_t targetTeamRep, uintptr_t targetDiv, int& 
     uintptr_t clubTable = 0;
     int32_t clubCount = 0;
     if (!SafeRead(dbPtr + 0x10, clubTable) || !clubTable) return false;
-    if (!SafeRead(dbPtr + 0x14, clubCount) || clubCount <= 0 || clubCount > 50000) return false;
+    if (!SafeRead(dbPtr + 0x18, clubCount) || clubCount <= 0 || clubCount > 100000) return false;
 
     typedef int16_t(__thiscall* ClubGetRep_t)(void*);
     auto fnGetRep = reinterpret_cast<ClubGetRep_t>(0x00B55D50);
