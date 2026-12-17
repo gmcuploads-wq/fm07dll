@@ -29,6 +29,12 @@ A lightweight 32-bit (`x86`) `dsound.dll` proxy plugin for **Football Manager 20
 * **Positive Rapport Tagging (`[+] `):** Hooks `BuildLocalizedString` (`FUN_00dd5bb0`, `__thiscall`) to match constructive/safe media response templates in `.rdata` (with wildcard `<%person#N`, `<%team#N`, and `<%club#N` token support) and prepends `"[+] "` cleanly via FM 2007's native `SI_StringData::insert` (`0x00DD3DE0`).
 * **Unskippable "Must Respond" Lock:** Hooks `GetHumanManager` (`FUN_004ef160`, `__cdecl`) to scan recent inbox items (`0x00727100` / `0x00727110`) for unanswered media news vtables (`0x010A4554`, `0x012E7B4C`, `0x010A45C4`), promoting `newsItem + 0x20` from optional (`-3`/`-4`) to mandatory (`-2` / `0xFFFE`) and engaging `g_HumanManager + 0x10` until answered—preventing accidental `"declined to comment"` timeouts while leaving genuine contract offers untouched.
 
+### 6. Automatic Match Split View & Auto-Kickoff (`0x006E10B0`)
+
+- **Default Split View Layout:** Hooks the human `MATCH_SCREEN` constructor (`FUN_006e10b0`, `__thiscall`, 4 stack args) and sends a zero-cursor background click (`WM_LBUTTONDOWN` / `WM_LBUTTONUP`) to FM 2007's client window (`(47, 420)`) on match load so matches open directly in Split View instead of Overview.
+- **One-Shot Auto-Play:** Follows the Split View switch with a single click on the Play button (`(43, 575)`) to start play automatically.
+- **Once-Per-Match-Day Lock:** Tracks `(g_CurrentYear << 16) | g_DayOfYear` (`0x0183FFDA` / `0x0183FFD8`) so returning to the match screen from Tactics, Team Talk, or Ratings during the same match never re-triggers the clicks.
+
 ---
 
 ## Verified FM 2007 Memory Map (`0x00400000` Base)
@@ -57,6 +63,8 @@ A lightweight 32-bit (`x86`) `dsound.dll` proxy plugin for **Football Manager 20
 | `INBOX::get_news_count` / `get_news_item` | `0x00727100` / `0x00727110` | `FUN_00727100` / `FUN_00727110` (`__thiscall` inbox accessors) |
 | `NEWS_ITEM::state` / `flags` | `+0x20` / `+0x22` | `int16_t` (`-2` = Must Respond, `-3`/`-4` = Optional, `0..9` = answered) & `uint8_t` flags |
 | Media `NEWS_ITEM` Vtables | `0x010A4554`, `0x012E7B4C`, `0x010A45C4` | Club, pre/post-match, and national team journalist prompt classes |
+| `HumanMatchScreen::ctor` | `0x006E10B0` | `FUN_006e10b0` (`__thiscall`, 4 stack args; human match screen initializer) |
+| `MATCH_SCREEN::receive_message` | `0x006E0330` | `FUN_006e0330` (`__thiscall` UI message handler; `'slpv'` = `0x736C7076`) |
 
 ---
 
@@ -64,6 +72,7 @@ A lightweight 32-bit (`x86`) `dsound.dll` proxy plugin for **Football Manager 20
 
 * `dllmain.cpp` — `dsound.dll` export forwarding, unhandled exception crash logger (`fm07_crash.log`), MinHook initialization, Zstandard save compression hooks, dynamic reputation/youth rating rollover, and TV/prize scaling hooks.
 * `media_helper.h` / `media_helper.cpp` — Positive media response template matching (`[+] ` prefix injection via `0x00DD5BB0` / `0x00DD3DE0`) and unanswered journalist prompt `Must Respond` lock (`0x004EF160`).
+- `match_helper.h` / `match_helper.cpp` — Human `MATCH_SCREEN` constructor hook (`0x006E10B0`) that triggers Split View (`(47, 420)`) and Play (`(43, 575)`) once per match day via window-relative client messages without moving the mouse cursor.
 
 ---
 
@@ -79,4 +88,4 @@ A lightweight 32-bit (`x86`) `dsound.dll` proxy plugin for **Football Manager 20
 
 > **Project Context:** FM 2007 (`fm.exe`, 32-bit x86, base `0x00400000`) `dsound.dll` proxy mod using MinHook + static Zstd.  
 > **Source:** `https://github.com/gmcuploads-wq/fm07dll`  
-> **Active Hooks:** `0x00E1B030` & `0x00E1B240` (Zstd save compression), `0x0076B520` (June 25 dynamic league reputation, continental surge bonus, nation reputation, and youth rating), `0x0076AD70` (`__thiscall` dynamic TV/prize money scaling), `0x00DD5BB0` (`__thiscall` `[+]` positive media choice tagger via `0x00DD3DE0`), and `0x004EF160` (`__cdecl` mandatory `Must Respond` lock for unanswered media items).
+> **Active Hooks:** `0x00E1B030` & `0x00E1B240` (Zstd save compression), `0x0076B520` (June 25 dynamic league reputation, continental surge bonus, nation reputation, and youth rating), `0x0076AD70` (`__thiscall` dynamic TV/prize money scaling), `0x00DD5BB0` (`__thiscall` `[+]` positive media choice tagger via `0x00DD3DE0`), and `0x004EF160` (`__cdecl` mandatory `Must Respond` lock for unanswered media items), and 0x006E10B0 (__thiscall once-per-match-day Split View + Play automation in match_helper.cpp).
