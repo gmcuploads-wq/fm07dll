@@ -8,7 +8,8 @@
 
 namespace
 {
-    // Initial verified screen coordinates of the Split View button
+    // Verified screen coordinates of the Split View button center
+    // Tip: If 771, 632 was near the edge of the button, nudge by +/- 5..10 px toward the center
     constexpr int INIT_SPLIT_VIEW_SCREEN_X = 771;
     constexpr int INIT_SPLIT_VIEW_SCREEN_Y = 632;
 
@@ -18,8 +19,9 @@ namespace
     HumanMatchScreenCtor_t fpHumanMatchScreenCtor = nullptr;
 
     std::atomic<bool> g_ClickInProgress{ false };
-    bool  g_HasClientOffset = false;
-    POINT g_SplitViewClientPt{ 0, 0 };
+    bool g_HasBottomRightOffset = false;
+    int  g_OffsetFromRight  = 0;
+    int  g_OffsetFromBottom = 0;
 
     BOOL CALLBACK FindGameWindowProc(HWND hwnd, LPARAM lParam)
     {
@@ -47,25 +49,32 @@ namespace
 
     DWORD WINAPI DelayedVirtualClickThread(LPVOID /*lpParam*/)
     {
-        // Wait for the match screen and bottom bar to render
-        Sleep(1000);
+        // Wait for the match screen and bottom bar to finish rendering
+        Sleep(1100);
 
         HWND hwnd = GetFMWindow();
         if (hwnd != nullptr)
         {
-            // Capture client-relative coordinates once so moving the window later still works
-            if (!g_HasClientOffset)
+            RECT rc{};
+            GetClientRect(hwnd, &rc);
+
+            if (!g_HasBottomRightOffset)
             {
                 POINT pt{ INIT_SPLIT_VIEW_SCREEN_X, INIT_SPLIT_VIEW_SCREEN_Y };
                 ScreenToClient(hwnd, &pt);
-                g_SplitViewClientPt = pt;
-                g_HasClientOffset = true;
+                g_OffsetFromRight  = rc.right - pt.x;
+                g_OffsetFromBottom = rc.bottom - pt.y;
+                g_HasBottomRightOffset = true;
             }
 
-            LPARAM lParam = MAKELPARAM(g_SplitViewClientPt.x, g_SplitViewClientPt.y);
+            int clickX = rc.right - g_OffsetFromRight;
+            int clickY = rc.bottom - g_OffsetFromBottom;
+
+            LPARAM lParam = MAKELPARAM(clickX, clickY);
             PostMessageA(hwnd, WM_MOUSEMOVE, 0, lParam);
+            Sleep(25);
             PostMessageA(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lParam);
-            Sleep(40);
+            Sleep(45);
             PostMessageA(hwnd, WM_LBUTTONUP, 0, lParam);
         }
 
