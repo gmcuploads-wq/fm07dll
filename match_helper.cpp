@@ -8,14 +8,14 @@
 
 namespace
 {
-    // Exact client coordinates inside FM 2007 window (1024x768 windowed):
+    // Exact client coordinates inside FM 2007 window:
     // Split View button: Client (417, 372)
-    // Play button:       Client (693, 32)
+    // Play button:       Client (462, 559)
     constexpr int SPLIT_VIEW_CLIENT_X = 417;
     constexpr int SPLIT_VIEW_CLIENT_Y = 372;
 
-    constexpr int PLAY_BUTTON_CLIENT_X = 693;
-    constexpr int PLAY_BUTTON_CLIENT_Y = 32;
+    constexpr int PLAY_BUTTON_CLIENT_X = 462;
+    constexpr int PLAY_BUTTON_CLIENT_Y = 559;
 
     // Human MATCH_SCREEN constructor @ 0x006E10B0 (__thiscall, 4 stack args)
     typedef void* (__thiscall* HumanMatchScreenCtor_t)(
@@ -59,13 +59,13 @@ namespace
 
     DWORD WINAPI DelayedVirtualClickThread(LPVOID /*lpParam*/)
     {
-        // Exact 1200ms delay that worked reliably on match load
+        // Wait for match screen to finish loading
         Sleep(1200);
 
         HWND hwnd = GetFMWindow();
         if (hwnd != nullptr)
         {
-            // Step 1: Click Split View once
+            // Step 1: Switch to Split View once
             VirtualClickClient(hwnd, SPLIT_VIEW_CLIENT_X, SPLIT_VIEW_CLIENT_Y);
 
             // Step 2: Click Play once after Split View switches
