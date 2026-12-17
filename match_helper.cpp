@@ -8,21 +8,33 @@
 
 namespace
 {
-    // Exact client coordinates inside FM 2007 window:
-    // Split View button: Client (417, 372)
-    // Play button:       Client (462, 559)
-    constexpr int SPLIT_VIEW_CLIENT_X = 417;
-    constexpr int SPLIT_VIEW_CLIENT_Y = 372;
+    // Exact client coordinates inside FM 2007 window (read while FM 2007 is focused):
+    // Split View: Screen (771, 632) - Origin (300, 226) = Client (471, 406)
+    // Play:       Screen (762, 785) - Origin (300, 226) = Client (462, 559)
+    constexpr int SPLIT_VIEW_CLIENT_X = 471;
+    constexpr int SPLIT_VIEW_CLIENT_Y = 406;
 
     constexpr int PLAY_BUTTON_CLIENT_X = 462;
     constexpr int PLAY_BUTTON_CLIENT_Y = 559;
+
+    // FM 2007 calendar globals (from verified memory map)
+    constexpr uintptr_t ADDR_DAY_OF_YEAR  = 0x0183FFD8; // int16_t
+    constexpr uintptr_t ADDR_CURRENT_YEAR = 0x0183FFDA; // int16_t
 
     // Human MATCH_SCREEN constructor @ 0x006E10B0 (__thiscall, 4 stack args)
     typedef void* (__thiscall* HumanMatchScreenCtor_t)(
         void* thisPtr, uint32_t param2, uint8_t param3, uint8_t param4, int param5);
     HumanMatchScreenCtor_t fpHumanMatchScreenCtor = nullptr;
 
-    std::atomic<bool> g_ClickInProgress{ false };
+    std::atomic<uint32_t> g_LastTriggeredMatchDate{ 0xFFFFFFFF };
+
+    uint32_t GetCurrentMatchDateKey()
+    {
+        int16_t day  = *reinterpret_cast<const int16_t*>(ADDR_DAY_OF_YEAR);
+        int16_t year = *reinterpret_cast<const int16_t*>(ADDR_CURRENT_YEAR);
+        return (static_cast<uint32_t>(static_cast<uint16_t>(year)) << 16) |
+                static_cast<uint32_t>(static_cast<uint16_t>(day));
+    }
 
     BOOL CALLBACK FindGameWindowProc(HWND hwnd, LPARAM lParam)
     {
@@ -59,7 +71,7 @@ namespace
 
     DWORD WINAPI DelayedVirtualClickThread(LPVOID /*lpParam*/)
     {
-        // Wait for match screen to finish loading
+        // Wait for match screen to finish initial render
         Sleep(1200);
 
         HWND hwnd = GetFMWindow();
@@ -73,7 +85,6 @@ namespace
             VirtualClickClient(hwnd, PLAY_BUTTON_CLIENT_X, PLAY_BUTTON_CLIENT_Y);
         }
 
-        g_ClickInProgress.store(false);
         return 0;
     }
 
@@ -82,17 +93,16 @@ namespace
     {
         void* result = fpHumanMatchScreenCtor(thisPtr, param2, param3, param4, param5);
 
-        bool expected = false;
-        if (g_ClickInProgress.compare_exchange_strong(expected, true))
+        uint32_t todayKey = GetCurrentMatchDateKey();
+        uint32_t prevKey  = g_LastTriggeredMatchDate.exchange(todayKey);
+
+        // Strictly trigger ONCE per match day — returning from Tactics/Team Talk will NOT re-trigger
+        if (todayKey != prevKey)
         {
             HANDLE hThread = CreateThread(nullptr, 0, DelayedVirtualClickThread, nullptr, 0, nullptr);
             if (hThread != nullptr)
             {
                 CloseHandle(hThread);
-            }
-            else
-            {
-                g_ClickInProgress.store(false);
             }
         }
 
