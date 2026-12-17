@@ -60,6 +60,13 @@ A lightweight 32-bit (`x86`) `dsound.dll` proxy plugin for **Football Manager 20
 
 ---
 
+## Project Structure
+
+* `dllmain.cpp` — `dsound.dll` export forwarding, unhandled exception crash logger (`fm07_crash.log`), MinHook initialization, Zstandard save compression hooks, dynamic reputation/youth rating rollover, and TV/prize scaling hooks.
+* `media_helper.h` / `media_helper.cpp` — Positive media response template matching (`[+] ` prefix injection via `0x00DD5BB0` / `0x00DD3DE0`) and unanswered journalist prompt `Must Respond` lock (`0x004EF160`).
+
+---
+
 ## Installation & Usage
 
 1. Build `dsound.dll` as **Win32 (`x86`) Release** linked against **MinHook** and static **libzstd**.
