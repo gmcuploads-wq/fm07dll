@@ -9,7 +9,7 @@
 namespace {
 
 constexpr uintptr_t ADDR_SET_COMP_EXPECTATION = 0x00600980; // __thiscall (void* this, void* comp, uint8_t enumVal)
-constexpr uintptr_t ADDR_CLUB_GET_REPUTATION  = 0x00B55D50; // __thiscall int16_t (void* club)
+constexpr uintptr_t ADDR_CLUB_GET_REPUTATION  = 0x00B55D50; // __thiscall int16_t (void* outerClub)
 constexpr uintptr_t ADDR_G_DATABASE           = 0x0183FE98;
 constexpr uintptr_t ADDR_G_DB_INITIALIZED     = 0x0183FFEC;
 constexpr uintptr_t ADDR_G_CURRENT_YEAR       = 0x0183FFDA;
@@ -29,7 +29,7 @@ enum LeagueExpectation : uint8_t {
 };
 
 typedef void(__thiscall* SetCompExpectation_t)(void* pThis, void* pComp, uint8_t expectation);
-typedef int16_t(__thiscall* ClubGetReputation_t)(void* pClub);
+typedef int16_t(__thiscall* ClubGetReputation_t)(void* pOuterClub);
 
 SetCompExpectation_t fpSetCompExpectation = nullptr;
 ClubGetReputation_t  fpClubGetReputation  = reinterpret_cast<ClubGetReputation_t>(ADDR_CLUB_GET_REPUTATION);
@@ -75,8 +75,9 @@ bool SafeWrite(uintptr_t addr, T val) {
     return true;
 }
 
-void* GetClubDivision(void* pClub) {
-    uintptr_t clubAddr = reinterpret_cast<uintptr_t>(pClub);
+// Outer CLUB* has First Team TEAM* at +0x54 (or via GetClubDivision vtable[0x60/4])
+void* GetOuterClubDivision(void* pOuterClub) {
+    uintptr_t clubAddr = reinterpret_cast<uintptr_t>(pOuterClub);
     uintptr_t vtable = 0;
     if (!SafeRead(clubAddr, vtable) || !vtable) return nullptr;
 
@@ -84,10 +85,10 @@ void* GetClubDivision(void* pClub) {
     if (!SafeRead(vtable + 0x60, fnAddr) || !fnAddr) return nullptr;
 
     typedef void* (__thiscall* GetDiv_t)(void*);
-    return reinterpret_cast<GetDiv_t>(fnAddr)(pClub);
+    return reinterpret_cast<GetDiv_t>(fnAddr)(pOuterClub);
 }
 
-bool GetDivisionReputationStats(void* pTargetClub, void* pTargetDiv, int16_t& outClubRep, int& outRank, int& outTotalClubs, int& outAvgRep) {
+bool GetDivisionReputationStats(int16_t targetTeamRep, void* pTargetDiv, int& outRank, int& outTotalClubs, int& outAvgRep) {
     uint8_t dbInit = 0;
     if (!SafeRead(ADDR_G_DB_INITIALIZED, dbInit) || dbInit == 0) return false;
 
@@ -99,18 +100,17 @@ bool GetDivisionReputationStats(void* pTargetClub, void* pTargetDiv, int16_t& ou
     if (!SafeRead(dbPtr + 0x10, clubTable) || !clubTable) return false;
     if (!SafeRead(dbPtr + 0x14, clubCount) || clubCount <= 0 || clubCount > 50000) return false;
 
-    outClubRep = fpClubGetReputation(pTargetClub);
     std::vector<int16_t> divReps;
     divReps.reserve(32);
 
     int64_t repSum = 0;
     for (int32_t i = 0; i < clubCount; ++i) {
-        void* pClub = nullptr;
-        if (!SafeRead(clubTable + i * 4, pClub) || !pClub) continue;
+        void* pOuterClub = nullptr;
+        if (!SafeRead(clubTable + i * 4, pOuterClub) || !pOuterClub) continue;
 
-        void* pDiv = GetClubDivision(pClub);
+        void* pDiv = GetOuterClubDivision(pOuterClub);
         if (pDiv == pTargetDiv) {
-            int16_t rep = fpClubGetReputation(pClub);
+            int16_t rep = fpClubGetReputation(pOuterClub);
             divReps.push_back(rep);
             repSum += rep;
         }
@@ -124,7 +124,7 @@ bool GetDivisionReputationStats(void* pTargetClub, void* pTargetDiv, int16_t& ou
 
     outRank = outTotalClubs - 1;
     for (int i = 0; i < outTotalClubs; ++i) {
-        if (divReps[i] <= outClubRep) {
+        if (divReps[i] <= targetTeamRep) {
             outRank = i;
             break;
         }
@@ -132,13 +132,14 @@ bool GetDivisionReputationStats(void* pTargetClub, void* pTargetDiv, int16_t& ou
     return true;
 }
 
-void LogAdjustment(void* pClub, int16_t clubRep, int avgRep, int rank, int total, uint8_t oldExp, uint8_t newExp, uint8_t subFlag) {
+void LogAdjustment(void* pTeam, bool promoted, int16_t teamRep, int avgRep, int rank, int total, uint8_t oldExp, uint8_t newExp, uint8_t subFlag) {
     FILE* f = nullptr;
     if (fopen_s(&f, "fm07_board.log", "a") == 0 && f) {
         int16_t year = 0;
         SafeRead(ADDR_G_CURRENT_YEAR, year);
-        fprintf(f, "[%d] Club=0x%p Rep=%d (DivAvg=%d, Rank=%d/%d) Expectation: %u -> %u (AvoidFlag=%u)\n",
-                year, pClub, clubRep, avgRep, rank + 1, total, oldExp, newExp, subFlag);
+        fprintf(f, "[%d] Team=0x%p Promoted=%d Rep=%d (DivAvg=%d, Rank=%d/%d) Expectation: %u -> %u (AvoidFlag=%u)\n",
+                year, pTeam, promoted ? 1 : 0, teamRep, avgRep, rank + 1, total, oldExp, newExp, subFlag);
+        fflush(f);
         fclose(f);
     }
 }
@@ -147,33 +148,52 @@ void __fastcall Hook_SetCompExpectation(void* pThis, void* /*edx*/, void* pComp,
     uint8_t finalExp = expectation;
 
     if (pThis) {
-        void* pClub = nullptr;
-        SafeRead(reinterpret_cast<uintptr_t>(pThis) + 0x08, pClub);
+        // pThis + 0x08 is TEAM* (First Team), NOT outer CLUB*
+        uintptr_t teamAddr = 0;
+        SafeRead(reinterpret_cast<uintptr_t>(pThis) + 0x08, teamAddr);
 
-        if (pClub) {
-            void* pCurrentDiv = GetClubDivision(pClub);
+        if (teamAddr) {
+            uintptr_t currentDiv = 0;
+            uintptr_t lastDiv = 0;
+            int16_t teamRep = 0;
 
-            if (pCurrentDiv != nullptr && (pComp == nullptr || pComp == pCurrentDiv)) {
-                int16_t clubRep = 0;
+            SafeRead(teamAddr + 0x54, currentDiv);
+            SafeRead(teamAddr + 0x5C, lastDiv);
+            SafeRead(teamAddr + 0x6C, teamRep);
+
+            if (currentDiv != 0 && (pComp == nullptr || reinterpret_cast<uintptr_t>(pComp) == currentDiv)) {
+                // Check if newly promoted: lastDiv != currentDiv and current division rep > last division rep
+                bool isPromoted = false;
+                if (lastDiv != 0 && lastDiv != currentDiv) {
+                    int16_t curDivRep = 0, lastDivRep = 0;
+                    SafeRead(currentDiv + 0x6C, curDivRep);
+                    SafeRead(lastDiv + 0x6C, lastDivRep);
+                    if (curDivRep > lastDivRep) {
+                        isPromoted = true;
+                    }
+                }
+
                 int rank = 0, totalClubs = 0, avgRep = 0;
-
-                if (GetDivisionReputationStats(pClub, pCurrentDiv, clubRep, rank, totalClubs, avgRep)) {
+                if (GetDivisionReputationStats(teamRep, reinterpret_cast<void*>(currentDiv), rank, totalClubs, avgRep)) {
                     double percentile = static_cast<double>(rank + 1) / static_cast<double>(totalClubs);
-                    int repDeficit = avgRep - clubRep;
+                    int repDeficit = avgRep - teamRep;
 
-                    if (percentile >= 0.80 || repDeficit >= 900) {
+                    // Newly promoted teams in the bottom half of division reputation, OR bottom 20% / -900 rep deficit
+                    if ((isPromoted && (percentile >= 0.50 || repDeficit >= 400)) ||
+                        percentile >= 0.80 || repDeficit >= 900) {
                         if (finalExp == EXP_SAFE_MID_TABLE ||
                             finalExp == EXP_STAY_CLEAR_RELEG ||
                             finalExp == EXP_RESPECTABLE_POSITION) {
                             finalExp = EXP_RELEGATION_BATTLE;
-                            uint8_t subFlag = (percentile >= 0.90 || repDeficit >= 1300) ? 0 : 1;
+                            // +0xF8: 0 = "fight bravely against relegation", 1 = "avoid relegation"
+                            uint8_t subFlag = (isPromoted || percentile >= 0.90 || repDeficit >= 1300) ? 0 : 1;
                             SafeWrite<uint8_t>(reinterpret_cast<uintptr_t>(pThis) + 0xF8, subFlag);
-                            LogAdjustment(pClub, clubRep, avgRep, rank, totalClubs, expectation, finalExp, subFlag);
+                            LogAdjustment(reinterpret_cast<void*>(teamAddr), isPromoted, teamRep, avgRep, rank, totalClubs, expectation, finalExp, subFlag);
                         }
                     } else if (percentile >= 0.65 || repDeficit >= 500) {
                         if (finalExp == EXP_SAFE_MID_TABLE || finalExp == EXP_RESPECTABLE_POSITION) {
                             finalExp = EXP_STAY_CLEAR_RELEG;
-                            LogAdjustment(pClub, clubRep, avgRep, rank, totalClubs, expectation, finalExp, 1);
+                            LogAdjustment(reinterpret_cast<void*>(teamAddr), isPromoted, teamRep, avgRep, rank, totalClubs, expectation, finalExp, 1);
                         }
                     }
                 }
