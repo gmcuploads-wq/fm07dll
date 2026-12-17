@@ -309,7 +309,46 @@ static const char* kPositiveMediaPrefixes[] = {
     "<%team#1-short> are favourites for a reason but we're going there to give them a real game.",
     "Nobody expects us to get anything today, which takes the pressure off my players.",
     "We respect <%team#1-short> but we won't be going there just to make up the numbers."
+    // 24. Post-Title Underdog / Next Season Outlook ("Will ... defy all odds again")
+    "I think the future looks exceedingly bright for the club. We have a great team and I can't wait for next season.",
+    "I think we're in a strong position. We've won the title and I hope we can move strongly into next season.",
 
+    // 25. End-of-Season Achievement & Fan/Board Celebration
+    "The players have been magnificent all season and deserve every bit of success they've had.",
+    "This is a fantastic moment for everyone connected with <%team#1-short>, especially the supporters.",
+    "I'm immensely proud of my players for what they have achieved this season.",
+    "We've worked tirelessly all year for this and it's a great reward for the whole squad.",
+
+    // 26. Manager of the Month / Manager of the Year Award Reaction
+    "It's always nice to receive individual recognition, but this award is really for the players and my staff.",
+    "I'm delighted to win the award, though the credit has to go to the players for their performances on the pitch.",
+    "This is a reflection of how well the whole team has been playing recently.",
+
+    // 27. Summer Transfer Window / High-Profile Signing Reaction
+    "I'm thrilled to have brought <%person#1-first> to <%team#1-short> and I know the fans will love watching him.",
+    "<%person#1-first> is the exact type of player we've been looking for to strengthen our squad.",
+    "Signing a player of <%person#1-first>{s} calibre shows the ambition we have at this club.",
+    "I'm confident <%person#1-first> will settle in quickly and become a key player for us."
+
+    // 28. New Stadium / Training & Youth Facility Upgrades
+    "This is massive news for the club and shows the ambition the board has to take <%team#1-short> forward.",
+    "Having state-of-the-art facilities will be a huge boost for both our current squad and future youth prospects.",
+    "The fans deserve a stadium like this and it's an exciting time to be part of <%team#1-short>.",
+
+    // 29. Board Takeover / New Chairman Reaction
+    "My focus remains purely on preparing the team and getting results on the pitch.",
+    "I'm looking forward to sitting down with the new board and discussing our plans to move the club forward.",
+    "Whoever is in charge, my commitment to <%team#1-short> and these players remains 100%.",
+
+    // 30. Continental Qualification & European Draws
+    "Qualifying for European football is a fantastic achievement for everyone at <%team#1-short>.",
+    "Testing ourselves against the best teams in Europe is what every player and manager dreams of.",
+    "It's a tough group but we're here on merit and we'll give a good account of ourselves.",
+
+    // 31. Veteran Retirement / Club Legend Tribute
+    "<%person#1-first> has been a fantastic servant to this club and thoroughly deserves all the praise.",
+    "Players like <%person#1-first> are rare in modern football and he will be missed in the dressing room.",
+    "It's been a privilege to work with <%person#1-first> and I wish him all the best for the future."
 };
 
 static bool PrefixMatchesWithWildcard(const char* str, const char* prefix) {
