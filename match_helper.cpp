@@ -21,8 +21,14 @@ namespace
         GetWindowThreadProcessId(hwnd, &pid);
         if (pid == GetCurrentProcessId() && IsWindowVisible(hwnd))
         {
-            *reinterpret_cast<HWND*>(lParam) = hwnd;
-            return FALSE;
+            RECT rc{};
+            GetClientRect(hwnd, &rc);
+            // Ignore tiny hidden/IME helper windows; pick the main game window
+            if (rc.right >= 640 && rc.bottom >= 480)
+            {
+                *reinterpret_cast<HWND*>(lParam) = hwnd;
+                return FALSE;
+            }
         }
         return TRUE;
     }
@@ -36,34 +42,22 @@ namespace
 
     DWORD WINAPI DelayedClickThread(LPVOID /*lpParam*/)
     {
-        // Wait for the match screen to finish rendering and enable buttons
-        Sleep(250);
+        // Wait for the match screen and bottom bar to finish rendering
+        Sleep(600);
 
         HWND hwnd = GetFMWindow();
-        if (hwnd != nullptr && GetForegroundWindow() == hwnd)
+        if (hwnd != nullptr)
         {
-            POINT origPos{};
-            GetCursorPos(&origPos);
-
             POINT targetPos{ SPLIT_VIEW_X, SPLIT_VIEW_Y };
             ClientToScreen(hwnd, &targetPos);
 
+            // Move cursor to Split View button and leave it there briefly so you can see where it lands
             SetCursorPos(targetPos.x, targetPos.y);
-            Sleep(25);
+            Sleep(80);
 
-            INPUT inputs[2]{};
-            inputs[0].type = INPUT_MOUSE;
-            inputs[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
-            inputs[1].type = INPUT_MOUSE;
-            inputs[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
-
-            SendInput(1, &inputs[0], sizeof(INPUT));
-            Sleep(35);
-            SendInput(1, &inputs[1], sizeof(INPUT));
-            Sleep(25);
-
-            // Restore your cursor where it was
-            SetCursorPos(origPos.x, origPos.y);
+            mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+            Sleep(50);
+            mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
         }
         return 0;
     }
@@ -72,8 +66,8 @@ namespace
     {
         fpUpdateMatchLayout(thisPtr, isMatchActive);
 
-        // Trigger once per match when the active match screen opens
-        if (thisPtr != nullptr && isMatchActive != 0 && thisPtr != g_LastClickedMatchScreen)
+        // Trigger once per MATCH_SCREEN instance regardless of pre-match (0) or live (1) state
+        if (thisPtr != nullptr && thisPtr != g_LastClickedMatchScreen)
         {
             g_LastClickedMatchScreen = thisPtr;
             HANDLE hThread = CreateThread(nullptr, 0, DelayedClickThread, nullptr, 0, nullptr);
@@ -93,4 +87,3 @@ void InitMatchHelperHooks()
         MH_EnableHook(pTarget);
     }
 }
-
