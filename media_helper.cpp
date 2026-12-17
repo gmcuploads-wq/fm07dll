@@ -12,6 +12,11 @@ static const char* kPositiveMediaPrefixes[] = {
     "<%team#1-short> have the ability to cause us problems but we're in good form and I think we can win.",
     "<%team#1-short> are a good side but we're in good form and I think we can win.",
     "<%team#1-short> are a good team but we're in good form and I think we can win.",
+    // Winning Streak / Opponent Poor Form Pre-Match ("...coming to town")
+    "<%team#1-short> shouldn't be underestimated but we're in great form at the moment.",
+    "<%team#1-short> shouldn't be underestimated but we're in good form at the moment.",
+    "<%team#1-short> are a dangerous side but we're in great form at the moment.",
+    "<%team#1-short> are a dangerous side but we're in good form at the moment.",
 
     // 1. Pre-Match & Bookie Oddsg
     "I believe my team has what it takes to beat <%team#1-short>",
