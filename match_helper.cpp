@@ -11,8 +11,7 @@ namespace
     constexpr int SPLIT_VIEW_SCREEN_X = 771;
     constexpr int SPLIT_VIEW_SCREEN_Y = 632;
 
-    typedef void* (__thiscall* HumanMatchScreenCtor_t)(void* thisPtr, int param2);
-    HumanMatchScreenCtor_t fpHumanMatchScreenCtor = nullptr;
+    void* fpHumanMatchScreenCtor = nullptr;
 
     void WriteMatchLog(const char* msg)
     {
@@ -50,8 +49,8 @@ namespace
 
     DWORD WINAPI DelayedClickThread(LPVOID /*lpParam*/)
     {
-        // Wait for the match screen and bottom bar to render
-        Sleep(1000);
+        // Wait for match screen transition and bottom bar to render
+        Sleep(1200);
 
         HWND hwnd = GetFMWindow();
         if (hwnd != nullptr)
@@ -73,25 +72,34 @@ namespace
         return 0;
     }
 
-    void* __fastcall Hooked_HumanMatchScreenCtor(void* thisPtr, void* /*edx*/, int param2)
+    void __stdcall OnHumanMatchScreenEnter()
     {
-        WriteMatchLog("Hooked_HumanMatchScreenCtor (0x006E10B0) fired!");
-        void* result = fpHumanMatchScreenCtor(thisPtr, param2);
-
+        WriteMatchLog("OnHumanMatchScreenEnter (0x006E10B0) triggered!");
         HANDLE hThread = CreateThread(nullptr, 0, DelayedClickThread, nullptr, 0, nullptr);
         if (hThread != nullptr)
         {
             CloseHandle(hThread);
         }
+    }
 
-        return result;
+    __declspec(naked) void Hooked_HumanMatchScreenCtor()
+    {
+        __asm
+        {
+            push ecx
+            push edx
+            call OnHumanMatchScreenEnter
+            pop edx
+            pop ecx
+            jmp dword ptr [fpHumanMatchScreenCtor]
+        }
     }
 }
 
 void InitMatchHelperHooks()
 {
     LPVOID pTarget = reinterpret_cast<LPVOID>(0x006E10B0);
-    MH_STATUS stCreate = MH_CreateHook(pTarget, &Hooked_HumanMatchScreenCtor, reinterpret_cast<LPVOID*>(&fpHumanMatchScreenCtor));
+    MH_STATUS stCreate = MH_CreateHook(pTarget, &Hooked_HumanMatchScreenCtor, &fpHumanMatchScreenCtor);
     MH_STATUS stEnable = (stCreate == MH_OK) ? MH_EnableHook(pTarget) : stCreate;
 
     char buf[128]{};
