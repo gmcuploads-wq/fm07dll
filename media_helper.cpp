@@ -272,12 +272,17 @@ static bool PrefixMatchesWithWildcard(const char* str, const char* prefix) {
             continue;
         }
         if (std::strncmp(prefix, "<%team#1", 8) == 0) {
-            if (std::strncmp(str, "<%team#", 7) != 0 || str[7] < '1' || str[7] > '9') {
-                return false;
+            if (std::strncmp(str, "<%team#", 7) == 0 && str[7] >= '1' && str[7] <= '9') {
+                prefix += 8;
+                str += 8;
+                continue;
             }
-            prefix += 8;
-            str += 8;
-            continue;
+            if (std::strncmp(str, "<%club#", 7) == 0 && str[7] >= '1' && str[7] <= '9') {
+                prefix += 8;
+                str += 8;
+                continue;
+            }
+            return false;
         }
         if (*str != *prefix) {
             return false;
