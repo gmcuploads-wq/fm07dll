@@ -455,6 +455,13 @@ static const char* kPositiveMediaPrefixes[] = {
     "It's been a privilege to work with <%person#1-first> and I wish him all the best for the future."
 };
 
+static DWORD g_MainThreadId = 0;
+
+static inline bool IsValidUserPtr(const void* ptr) {
+    uintptr_t addr = reinterpret_cast<uintptr_t>(ptr);
+    return addr >= 0x00400000 && addr < 0x7FFF0000 && (addr & 0x3) == 0;
+}
+
 static bool PrefixMatchesWithWildcard(const char* str, const char* prefix) {
     while (*prefix) {
         if (std::strncmp(prefix, "<%person#", 9) == 0 && prefix[9] >= '1' && prefix[9] <= '9') {
@@ -503,17 +510,17 @@ static bool IsPositiveMediaChoice(const char* str) {
     return false;
 }
 
-typedef void* (__thiscall* tStringInsert)(void* pInnerStr, int index, const char* prefix, int count);
+typedef void* (__thiscall* tStringInsert)(void* pInnerStr, int index, const wchar_t* prefix, int count);
 static const tStringInsert fnStringInsert = reinterpret_cast<tStringInsert>(0x00DD3DE0);
 
 static int __fastcall hkBuildLocalizedString(void* pThis, void* /*edx*/, const char* str, int arg3) {
     bool isPos = (str && IsPositiveMediaChoice(str));
     int ret = oBuildLocalizedString(pThis, str, arg3);
-    if (isPos && pThis) {
+    if (isPos && IsValidUserPtr(pThis)) {
         void** ppInner = reinterpret_cast<void**>(reinterpret_cast<uintptr_t>(pThis) + 8);
-        if (*ppInner) {
-            void* newBuf = fnStringInsert(*ppInner, 0, "[+] ", 4);
-            if (newBuf) {
+        if (IsValidUserPtr(*ppInner)) {
+            void* newBuf = fnStringInsert(*ppInner, 0, L"[+] ", 4);
+            if (IsValidUserPtr(newBuf)) {
                 *ppInner = newBuf;
             }
         }
@@ -530,16 +537,31 @@ static const tGetNewsCount fnGetNewsCount = reinterpret_cast<tGetNewsCount>(0x00
 static const tGetNewsItem fnGetNewsItem = reinterpret_cast<tGetNewsItem>(0x00727110);
 
 static bool g_ForcedMustRespond = false;
+static DWORD g_LastInboxScanTick = 0;
 
 static void* __cdecl hkGetHumanManager(uint8_t flag) {
     void* pHumanMgr = oGetHumanManager(flag);
-    if (flag == 1 && pHumanMgr) {
-        bool hasUnansweredMedia = false;
-        int16_t count = fnGetNewsCount(pHumanMgr);
+
+    // Only scan/mutate inbox items on the main UI thread
+    if (flag != 1 || !IsValidUserPtr(pHumanMgr) || GetCurrentThreadId() != g_MainThreadId) {
+        return pHumanMgr;
+    }
+
+    // Throttle inbox scans to once every 250ms to avoid race conditions during rapid UI ticks
+    DWORD now = GetTickCount();
+    if (now - g_LastInboxScanTick < 250) {
+        return pHumanMgr;
+    }
+    g_LastInboxScanTick = now;
+
+    bool hasUnansweredMedia = false;
+    int16_t count = fnGetNewsCount(pHumanMgr);
+    if (count > 0 && count < 10000) {
         int start = (count > 150) ? (count - 150) : 0;
         for (int i = start; i < count; ++i) {
             void* pNews = fnGetNewsItem(pHumanMgr, i);
-            if (!pNews) continue;
+            if (!IsValidUserPtr(pNews)) continue;
+
             uintptr_t vtable = *reinterpret_cast<uintptr_t*>(pNews);
             if (vtable == 0x010A4554 || vtable == 0x012E7B4C || vtable == 0x010A45C4) {
                 int16_t* pState = reinterpret_cast<int16_t*>(reinterpret_cast<uintptr_t>(pNews) + 0x20);
@@ -551,22 +573,25 @@ static void* __cdecl hkGetHumanManager(uint8_t flag) {
                 }
             }
         }
-
-        uint8_t* pMustRespondLock = reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(pHumanMgr) + 0x10);
-        if (hasUnansweredMedia) {
-            if (*pMustRespondLock == 0) {
-                *pMustRespondLock = 1;
-                g_ForcedMustRespond = true;
-            }
-        } else if (g_ForcedMustRespond) {
-            *pMustRespondLock = 0;
-            g_ForcedMustRespond = false;
-        }
     }
+
+    uint8_t* pMustRespondLock = reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(pHumanMgr) + 0x10);
+    if (hasUnansweredMedia) {
+        if (*pMustRespondLock == 0) {
+            *pMustRespondLock = 1;
+            g_ForcedMustRespond = true;
+        }
+    } else if (g_ForcedMustRespond) {
+        *pMustRespondLock = 0;
+        g_ForcedMustRespond = false;
+    }
+
     return pHumanMgr;
 }
 
 void InitMediaHelperHooks() {
+    g_MainThreadId = GetCurrentThreadId();
+
     if (MH_CreateHook((LPVOID)0x00DD5BB0, &hkBuildLocalizedString, (LPVOID*)&oBuildLocalizedString) == MH_OK) {
         MH_EnableHook((LPVOID)0x00DD5BB0);
     }
@@ -574,3 +599,4 @@ void InitMediaHelperHooks() {
         MH_EnableHook((LPVOID)0x004EF160);
     }
 }
+
