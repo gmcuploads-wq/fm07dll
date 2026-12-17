@@ -83,6 +83,15 @@ void LogLine(const char* fmt, ...) {
     }
 }
 
+void* GetOuterClubDivision(uintptr_t outerClub) {
+    uintptr_t vtable = 0;
+    if (!SafeRead(outerClub, vtable) || !vtable) return nullptr;
+    uintptr_t fnAddr = 0;
+    if (!SafeRead(vtable + 0x60, fnAddr) || !fnAddr) return nullptr;
+    typedef void* (__thiscall* GetDiv_t)(void*);
+    return reinterpret_cast<GetDiv_t>(fnAddr)(reinterpret_cast<void*>(outerClub));
+}
+
 // Scan g_Database clubs -> First Team (+0x54 on outer CLUB) -> division (+0x54 on TEAM)
 bool GetDivisionStatsFromTeams(int16_t targetTeamRep, uintptr_t targetDiv, int& outRank, int& outTotalClubs, int& outAvgRep) {
     uint8_t dbInit = 0;
@@ -96,6 +105,9 @@ bool GetDivisionStatsFromTeams(int16_t targetTeamRep, uintptr_t targetDiv, int& 
     if (!SafeRead(dbPtr + 0x10, clubTable) || !clubTable) return false;
     if (!SafeRead(dbPtr + 0x14, clubCount) || clubCount <= 0 || clubCount > 50000) return false;
 
+    typedef int16_t(__thiscall* ClubGetRep_t)(void*);
+    auto fnGetRep = reinterpret_cast<ClubGetRep_t>(0x00B55D50);
+
     std::vector<int16_t> divReps;
     divReps.reserve(32);
     int64_t repSum = 0;
@@ -104,16 +116,14 @@ bool GetDivisionStatsFromTeams(int16_t targetTeamRep, uintptr_t targetDiv, int& 
         uintptr_t outerClub = 0;
         if (!SafeRead(clubTable + i * 4, outerClub) || !outerClub) continue;
 
-        // Outer CLUB has First Team TEAM* at +0x54 (or check vtable[0x60/4] -> outerDiv + 0xA0)
-        uintptr_t firstTeam = 0;
-        SafeRead(outerClub + 0x54, firstTeam);
-        if (!firstTeam) continue;
+        uintptr_t outerDiv = reinterpret_cast<uintptr_t>(GetOuterClubDivision(outerClub));
+        if (!outerDiv) continue;
 
-        uintptr_t teamDiv = 0;
-        SafeRead(firstTeam + 0x54, teamDiv);
-        if (teamDiv == targetDiv) {
-            int16_t rep = 0;
-            SafeRead(firstTeam + 0x6C, rep);
+        uintptr_t innerComp = 0;
+        SafeRead(outerDiv + 0xA0, innerComp);
+
+        if (outerDiv == targetDiv || innerComp == targetDiv) {
+            int16_t rep = fnGetRep(reinterpret_cast<void*>(outerClub));
             divReps.push_back(rep);
             repSum += rep;
         }
