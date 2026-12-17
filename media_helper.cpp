@@ -8,7 +8,12 @@ typedef int(__thiscall* tBuildLocalizedString)(void* pThis, const char* str, int
 static tBuildLocalizedString oBuildLocalizedString = nullptr;
 
 static const char* kPositiveMediaPrefixes[] = {
-    // 1. Pre-Match & Bookie Odds
+    // Good Form Pre-Match ("Attention turns to...")
+    "<%team#1-short> have the ability to cause us problems but we're in good form and I think we can win.",
+    "<%team#1-short> are a good side but we're in good form and I think we can win.",
+    "<%team#1-short> are a good team but we're in good form and I think we can win.",
+
+    // 1. Pre-Match & Bookie Oddsg
     "I believe my team has what it takes to beat <%team#1-short>",
     "I think my team has what it takes to beat <%team#1-short>, although it could be tough",
     "I think we're as well prepared as we need to be. I am quietly confident",
