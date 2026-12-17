@@ -456,11 +456,6 @@ static const char* kPositiveMediaPrefixes[] = {
     "It's been a privilege to work with <%person#1-first> and I wish him all the best for the future."
 };
 
-static inline bool IsValidUserPtr(const void* ptr) {
-    uintptr_t addr = reinterpret_cast<uintptr_t>(ptr);
-    return addr >= 0x00400000 && addr < 0xFFFE0000;
-}
-
 static bool PrefixMatchesWithWildcard(const char* str, const char* prefix) {
     while (*prefix) {
         if (std::strncmp(prefix, "<%person#", 9) == 0 && prefix[9] >= '1' && prefix[9] <= '9') {
@@ -515,11 +510,11 @@ static const tStringInsert fnStringInsert = reinterpret_cast<tStringInsert>(0x00
 static int __fastcall hkBuildLocalizedString(void* pThis, void* /*edx*/, const char* str, int arg3) {
     bool isPos = (str && IsPositiveMediaChoice(str));
     int ret = oBuildLocalizedString(pThis, str, arg3);
-    if (isPos && IsValidUserPtr(pThis)) {
+    if (isPos && pThis) {
         void** ppInner = reinterpret_cast<void**>(reinterpret_cast<uintptr_t>(pThis) + 8);
-        if (IsValidUserPtr(*ppInner)) {
+        if (*ppInner) {
             void* newBuf = fnStringInsert(*ppInner, 0, "[+] ", 4);
-            if (IsValidUserPtr(newBuf)) {
+            if (newBuf) {
                 *ppInner = newBuf;
             }
         }
@@ -536,53 +531,46 @@ static const tGetNewsCount fnGetNewsCount = reinterpret_cast<tGetNewsCount>(0x00
 static const tGetNewsItem fnGetNewsItem = reinterpret_cast<tGetNewsItem>(0x00727110);
 
 static bool g_ForcedMustRespond = false;
-static DWORD g_LastInboxScanTick = 0;
 
-static void* __cdecl hkGetHumanManager(uint8_t flag) {
-    void* pHumanMgr = oGetHumanManager(flag);
-    if (flag != 1 || !IsValidUserPtr(pHumanMgr)) {
-        return pHumanMgr;
-    }
-
-    // Throttle inbox scans to once every 200ms while preserving UI lock responsiveness
-    DWORD now = GetTickCount();
-    if (now - g_LastInboxScanTick < 200) {
-        return pHumanMgr;
-    }
-    g_LastInboxScanTick = now;
-
-    bool hasUnansweredMedia = false;
-    int16_t count = fnGetNewsCount(pHumanMgr);
-    if (count > 0 && count < 10000) {
+static void ScanAndLockMustRespond(void* pHumanMgr) {
+    __try {
+        bool hasUnansweredMedia = false;
+        int16_t count = fnGetNewsCount(pHumanMgr);
         int start = (count > 150) ? (count - 150) : 0;
         for (int i = start; i < count; ++i) {
             void* pNews = fnGetNewsItem(pHumanMgr, i);
-            if (!IsValidUserPtr(pNews)) continue;
-
+            if (!pNews) continue;
             uintptr_t vtable = *reinterpret_cast<uintptr_t*>(pNews);
             if (vtable == 0x010A4554 || vtable == 0x012E7B4C || vtable == 0x010A45C4) {
                 int16_t* pState = reinterpret_cast<int16_t*>(reinterpret_cast<uintptr_t>(pNews) + 0x20);
                 if (*pState == -3 || *pState == -4) {
-                    *pState = -2; // 0xFFFE = Must Respond dot
+                    *pState = -2;
                 }
                 if (*pState == -2) {
                     hasUnansweredMedia = true;
                 }
             }
         }
-    }
 
-    uint8_t* pMustRespondLock = reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(pHumanMgr) + 0x10);
-    if (hasUnansweredMedia) {
-        if (*pMustRespondLock == 0) {
-            *pMustRespondLock = 1;
-            g_ForcedMustRespond = true;
+        uint8_t* pMustRespondLock = reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(pHumanMgr) + 0x10);
+        if (hasUnansweredMedia) {
+            if (*pMustRespondLock == 0) {
+                *pMustRespondLock = 1;
+                g_ForcedMustRespond = true;
+            }
+        } else if (g_ForcedMustRespond) {
+            *pMustRespondLock = 0;
+            g_ForcedMustRespond = false;
         }
-    } else if (g_ForcedMustRespond) {
-        *pMustRespondLock = 0;
-        g_ForcedMustRespond = false;
+    } __except (1) {
     }
+}
 
+static void* __cdecl hkGetHumanManager(uint8_t flag) {
+    void* pHumanMgr = oGetHumanManager(flag);
+    if (flag == 1 && pHumanMgr) {
+        ScanAndLockMustRespond(pHumanMgr);
+    }
     return pHumanMgr;
 }
 
