@@ -1,4 +1,5 @@
 #include "media_helper.h"
+#include <Windows.h>
 #include "MinHook.h"
 #include <cstdint>
 #include <cstring>
