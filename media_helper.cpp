@@ -455,8 +455,6 @@ static const char* kPositiveMediaPrefixes[] = {
     "It's been a privilege to work with <%person#1-first> and I wish him all the best for the future."
 };
 
-static DWORD g_MainThreadId = 0;
-
 static inline bool IsValidUserPtr(const void* ptr) {
     uintptr_t addr = reinterpret_cast<uintptr_t>(ptr);
     return addr >= 0x00400000 && addr < 0x7FFF0000 && (addr & 0x3) == 0;
@@ -510,7 +508,7 @@ static bool IsPositiveMediaChoice(const char* str) {
     return false;
 }
 
-typedef void* (__thiscall* tStringInsert)(void* pInnerStr, int index, const wchar_t* prefix, int count);
+typedef void* (__thiscall* tStringInsert)(void* pInnerStr, int index, const char* prefix, int count);
 static const tStringInsert fnStringInsert = reinterpret_cast<tStringInsert>(0x00DD3DE0);
 
 static int __fastcall hkBuildLocalizedString(void* pThis, void* /*edx*/, const char* str, int arg3) {
@@ -519,7 +517,7 @@ static int __fastcall hkBuildLocalizedString(void* pThis, void* /*edx*/, const c
     if (isPos && IsValidUserPtr(pThis)) {
         void** ppInner = reinterpret_cast<void**>(reinterpret_cast<uintptr_t>(pThis) + 8);
         if (IsValidUserPtr(*ppInner)) {
-            void* newBuf = fnStringInsert(*ppInner, 0, L"[+] ", 4);
+            void* newBuf = fnStringInsert(*ppInner, 0, "[+] ", 4);
             if (IsValidUserPtr(newBuf)) {
                 *ppInner = newBuf;
             }
@@ -541,15 +539,13 @@ static DWORD g_LastInboxScanTick = 0;
 
 static void* __cdecl hkGetHumanManager(uint8_t flag) {
     void* pHumanMgr = oGetHumanManager(flag);
-
-    // Only scan/mutate inbox items on the main UI thread
-    if (flag != 1 || !IsValidUserPtr(pHumanMgr) || GetCurrentThreadId() != g_MainThreadId) {
+    if (flag != 1 || !IsValidUserPtr(pHumanMgr)) {
         return pHumanMgr;
     }
 
-    // Throttle inbox scans to once every 250ms to avoid race conditions during rapid UI ticks
+    // Throttle inbox scans to once every 200ms while preserving UI lock responsiveness
     DWORD now = GetTickCount();
-    if (now - g_LastInboxScanTick < 250) {
+    if (now - g_LastInboxScanTick < 200) {
         return pHumanMgr;
     }
     g_LastInboxScanTick = now;
@@ -590,8 +586,6 @@ static void* __cdecl hkGetHumanManager(uint8_t flag) {
 }
 
 void InitMediaHelperHooks() {
-    g_MainThreadId = GetCurrentThreadId();
-
     if (MH_CreateHook((LPVOID)0x00DD5BB0, &hkBuildLocalizedString, (LPVOID*)&oBuildLocalizedString) == MH_OK) {
         MH_EnableHook((LPVOID)0x00DD5BB0);
     }
@@ -599,4 +593,3 @@ void InitMediaHelperHooks() {
         MH_EnableHook((LPVOID)0x004EF160);
     }
 }
-
