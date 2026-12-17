@@ -205,11 +205,59 @@ static const char* kPositiveMediaPrefixes[] = {
     "<%person#1-first> has worked really hard on his fitness and it's a boost to have him back.",
     "Having <%person#1-first> fit again is like signing a new player for us."
 
-    // 12. Good Form Pre-Match ("Attention turns to...")
+        // 12. Good Form / Unbeaten Run Pre-Match ("Attention turns to...")
     "<%team#1-short> have the ability to cause us problems but we're in good form and I think we can win.",
-    "<%team#2-short> have the ability to cause us problems but we're in good form and I think we can win.",
     "<%team#1-short> are a good side but we're in good form and I think we can win.",
-    "<%team#2-short> are a good side but we're in good form and I think we can win.",
+    "<%team#1-short> are a good team but we're in good form and I think we can win.",
+    "We're in good form at the moment and I'm confident we can get a result against <%team#1-short>.",
+    "The lads are full of confidence right now and I think we can beat <%team#1-short>.",
+    "We've been playing well recently and I believe we have enough to beat <%team#1-short>.",
+
+    // 13. Poor Form / Losing Streak / Turning Things Around (Morale-Preserving)
+    "Things haven't gone our way recently but the players are working hard to turn it around.",
+    "We've had a tough run of results but I have full faith in my squad to bounce back.",
+    "The spirit in the camp is still good and I'm confident a win is just around the corner.",
+    "We just need one good result to kickstart our season and get our confidence back.",
+    "I can't fault the effort of my players and I'm sure our luck will change soon.",
+    "We're going through a sticky patch at the moment but we'll come through it stronger.",
+
+    // 14. Derbies & Fierce Rivalry Matches
+    "Form goes out of the window in a derby match and we'll be giving everything to win it for the fans.",
+    "We know how much this game means to the supporters and the players are fired up for it.",
+    "Local derbies are always special occasions and I'm confident we can come out on top.",
+    "It's going to be a passionate atmosphere and we're ready for the battle against <%team#1-short>.",
+
+    // 15. Loan Players (Your Players Out on Loan & Players Loaned to You)
+    "<%person#1-first> is doing very well out on loan and gaining valuable first-team experience.",
+    "I'm pleased with the progress <%person#1-first> has made during his loan spell.",
+    "<%person#1-first> has been a great addition to our squad since arriving on loan.",
+    "We're delighted to have <%person#1-first> on loan and he's shown what a quality player he is.",
+    "I'd love to keep <%person#1-first> here permanently if we can agree a deal.",
+
+    // 16. International Call-Ups & Club-vs-Country
+    "It's a great honour for <%person#1-first> to be called up by his country and we're proud of him.",
+    "<%person#1-first> deserves his international call-up after his recent performances for us.",
+    "Playing international football will only help <%person#1-first> develop further as a player.",
+
+    // 17. Captaincy, Key Leaders & Senior Pros
+    "<%person#1-first> is a fantastic leader both on and off the pitch.",
+    "<%person#1-first> sets a great example for the younger players at the club.",
+    "<%person#1-first> is a model professional and a vital member of our squad.",
+    "Having someone of <%person#1-first>{s} experience in the dressing room is invaluable.",
+
+    // 18. Transfer Deadline / Squad Depth / Transfer Rumor Deflections
+    "I'm very happy with the squad I have assembled here and I don't feel we need to make any changes.",
+    "We're always on the lookout for quality players who can improve the squad.",
+    "<%person#1-first> is a top player and it's natural that other clubs are admiring him, but he's staying here.",
+    "There is no truth in the rumours linking <%person#1-first> with a move away from <%team#1-short>.",
+    "I'm delighted with the business we've done in the transfer market.",
+
+    // 19. Post-Match Win / Draw / Narrow Defeat Reactions
+    "I'm delighted with the three points and the way the lads applied themselves today.",
+    "That was a fantastic team performance and we fully deserved the victory.",
+    "It was a hard-fought point and I'm pleased with the character my players showed.",
+    "We didn't get the rub of the green today, but I can't fault the effort from my players.",
+    "We played well enough to get something out of the game and we'll take the positives into the next match."
 
 };
 
@@ -221,6 +269,14 @@ static bool PrefixMatchesWithWildcard(const char* str, const char* prefix) {
             }
             prefix += 10;
             str += 10;
+            continue;
+        }
+        if (std::strncmp(prefix, "<%team#1", 8) == 0) {
+            if (std::strncmp(str, "<%team#", 7) != 0 || str[7] < '1' || str[7] > '9') {
+                return false;
+            }
+            prefix += 8;
+            str += 8;
             continue;
         }
         if (*str != *prefix) {
