@@ -33,6 +33,9 @@ static const char* kPositiveMediaPrefixes[] = {
     "We haven't scored for a while but I have fait",
     // Exact Pre-Match Clean Sheet Streak Booster (01235258)
     "We haven't conceded in <%number#1-text> games",
+    // Post-Title Underdog / Next Season Outlook ("Will ... defy all odds again")
+    "I think the future looks exceedingly bright for the club. We have a great team and I can't wait for next season.",
+    "I think we're in a strong position. We've won the title and I hope we can move strongly into next season.",
 
     // 1. Pre-Match & Bookie Oddsg
     "I believe my team has what it takes to beat <%team#1-short>",
