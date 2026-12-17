@@ -36,17 +36,34 @@ namespace
 
     DWORD WINAPI DelayedClickThread(LPVOID /*lpParam*/)
     {
-        // Wait briefly so FM 2007 finishes rendering the match screen hitboxes
-        Sleep(120);
+        // Wait for the match screen to finish rendering and enable buttons
+        Sleep(250);
 
         HWND hwnd = GetFMWindow();
-        if (hwnd != nullptr)
+        if (hwnd != nullptr && GetForegroundWindow() == hwnd)
         {
-            LPARAM lParam = MAKELPARAM(SPLIT_VIEW_X, SPLIT_VIEW_Y);
-            PostMessageA(hwnd, WM_MOUSEMOVE, 0, lParam);
-            PostMessageA(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lParam);
-            Sleep(20);
-            PostMessageA(hwnd, WM_LBUTTONUP, 0, lParam);
+            POINT origPos{};
+            GetCursorPos(&origPos);
+
+            POINT targetPos{ SPLIT_VIEW_X, SPLIT_VIEW_Y };
+            ClientToScreen(hwnd, &targetPos);
+
+            SetCursorPos(targetPos.x, targetPos.y);
+            Sleep(25);
+
+            INPUT inputs[2]{};
+            inputs[0].type = INPUT_MOUSE;
+            inputs[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+            inputs[1].type = INPUT_MOUSE;
+            inputs[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+
+            SendInput(1, &inputs[0], sizeof(INPUT));
+            Sleep(35);
+            SendInput(1, &inputs[1], sizeof(INPUT));
+            Sleep(25);
+
+            // Restore your cursor where it was
+            SetCursorPos(origPos.x, origPos.y);
         }
         return 0;
     }
@@ -76,3 +93,4 @@ void InitMatchHelperHooks()
         MH_EnableHook(pTarget);
     }
 }
+
