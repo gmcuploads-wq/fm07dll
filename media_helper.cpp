@@ -119,7 +119,27 @@ static const char* kPositiveMediaPrefixes[] = {
     // Exact Referee Decision Agreement Strings (01219860 - 01219958)
     "The referee got the decision spot on in my op",
     "I think the officials got the decision right.",
-
+    // Exact .rdata Audit Additions (Referee Agreement, Relegation Defense & Streak Boosters)
+    "The referee got the decision spot on in my op",
+    "I think the officials got the decision right.",
+    "I think the referee was right. Fair play to h",
+    "I think the referee made the correct decision",
+    "I think the referee was spot on. I can have n",
+    "I don't think we deserved to get relegated. T",
+    "I think we were unlucky to get relegated. The",
+    "I still can't believe we've been relegated. W",
+    "We haven't scored for a while but I have fait",
+    "We haven't conceded in <%number#1-text> games",
+    "Our defensive record is very good but we will",
+    "We're unbeaten in <%number#1-text> games and ",
+    "I'm confident we can do what we haven't done ",
+    "Our defence is playing incredibly well at the",
+    "People will expect us to lose again today but",
+    "One player doesn't make a team and I fancy a ",
+    "I'm pleased we've had a good run of games but",
+    "I have every confidence in my team's ability ",
+    "The last <%number#1-text> teams we have playe",
+    "We're playing some great football and I'm con",
 
     // 1. Pre-Match & Bookie Oddsg
     "I believe my team has what it takes to beat <%team#1-short>",
@@ -316,7 +336,7 @@ static const char* kPositiveMediaPrefixes[] = {
     // 11. Returning From Long-Term Injury
     "It's great to have <%person#1-first> back in contention after so long out.",
     "<%person#1-first> has worked really hard on his fitness and it's a boost to have him back.",
-    "Having <%person#1-first> fit again is like signing a new player for us."
+    "Having <%person#1-first> fit again is like signing a new player for us.",
 
         // 12. Good Form / Unbeaten Run Pre-Match ("Attention turns to...")
     "<%team#1-short> have the ability to cause us problems but we're in good form and I think we can win.",
@@ -392,7 +412,7 @@ static const char* kPositiveMediaPrefixes[] = {
     // 23. Heavy Underdog / Tough Away Fixture
     "<%team#1-short> are favourites for a reason but we're going there to give them a real game.",
     "Nobody expects us to get anything today, which takes the pressure off my players.",
-    "We respect <%team#1-short> but we won't be going there just to make up the numbers."
+    "We respect <%team#1-short> but we won't be going there just to make up the numbers.",
     // 24. Post-Title Underdog / Next Season Outlook ("Will ... defy all odds again")
     "I think the future looks exceedingly bright for the club. We have a great team and I can't wait for next season.",
     "I think we're in a strong position. We've won the title and I hope we can move strongly into next season.",
@@ -412,7 +432,7 @@ static const char* kPositiveMediaPrefixes[] = {
     "I'm thrilled to have brought <%person#1-first> to <%team#1-short> and I know the fans will love watching him.",
     "<%person#1-first> is the exact type of player we've been looking for to strengthen our squad.",
     "Signing a player of <%person#1-first>{s} calibre shows the ambition we have at this club.",
-    "I'm confident <%person#1-first> will settle in quickly and become a key player for us."
+    "I'm confident <%person#1-first> will settle in quickly and become a key player for us.",
 
     // 28. New Stadium / Training & Youth Facility Upgrades
     "This is massive news for the club and shows the ambition the board has to take <%team#1-short> forward.",
@@ -437,7 +457,7 @@ static const char* kPositiveMediaPrefixes[] = {
 
 static bool PrefixMatchesWithWildcard(const char* str, const char* prefix) {
     while (*prefix) {
-        if (std::strncmp(prefix, "<%person#1", 10) == 0) {
+        if (std::strncmp(prefix, "<%person#", 9) == 0 && prefix[9] >= '1' && prefix[9] <= '9') {
             if (std::strncmp(str, "<%person#", 9) != 0 || str[9] < '1' || str[9] > '9') {
                 return false;
             }
@@ -445,7 +465,7 @@ static bool PrefixMatchesWithWildcard(const char* str, const char* prefix) {
             str += 10;
             continue;
         }
-        if (std::strncmp(prefix, "<%team#1", 8) == 0) {
+        if (std::strncmp(prefix, "<%team#", 7) == 0 && prefix[7] >= '1' && prefix[7] <= '9') {
             if (std::strncmp(str, "<%team#", 7) == 0 && str[7] >= '1' && str[7] <= '9') {
                 prefix += 8;
                 str += 8;
@@ -471,6 +491,9 @@ static bool IsPositiveMediaChoice(const char* str) {
     uintptr_t addr = reinterpret_cast<uintptr_t>(str);
     if (addr < 0x01000000 || addr > 0x01400000) {
         return false;
+    }
+    if (std::strncmp(str, "{upper}", 7) == 0) {
+        str += 7;
     }
     for (const char* prefix : kPositiveMediaPrefixes) {
         if (PrefixMatchesWithWildcard(str, prefix)) {
