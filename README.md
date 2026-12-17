@@ -35,6 +35,11 @@ A lightweight 32-bit (`x86`) `dsound.dll` proxy plugin for **Football Manager 20
 - **One-Shot Auto-Play:** Follows the Split View switch with a single click on the Play button (`(43, 575)`) to start play automatically.
 - **Once-Per-Match-Day Lock:** Tracks `(g_CurrentYear << 16) | g_DayOfYear` (`0x0183FFDA` / `0x0183FFD8`) so returning to the match screen from Tactics, Team Talk, or Ratings during the same match never re-triggers the clicks.
 
+### 7. Realistic Newly Promoted Board Expectations (`0x00440000`)
+* **Promotion-Aware Target Scaling:** Hooks `CLUB_CONFIDENCE::calc_season_expectations` (`FUN_00440000`, `__thiscall`) to detect newly promoted clubs (`TEAM::last_division` at `+0x5C` vs. `TEAM::current_division` at `+0x54` where the new division has higher reputation at `+0x6C`).
+* **Prevents Unrealistic Mid-Table Demands:** Downgrades unrealistic *Safe Mid-Table* (`7`), *Stay Clear of Relegation* (`6`), or *Respectable Position* (`4`) goals on `CLUB_CONFIDENCE + 0x2C` to *Relegation Battle* (`5`) so promoted teams are judged on survival rather than immediate mid-table finishes.
+* **Clean Diagnostics:** Logs every promoted club evaluation and adjusted expectation to `fm07_board.log` in the `fm.exe` folder (reset cleanly on game startup).
+
 ---
 
 ## Verified FM 2007 Memory Map (`0x00400000` Base)
@@ -65,6 +70,9 @@ A lightweight 32-bit (`x86`) `dsound.dll` proxy plugin for **Football Manager 20
 | Media `NEWS_ITEM` Vtables | `0x010A4554`, `0x012E7B4C`, `0x010A45C4` | Club, pre/post-match, and national team journalist prompt classes |
 | `HumanMatchScreen::ctor` | `0x006E10B0` | `FUN_006e10b0` (`__thiscall`, 4 stack args; human match screen initializer) |
 | `MATCH_SCREEN::receive_message` | `0x006E0330` | `FUN_006e0330` (`__thiscall` UI message handler; `'slpv'` = `0x736C7076`) |
+| `CLUB_CONFIDENCE::calc_season_expectations` | `0x00440000` | `FUN_00440000` (`__thiscall` annual expectation generator; `+0x1C` = `TEAM*`, `+0x2C` = `0..11` enum, `+0x4A`/`+0x59` = predicted finish) |
+| `TEAM::current_division` / `last_division` | `+0x54` / `+0x5C` | `REAL_COMP*` / `COMP*` pointers on First Team struct (`+0x6C` = `int16_t` reputation) |
+| `CLUB_CONFIDENCE::relegation_subflag` | `+0xF8` | `uint8_t` (`1` = avoid relegation, `0` = fight bravely against relegation) |
 
 ---
 
@@ -73,6 +81,7 @@ A lightweight 32-bit (`x86`) `dsound.dll` proxy plugin for **Football Manager 20
 * `dllmain.cpp` — `dsound.dll` export forwarding, unhandled exception crash logger (`fm07_crash.log`), MinHook initialization, Zstandard save compression hooks, dynamic reputation/youth rating rollover, and TV/prize scaling hooks.
 * `media_helper.h` / `media_helper.cpp` — Positive media response template matching (`[+] ` prefix injection via `0x00DD5BB0` / `0x00DD3DE0`) and unanswered journalist prompt `Must Respond` lock (`0x004EF160`).
 - `match_helper.h` / `match_helper.cpp` — Human `MATCH_SCREEN` constructor hook (`0x006E10B0`) that triggers Split View (`(47, 420)`) and Play (`(43, 575)`) once per match day via window-relative client messages without moving the mouse cursor.
+* `board_helper.h` / `board_helper.cpp` — Newly promoted club detection and season board expectation balancer (`0x00440000`) with startup-reset diagnostics (`fm07_board.log`).
 
 ---
 
@@ -88,4 +97,4 @@ A lightweight 32-bit (`x86`) `dsound.dll` proxy plugin for **Football Manager 20
 
 > **Project Context:** FM 2007 (`fm.exe`, 32-bit x86, base `0x00400000`) `dsound.dll` proxy mod using MinHook + static Zstd.  
 > **Source:** `https://github.com/gmcuploads-wq/fm07dll`  
-> **Active Hooks:** `0x00E1B030` & `0x00E1B240` (Zstd save compression), `0x0076B520` (June 25 dynamic league reputation, continental surge bonus, nation reputation, and youth rating), `0x0076AD70` (`__thiscall` dynamic TV/prize money scaling), `0x00DD5BB0` (`__thiscall` `[+]` positive media choice tagger via `0x00DD3DE0`), and `0x004EF160` (`__cdecl` mandatory `Must Respond` lock for unanswered media items), and 0x006E10B0 (__thiscall once-per-match-day Split View + Play automation in match_helper.cpp).
+> **Active Hooks:** `0x00E1B030` & `0x00E1B240` (Zstd save compression), `0x0076B520` (June 25 dynamic league reputation, continental surge bonus, nation reputation, and youth rating), `0x0076AD70` (`__thiscall` dynamic TV/prize money scaling), `0x00DD5BB0` (`__thiscall` `[+]` positive media choice tagger via `0x00DD3DE0`), `0x004EF160` (`__cdecl` mandatory `Must Respond` lock for unanswered media items), `0x006E10B0` (`__thiscall` once-per-match-day Split View + Play automation in `match_helper.cpp`), and `0x00440000` (`__thiscall` realistic board expectations for newly promoted clubs in `board_helper.cpp`).
