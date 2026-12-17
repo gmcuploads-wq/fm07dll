@@ -17,6 +17,7 @@
 #include "media_helper.h"
 #include "match_helper.h"
 #include "board_helper.h"
+#include "startup_profiler.h"
 
 // ============================================================================
 // FM 2007 Address Table (Base address 0x00400000)
@@ -857,7 +858,6 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
         MH_DisableHook(MH_ALL_HOOKS);
         StartupProfiler::Shutdown();
         MH_Uninitialize();
-        break;
     }
     return TRUE;
 }
