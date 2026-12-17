@@ -34,37 +34,57 @@ typedef int16_t(__thiscall* ClubGetReputation_t)(void* pClub);
 SetCompExpectation_t fpSetCompExpectation = nullptr;
 ClubGetReputation_t  fpClubGetReputation  = reinterpret_cast<ClubGetReputation_t>(ADDR_CLUB_GET_REPUTATION);
 
+bool IsReadableMemory(uintptr_t addr, size_t size) {
+    if (addr < 0x00010000) return false;
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (VirtualQuery(reinterpret_cast<LPCVOID>(addr), &mbi, sizeof(mbi)) == 0) return false;
+    if (mbi.State != MEM_COMMIT) return false;
+    DWORD prot = mbi.Protect & ~(PAGE_GUARD | PAGE_NOCACHE);
+    bool readable = (prot == PAGE_READONLY || prot == PAGE_READWRITE ||
+                     prot == PAGE_WRITECOPY || prot == PAGE_EXECUTE_READ ||
+                     prot == PAGE_EXECUTE_READWRITE || prot == PAGE_EXECUTE_WRITECOPY);
+    if (!readable) return false;
+    uintptr_t end = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+    return (addr + size) <= end;
+}
+
+bool IsWritableMemory(uintptr_t addr, size_t size) {
+    if (addr < 0x00010000) return false;
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (VirtualQuery(reinterpret_cast<LPCVOID>(addr), &mbi, sizeof(mbi)) == 0) return false;
+    if (mbi.State != MEM_COMMIT) return false;
+    DWORD prot = mbi.Protect & ~(PAGE_GUARD | PAGE_NOCACHE);
+    bool writable = (prot == PAGE_READWRITE || prot == PAGE_WRITECOPY ||
+                     prot == PAGE_EXECUTE_READWRITE || prot == PAGE_EXECUTE_WRITECOPY);
+    if (!writable) return false;
+    uintptr_t end = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+    return (addr + size) <= end;
+}
+
 template <typename T>
 bool SafeRead(uintptr_t addr, T& out) {
-    __try {
-        out = *reinterpret_cast<T*>(addr);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    if (!IsReadableMemory(addr, sizeof(T))) return false;
+    out = *reinterpret_cast<const T*>(addr);
+    return true;
 }
 
 template <typename T>
 bool SafeWrite(uintptr_t addr, T val) {
-    __try {
-        *reinterpret_cast<T*>(addr) = val;
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    if (!IsWritableMemory(addr, sizeof(T))) return false;
+    *reinterpret_cast<T*>(addr) = val;
+    return true;
 }
 
 void* GetClubDivision(void* pClub) {
-    if (!pClub) return nullptr;
-    __try {
-        uintptr_t vtable = *reinterpret_cast<uintptr_t*>(pClub);
-        if (!vtable) return nullptr;
-        typedef void* (__thiscall* GetDiv_t)(void*);
-        auto fn = *reinterpret_cast<GetDiv_t*>(vtable + 0x60);
-        return fn ? fn(pClub) : nullptr;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return nullptr;
-    }
+    uintptr_t clubAddr = reinterpret_cast<uintptr_t>(pClub);
+    uintptr_t vtable = 0;
+    if (!SafeRead(clubAddr, vtable) || !vtable) return nullptr;
+
+    uintptr_t fnAddr = 0;
+    if (!SafeRead(vtable + 0x60, fnAddr) || !fnAddr) return nullptr;
+
+    typedef void* (__thiscall* GetDiv_t)(void*);
+    return reinterpret_cast<GetDiv_t>(fnAddr)(pClub);
 }
 
 bool GetDivisionReputationStats(void* pTargetClub, void* pTargetDiv, int16_t& outClubRep, int& outRank, int& outTotalClubs, int& outAvgRep) {
