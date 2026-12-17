@@ -2,19 +2,18 @@
 #include "MinHook.h"
 #include <windows.h>
 #include <cstdio>
+#include <cstdint>
 #include <vector>
 #include <algorithm>
 
 namespace {
 
-// Verified FM 2007 addresses (base 0x00400000)
 constexpr uintptr_t ADDR_SET_COMP_EXPECTATION = 0x00600980; // __thiscall (void* this, void* comp, uint8_t enumVal)
 constexpr uintptr_t ADDR_CLUB_GET_REPUTATION  = 0x00B55D50; // __thiscall int16_t (void* club)
 constexpr uintptr_t ADDR_G_DATABASE           = 0x0183FE98;
 constexpr uintptr_t ADDR_G_DB_INITIALIZED     = 0x0183FFEC;
 constexpr uintptr_t ADDR_G_CURRENT_YEAR       = 0x0183FFDA;
 
-// League expectation enum values (verified from switch table at 0x00438E78)
 enum LeagueExpectation : uint8_t {
     EXP_WIN_TITLE            = 0,
     EXP_CHALLENGE_TITLE      = 1,
@@ -35,7 +34,6 @@ typedef int16_t(__thiscall* ClubGetReputation_t)(void* pClub);
 SetCompExpectation_t fpSetCompExpectation = nullptr;
 ClubGetReputation_t  fpClubGetReputation  = reinterpret_cast<ClubGetReputation_t>(ADDR_CLUB_GET_REPUTATION);
 
-// Safely read pointer/values without crashing on uninitialized structs
 template <typename T>
 bool SafeRead(uintptr_t addr, T& out) {
     __try {
@@ -69,7 +67,6 @@ void* GetClubDivision(void* pClub) {
     }
 }
 
-// Compute the club's reputation rank (0 = highest rep, N-1 = lowest rep) among all clubs in its division
 bool GetDivisionReputationStats(void* pTargetClub, void* pTargetDiv, int16_t& outClubRep, int& outRank, int& outTotalClubs, int& outAvgRep) {
     uint8_t dbInit = 0;
     if (!SafeRead(ADDR_G_DB_INITIALIZED, dbInit) || dbInit == 0) return false;
@@ -100,7 +97,7 @@ bool GetDivisionReputationStats(void* pTargetClub, void* pTargetDiv, int16_t& ou
     }
 
     outTotalClubs = static_cast<int>(divReps.size());
-    if (outTotalClubs < 6) return false; // Ignore cups or non-league competitions
+    if (outTotalClubs < 6) return false;
 
     std::sort(divReps.begin(), divReps.end(), std::greater<int16_t>());
     outAvgRep = static_cast<int>(repSum / outTotalClubs);
@@ -136,34 +133,24 @@ void __fastcall Hook_SetCompExpectation(void* pThis, void* /*edx*/, void* pComp,
         if (pClub) {
             void* pCurrentDiv = GetClubDivision(pClub);
 
-            // Only adjust expectations for the club's primary domestic league division
             if (pCurrentDiv != nullptr && (pComp == nullptr || pComp == pCurrentDiv)) {
                 int16_t clubRep = 0;
                 int rank = 0, totalClubs = 0, avgRep = 0;
 
                 if (GetDivisionReputationStats(pClub, pCurrentDiv, clubRep, rank, totalClubs, avgRep)) {
-                    // Check if newly promoted: First Team pointer at club + 0x... or compare current vs last division
-                    // Note: bottom-quartile reputation in the division (e.g. rank >= 75% of league)
-                    // or reputation well below league average (-600+)
                     double percentile = static_cast<double>(rank + 1) / static_cast<double>(totalClubs);
                     int repDeficit = avgRep - clubRep;
 
-                    // Case 1: Bottom 20% of league reputation OR > 900 rep below league average
-                    // Vanilla often asks for Safe Mid-Table (7) or Stay Clear (6); cap at Relegation Battle (5)
                     if (percentile >= 0.80 || repDeficit >= 900) {
                         if (finalExp == EXP_SAFE_MID_TABLE ||
                             finalExp == EXP_STAY_CLEAR_RELEG ||
                             finalExp == EXP_RESPECTABLE_POSITION) {
                             finalExp = EXP_RELEGATION_BATTLE;
-                            // +0xF8: 0 = "fight bravely against relegation", 1 = "avoid relegation"
                             uint8_t subFlag = (percentile >= 0.90 || repDeficit >= 1300) ? 0 : 1;
                             SafeWrite<uint8_t>(reinterpret_cast<uintptr_t>(pThis) + 0xF8, subFlag);
                             LogAdjustment(pClub, clubRep, avgRep, rank, totalClubs, expectation, finalExp, subFlag);
                         }
-                    }
-                    // Case 2: Bottom 35% of league reputation OR > 500 rep below league average
-                    // Cap unrealistic Safe Mid-Table (7) / Respectable Position (4) at Stay Clear of Relegation (6)
-                    else if (percentile >= 0.65 || repDeficit >= 500) {
+                    } else if (percentile >= 0.65 || repDeficit >= 500) {
                         if (finalExp == EXP_SAFE_MID_TABLE || finalExp == EXP_RESPECTABLE_POSITION) {
                             finalExp = EXP_STAY_CLEAR_RELEG;
                             LogAdjustment(pClub, clubRep, avgRep, rank, totalClubs, expectation, finalExp, 1);
@@ -179,15 +166,10 @@ void __fastcall Hook_SetCompExpectation(void* pThis, void* /*edx*/, void* pComp,
 
 } // namespace
 
-namespace BoardHelper {
-
-bool InstallHooks() {
+void InitBoardHelperHooks() {
     if (MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_SET_COMP_EXPECTATION),
                       reinterpret_cast<LPVOID>(&Hook_SetCompExpectation),
-                      reinterpret_cast<LPVOID*>(&fpSetCompExpectation)) != MH_OK) {
-        return false;
+                      reinterpret_cast<LPVOID*>(&fpSetCompExpectation)) == MH_OK) {
+        MH_EnableHook(reinterpret_cast<LPVOID>(ADDR_SET_COMP_EXPECTATION));
     }
-    return MH_EnableHook(reinterpret_cast<LPVOID>(ADDR_SET_COMP_EXPECTATION)) == MH_OK;
 }
-
-} // namespace BoardHelper
