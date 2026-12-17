@@ -457,7 +457,7 @@ static const char* kPositiveMediaPrefixes[] = {
 
 static inline bool IsValidUserPtr(const void* ptr) {
     uintptr_t addr = reinterpret_cast<uintptr_t>(ptr);
-    return addr >= 0x00400000 && addr < 0x7FFF0000 && (addr & 0x3) == 0;
+    return addr >= 0x00400000 && addr < 0xFFFE0000;
 }
 
 static bool PrefixMatchesWithWildcard(const char* str, const char* prefix) {
