@@ -109,7 +109,11 @@ bool GetDivisionReputationStats(int16_t targetTeamRep, void* pTargetDiv, int& ou
         if (!SafeRead(clubTable + i * 4, pOuterClub) || !pOuterClub) continue;
 
         void* pDiv = GetOuterClubDivision(pOuterClub);
-        if (pDiv == pTargetDiv) {
+        uintptr_t innerComp = 0;
+        if (pDiv) {
+            SafeRead(reinterpret_cast<uintptr_t>(pDiv) + 0xA0, innerComp);
+        }
+        if (pDiv == pTargetDiv || reinterpret_cast<void*>(innerComp) == pTargetDiv) {
             int16_t rep = fpClubGetReputation(pOuterClub);
             divReps.push_back(rep);
             repSum += rep;
@@ -144,64 +148,84 @@ void LogAdjustment(void* pTeam, bool promoted, int16_t teamRep, int avgRep, int 
     }
 }
 
+
 void __fastcall Hook_SetCompExpectation(void* pThis, void* /*edx*/, void* pComp, uint8_t expectation) {
-    uint8_t finalExp = expectation;
+    // 1. Let vanilla run first so FUN_0043bd60 populates pThis + 0x08 (TEAM*) and pThis + 0x04 (COMP*)
+    fpSetCompExpectation(pThis, pComp, expectation);
 
-    if (pThis) {
-        // pThis + 0x08 is TEAM* (First Team), NOT outer CLUB*
-        uintptr_t teamAddr = 0;
-        SafeRead(reinterpret_cast<uintptr_t>(pThis) + 0x08, teamAddr);
+    if (!pThis) return;
 
-        if (teamAddr) {
-            uintptr_t currentDiv = 0;
-            uintptr_t lastDiv = 0;
-            int16_t teamRep = 0;
+    uintptr_t thisAddr = reinterpret_cast<uintptr_t>(pThis);
+    uintptr_t teamAddr = 0;
+    SafeRead(thisAddr + 0x08, teamAddr);
 
-            SafeRead(teamAddr + 0x54, currentDiv);
-            SafeRead(teamAddr + 0x5C, lastDiv);
-            SafeRead(teamAddr + 0x6C, teamRep);
+    // Fallback: if +0x08 isn't TEAM*, check +0x04 or log the struct pointers so we see exact layout
+    if (!teamAddr) {
+        FILE* f = nullptr;
+        if (fopen_s(&f, "fm07_board.log", "a") == 0 && f) {
+            uintptr_t ptr0 = 0, ptr4 = 0;
+            SafeRead(thisAddr + 0x00, ptr0);
+            SafeRead(thisAddr + 0x04, ptr4);
+            fprintf(f, "[DEBUG] pThis=0x%p (+0=0x%p, +4=0x%p, +8=0x%p) pComp=0x%p rawExp=%u\n",
+                    pThis, reinterpret_cast<void*>(ptr0), reinterpret_cast<void*>(ptr4),
+                    reinterpret_cast<void*>(teamAddr), pComp, expectation);
+            fflush(f);
+            fclose(f);
+        }
+        return;
+    }
 
-            if (currentDiv != 0 && (pComp == nullptr || reinterpret_cast<uintptr_t>(pComp) == currentDiv)) {
-                // Check if newly promoted: lastDiv != currentDiv and current division rep > last division rep
-                bool isPromoted = false;
-                if (lastDiv != 0 && lastDiv != currentDiv) {
-                    int16_t curDivRep = 0, lastDivRep = 0;
-                    SafeRead(currentDiv + 0x6C, curDivRep);
-                    SafeRead(lastDiv + 0x6C, lastDivRep);
-                    if (curDivRep > lastDivRep) {
-                        isPromoted = true;
-                    }
-                }
+    uintptr_t currentDiv = 0;
+    uintptr_t lastDiv = 0;
+    int16_t teamRep = 0;
 
-                int rank = 0, totalClubs = 0, avgRep = 0;
-                if (GetDivisionReputationStats(teamRep, reinterpret_cast<void*>(currentDiv), rank, totalClubs, avgRep)) {
-                    double percentile = static_cast<double>(rank + 1) / static_cast<double>(totalClubs);
-                    int repDeficit = avgRep - teamRep;
+    SafeRead(teamAddr + 0x54, currentDiv);
+    SafeRead(teamAddr + 0x5C, lastDiv);
+    SafeRead(teamAddr + 0x6C, teamRep);
 
-                    // Newly promoted teams in the bottom half of division reputation, OR bottom 20% / -900 rep deficit
-                    if ((isPromoted && (percentile >= 0.50 || repDeficit >= 400)) ||
-                        percentile >= 0.80 || repDeficit >= 900) {
-                        if (finalExp == EXP_SAFE_MID_TABLE ||
-                            finalExp == EXP_STAY_CLEAR_RELEG ||
-                            finalExp == EXP_RESPECTABLE_POSITION) {
-                            finalExp = EXP_RELEGATION_BATTLE;
-                            // +0xF8: 0 = "fight bravely against relegation", 1 = "avoid relegation"
-                            uint8_t subFlag = (isPromoted || percentile >= 0.90 || repDeficit >= 1300) ? 0 : 1;
-                            SafeWrite<uint8_t>(reinterpret_cast<uintptr_t>(pThis) + 0xF8, subFlag);
-                            LogAdjustment(reinterpret_cast<void*>(teamAddr), isPromoted, teamRep, avgRep, rank, totalClubs, expectation, finalExp, subFlag);
-                        }
-                    } else if (percentile >= 0.65 || repDeficit >= 500) {
-                        if (finalExp == EXP_SAFE_MID_TABLE || finalExp == EXP_RESPECTABLE_POSITION) {
-                            finalExp = EXP_STAY_CLEAR_RELEG;
-                            LogAdjustment(reinterpret_cast<void*>(teamAddr), isPromoted, teamRep, avgRep, rank, totalClubs, expectation, finalExp, 1);
-                        }
-                    }
-                }
-            }
+    if (currentDiv == 0) return;
+
+    // Only adjust domestic league expectations (where pComp matches currentDiv)
+    if (pComp != nullptr && reinterpret_cast<uintptr_t>(pComp) != currentDiv) return;
+
+    bool isPromoted = false;
+    if (lastDiv != 0 && lastDiv != currentDiv) {
+        int16_t curDivRep = 0, lastDivRep = 0;
+        SafeRead(currentDiv + 0x6C, curDivRep);
+        SafeRead(lastDiv + 0x6C, lastDivRep);
+        if (curDivRep > lastDivRep) {
+            isPromoted = true;
         }
     }
 
-    fpSetCompExpectation(pThis, pComp, finalExp);
+    // Match inner COMP* (outerDiv + 0xA0) or outer REAL_COMP* when scanning g_Database clubs
+    int rank = 0, totalClubs = 0, avgRep = 0;
+    if (!GetDivisionReputationStats(teamRep, reinterpret_cast<void*>(currentDiv), rank, totalClubs, avgRep)) {
+        return;
+    }
+
+    uint8_t finalExp = expectation;
+    double percentile = static_cast<double>(rank + 1) / static_cast<double>(totalClubs);
+    int repDeficit = avgRep - teamRep;
+
+    if ((isPromoted && (percentile >= 0.50 || repDeficit >= 400)) ||
+        percentile >= 0.80 || repDeficit >= 900) {
+        if (finalExp == EXP_SAFE_MID_TABLE ||
+            finalExp == EXP_STAY_CLEAR_RELEG ||
+            finalExp == EXP_RESPECTABLE_POSITION) {
+            finalExp = EXP_RELEGATION_BATTLE;
+            uint8_t subFlag = (isPromoted || percentile >= 0.90 || repDeficit >= 1300) ? 0 : 1;
+            SafeWrite<uint8_t>(thisAddr + 0x134, finalExp);
+            SafeWrite<uint8_t>(thisAddr + 0xF8, subFlag);
+            LogAdjustment(reinterpret_cast<void*>(teamAddr), isPromoted, teamRep, avgRep, rank, totalClubs, expectation, finalExp, subFlag);
+        }
+    } else if (percentile >= 0.65 || repDeficit >= 500) {
+        if (finalExp == EXP_SAFE_MID_TABLE || finalExp == EXP_RESPECTABLE_POSITION) {
+            finalExp = EXP_STAY_CLEAR_RELEG;
+            SafeWrite<uint8_t>(thisAddr + 0x134, finalExp);
+            LogAdjustment(reinterpret_cast<void*>(teamAddr), isPromoted, teamRep, avgRep, rank, totalClubs, expectation, finalExp, 1);
+        }
+    }
 }
 
 } // namespace
