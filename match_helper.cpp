@@ -10,10 +10,9 @@ namespace
     constexpr int SPLIT_VIEW_X = 763;
     constexpr int SPLIT_VIEW_Y = 632;
 
-    typedef void(__thiscall* UpdateMatchLayout_t)(void* thisPtr, char isMatchActive);
-    UpdateMatchLayout_t fpUpdateMatchLayout = nullptr;
-
-    void* g_LastClickedMatchScreen = nullptr;
+    // MATCH_SCREEN constructor @ 0x006DC3C0 (__thiscall)
+    typedef void* (__thiscall* MatchScreenCtor_t)(void* thisPtr, int matchCtx);
+    MatchScreenCtor_t fpMatchScreenCtor = nullptr;
 
     BOOL CALLBACK FindGameWindowProc(HWND hwnd, LPARAM lParam)
     {
@@ -23,7 +22,6 @@ namespace
         {
             RECT rc{};
             GetClientRect(hwnd, &rc);
-            // Ignore tiny hidden/IME helper windows; pick the main game window
             if (rc.right >= 640 && rc.bottom >= 480)
             {
                 *reinterpret_cast<HWND*>(lParam) = hwnd;
@@ -42,8 +40,8 @@ namespace
 
     DWORD WINAPI DelayedClickThread(LPVOID /*lpParam*/)
     {
-        // Wait for the match screen and bottom bar to finish rendering
-        Sleep(600);
+        // Wait for match screen transition and team talk / kickoff bar to render
+        Sleep(1000);
 
         HWND hwnd = GetFMWindow();
         if (hwnd != nullptr)
@@ -51,7 +49,6 @@ namespace
             POINT targetPos{ SPLIT_VIEW_X, SPLIT_VIEW_Y };
             ClientToScreen(hwnd, &targetPos);
 
-            // Move cursor to Split View button and leave it there briefly so you can see where it lands
             SetCursorPos(targetPos.x, targetPos.y);
             Sleep(80);
 
@@ -62,28 +59,26 @@ namespace
         return 0;
     }
 
-    void __fastcall Hooked_UpdateMatchLayout(void* thisPtr, void* /*edx*/, char isMatchActive)
+    void* __fastcall Hooked_MatchScreenCtor(void* thisPtr, void* /*edx*/, int matchCtx)
     {
-        fpUpdateMatchLayout(thisPtr, isMatchActive);
+        void* result = fpMatchScreenCtor(thisPtr, matchCtx);
 
-        // Trigger once per MATCH_SCREEN instance regardless of pre-match (0) or live (1) state
-        if (thisPtr != nullptr && thisPtr != g_LastClickedMatchScreen)
+        HANDLE hThread = CreateThread(nullptr, 0, DelayedClickThread, nullptr, 0, nullptr);
+        if (hThread != nullptr)
         {
-            g_LastClickedMatchScreen = thisPtr;
-            HANDLE hThread = CreateThread(nullptr, 0, DelayedClickThread, nullptr, 0, nullptr);
-            if (hThread != nullptr)
-            {
-                CloseHandle(hThread);
-            }
+            CloseHandle(hThread);
         }
+
+        return result;
     }
 }
 
 void InitMatchHelperHooks()
 {
-    LPVOID pTarget = reinterpret_cast<LPVOID>(0x006DEEF0);
-    if (MH_CreateHook(pTarget, &Hooked_UpdateMatchLayout, reinterpret_cast<LPVOID*>(&fpUpdateMatchLayout)) == MH_OK)
+    LPVOID pTarget = reinterpret_cast<LPVOID>(0x006DC3C0);
+    if (MH_CreateHook(pTarget, &Hooked_MatchScreenCtor, reinterpret_cast<LPVOID*>(&fpMatchScreenCtor)) == MH_OK)
     {
         MH_EnableHook(pTarget);
     }
 }
+
