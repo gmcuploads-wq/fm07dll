@@ -10,7 +10,7 @@ namespace
 {
     // Exact fm.exe-calibrated client coordinates
     constexpr int SPLIT_VIEW_CLIENT_X = 47;
-    constexpr int SPLIT_VIEW_CLIENT_Y = 420;
+    constexpr int SPLIT_VIEW_CLIENT_Y = 300;
 
     constexpr int PLAY_BUTTON_CLIENT_X = 43;
     constexpr int PLAY_BUTTON_CLIENT_Y = 575;
