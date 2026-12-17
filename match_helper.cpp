@@ -1,5 +1,6 @@
 #include "match_helper.h"
 #include <Windows.h>
+#include <atomic>
 #include <cstdint>
 #include "MinHook.h"
 
@@ -7,20 +8,24 @@
 
 namespace
 {
-    // Verified screen coordinates of the Split View button
-    constexpr int SPLIT_VIEW_SCREEN_X = 771;
-    constexpr int SPLIT_VIEW_SCREEN_Y = 632;
+    // Initial verified screen coordinates of the Split View button
+    constexpr int INIT_SPLIT_VIEW_SCREEN_X = 771;
+    constexpr int INIT_SPLIT_VIEW_SCREEN_Y = 632;
 
     // Human MATCH_SCREEN constructor @ 0x006E10B0 (__thiscall, 4 stack args)
     typedef void* (__thiscall* HumanMatchScreenCtor_t)(
         void* thisPtr, uint32_t param2, uint8_t param3, uint8_t param4, int param5);
     HumanMatchScreenCtor_t fpHumanMatchScreenCtor = nullptr;
 
+    std::atomic<bool> g_ClickInProgress{ false };
+    bool  g_HasClientOffset = false;
+    POINT g_SplitViewClientPt{ 0, 0 };
+
     BOOL CALLBACK FindGameWindowProc(HWND hwnd, LPARAM lParam)
     {
         DWORD pid = 0;
         GetWindowThreadProcessId(hwnd, &pid);
-        if (pid == GetCurrentProcessId() && IsWindowVisible(hwnd))
+        if (pid == GetCurrentProcessId() && IsWindowVisible(hwnd) && !IsIconic(hwnd))
         {
             RECT rc{};
             GetClientRect(hwnd, &rc);
@@ -43,20 +48,28 @@ namespace
     DWORD WINAPI DelayedVirtualClickThread(LPVOID /*lpParam*/)
     {
         // Wait for the match screen and bottom bar to render
-        Sleep(1200);
+        Sleep(1000);
 
         HWND hwnd = GetFMWindow();
         if (hwnd != nullptr)
         {
-            POINT clientPt{ SPLIT_VIEW_SCREEN_X, SPLIT_VIEW_SCREEN_Y };
-            ScreenToClient(hwnd, &clientPt);
+            // Capture client-relative coordinates once so moving the window later still works
+            if (!g_HasClientOffset)
+            {
+                POINT pt{ INIT_SPLIT_VIEW_SCREEN_X, INIT_SPLIT_VIEW_SCREEN_Y };
+                ScreenToClient(hwnd, &pt);
+                g_SplitViewClientPt = pt;
+                g_HasClientOffset = true;
+            }
 
-            LPARAM lParam = MAKELPARAM(clientPt.x, clientPt.y);
+            LPARAM lParam = MAKELPARAM(g_SplitViewClientPt.x, g_SplitViewClientPt.y);
             PostMessageA(hwnd, WM_MOUSEMOVE, 0, lParam);
             PostMessageA(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lParam);
             Sleep(40);
             PostMessageA(hwnd, WM_LBUTTONUP, 0, lParam);
         }
+
+        g_ClickInProgress.store(false);
         return 0;
     }
 
@@ -65,10 +78,18 @@ namespace
     {
         void* result = fpHumanMatchScreenCtor(thisPtr, param2, param3, param4, param5);
 
-        HANDLE hThread = CreateThread(nullptr, 0, DelayedVirtualClickThread, nullptr, 0, nullptr);
-        if (hThread != nullptr)
+        bool expected = false;
+        if (g_ClickInProgress.compare_exchange_strong(expected, true))
         {
-            CloseHandle(hThread);
+            HANDLE hThread = CreateThread(nullptr, 0, DelayedVirtualClickThread, nullptr, 0, nullptr);
+            if (hThread != nullptr)
+            {
+                CloseHandle(hThread);
+            }
+            else
+            {
+                g_ClickInProgress.store(false);
+            }
         }
 
         return result;
@@ -83,3 +104,4 @@ void InitMatchHelperHooks()
         MH_EnableHook(pTarget);
     }
 }
+
