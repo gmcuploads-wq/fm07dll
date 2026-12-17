@@ -271,7 +271,29 @@ static const char* kPositiveMediaPrefixes[] = {
     "That was a fantastic team performance and we fully deserved the victory.",
     "It was a hard-fought point and I'm pleased with the character my players showed.",
     "We didn't get the rub of the green today, but I can't fault the effort from my players.",
-    "We played well enough to get something out of the game and we'll take the positives into the next match."
+    "We played well enough to get something out of the game and we'll take the positives into the next match.",
+
+    // 20. Late-Season Title / Promotion Run-In
+    "Every game is like a cup final at this stage of the season and we're ready for it.",
+    "We've worked hard all season to get into this position and we're determined to finish the job.",
+    "The players know what is at stake today and I'm confident they will rise to the occasion.",
+    "There's still a lot of football to be played but we're in a great position and full of belief.",
+
+    // 21. Late-Season Relegation Battle / Survival Fight
+    "We know we're in a battle at the bottom but the players have the character to get us out of it.",
+    "This is a massive game for us and we'll be fighting for every single ball against <%team#1-short>.",
+    "We're not giving up without a fight and I believe we can get the result we need today.",
+    "If we show the same spirit we've shown in training this week, we can beat <%team#1-short>.",
+
+    // 22. Top-of-the-Table Clash ("Six-Pointer")
+    "Games against <%team#1-short> are always tight but we're confident we can come out on top.",
+    "Both teams are in great form so it should be a fantastic game, and I think we can win it.",
+    "Beating <%team#1-short> today would be a massive boost for us and we're going all out for the three points.",
+
+    // 23. Heavy Underdog / Tough Away Fixture
+    "<%team#1-short> are favourites for a reason but we're going there to give them a real game.",
+    "Nobody expects us to get anything today, which takes the pressure off my players.",
+    "We respect <%team#1-short> but we won't be going there just to make up the numbers."
 
 };
 
