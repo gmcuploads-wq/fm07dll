@@ -185,6 +185,22 @@ namespace StartupProfiler {
                     fprintf(g_LogFile, "#%02zu  0x%08X                        : %4u samples (%5.1f%%)\n", i + 1, sorted[i].first, sorted[i].second, pct);
                 }
             }
+                        // Add inside Shutdown() right before fclose(g_LogFile):
+            auto DumpCodeBytes = [&](const char* label, uintptr_t startAddr, size_t len) {
+                fprintf(g_LogFile, "\n=== Code Dump: %s (0x%08X) ===\n", label, startAddr);
+                const uint8_t* p = reinterpret_cast<const uint8_t*>(startAddr);
+                for (size_t i = 0; i < len; i += 16) {
+                    fprintf(g_LogFile, "0x%08X: ", startAddr + i);
+                    for (size_t j = 0; j < 16 && (i + j) < len; ++j) {
+                        fprintf(g_LogFile, "%02X ", p[i + j]);
+                    }
+                    fprintf(g_LogFile, "\n");
+                }
+            };
+            
+            DumpCodeBytes("Hotspot #1/#2 (0x00DF7A80)", 0x00DF7A80, 192);
+            DumpCodeBytes("Hotspot #4/#5 (0x00E0C680)", 0x00E0C680, 512);
+
             fclose(g_LogFile);
             g_LogFile = nullptr;
         }
