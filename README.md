@@ -1,6 +1,6 @@
 # FM 2007 Engine Overhaul (`dsound.dll` Proxy)
 
-A lightweight 32-bit (`x86`) `dsound.dll` proxy plugin for **Football Manager 2007** (`fm.exe`, base `0x00400000`) built with **MinHook** and **Zstandard (`zstd`)**. Designed to modernize save/load performance and add dynamic long-term world progression without altering `.fm` save-file compatibility.
+A lightweight 32-bit (`x86`) `dsound.dll` proxy plugin for **Football Manager 2007** (`fm.exe`, base `0x00400000`) built with **MinHook** and **Zstandard (`zstd`)**. Designed to modernize save/load performance, add dynamic long-term world progression, and improve journalist media interaction quality-of-life without altering `.fm` save-file compatibility.
 
 ---
 
@@ -25,6 +25,10 @@ A lightweight 32-bit (`x86`) `dsound.dll` proxy plugin for **Football Manager 20
 * **Inflation-Proof Long-Term Saves:** Hooks `FINANCE_MANAGER::ProcessScheduledPayment` (`FUN_0076ad70`, `__thiscall`) and scales pure TV, prize money, and sponsor payouts by `(current_league_rep / baseline_league_rep)^2` (clamped between `0.50x` and `4.00x`).
 * **AI & Human Parity:** Applies equally to both AI and human-managed clubs (`paymentPtr + 0x18`) while filtering out transfer installments and player clauses (`flags 0x0C, 0x0D, 0x0E, 0x20, 0x30`).
 
+### 5. Journalist Media Helper & Mandatory Response Lock (`0x00DD5BB0` & `0x004EF160`)
+* **Positive Rapport Tagging (`[+] `):** Hooks `BuildLocalizedString` (`FUN_00dd5bb0`, `__thiscall`) to match constructive/safe media response templates in `.rdata` (with wildcard `<%person#N`, `<%team#N`, and `<%club#N` token support) and prepends `"[+] "` cleanly via FM 2007's native `SI_StringData::insert` (`0x00DD3DE0`).
+* **Unskippable "Must Respond" Lock:** Hooks `GetHumanManager` (`FUN_004ef160`, `__cdecl`) to scan recent inbox items (`0x00727100` / `0x00727110`) for unanswered media news vtables (`0x010A4554`, `0x012E7B4C`, `0x010A45C4`), promoting `newsItem + 0x20` from optional (`-3`/`-4`) to mandatory (`-2` / `0xFFFE`) and engaging `g_HumanManager + 0x10` until answered—preventing accidental `"declined to comment"` timeouts while leaving genuine contract offers untouched.
+
 ---
 
 ## Verified FM 2007 Memory Map (`0x00400000` Base)
@@ -47,6 +51,12 @@ A lightweight 32-bit (`x86`) `dsound.dll` proxy plugin for **Football Manager 20
 | `REAL_COMP` -> `COMP` | `outerDiv + 0xA0` | `COMP::reputation` at `+0x6C` (`outerDiv + 0x10C`) |
 | `REAL_COMP::division_level` | `outerDiv + 0xE4` | `int8_t` (`1` = top flight) |
 | `NATION::reputation` / `youth_rating` | `+0x0E` / `+0x14` | `int16_t` (`1..10000` and `1..200`) |
+| `BuildLocalizedString` | `0x00DD5BB0` | `FUN_00dd5bb0` (`__thiscall` localized string builder; inner `SI_StringData*` at `+0x08`) |
+| `SI_StringData::insert` | `0x00DD3DE0` | `FUN_00dd3de0` (`__thiscall` inner UTF-16LE buffer prepender) |
+| `GetHumanManager` | `0x004EF160` | `FUN_004ef160` (`__cdecl` returns `g_HumanManager`; `+0x10` = `Must Respond` lock byte) |
+| `INBOX::get_news_count` / `get_news_item` | `0x00727100` / `0x00727110` | `FUN_00727100` / `FUN_00727110` (`__thiscall` inbox accessors) |
+| `NEWS_ITEM::state` / `flags` | `+0x20` / `+0x22` | `int16_t` (`-2` = Must Respond, `-3`/`-4` = Optional, `0..9` = answered) & `uint8_t` flags |
+| Media `NEWS_ITEM` Vtables | `0x010A4554`, `0x012E7B4C`, `0x010A45C4` | Club, pre/post-match, and national team journalist prompt classes |
 
 ---
 
@@ -54,7 +64,7 @@ A lightweight 32-bit (`x86`) `dsound.dll` proxy plugin for **Football Manager 20
 
 1. Build `dsound.dll` as **Win32 (`x86`) Release** linked against **MinHook** and static **libzstd**.
 2. Place `dsound.dll` directly into your **Football Manager 2007** installation directory next to `fm.exe` (it forwards audio calls to `C:\Windows\System32\dsound.dll`).
-3. Launch the game normally—saves created with the DLL active use Zstandard compression automatically, `fm07_reputation.log` updates every June 25, and `fm07_crash.log` records the latest unhandled exception if a crash ever occurs.
+3. Launch the game normally—saves created with the DLL active use Zstandard compression automatically, `fm07_reputation.log` updates every June 25, positive media options are marked with `[+]`, unanswered media questions lock `Continue` as `Must Respond`, and `fm07_crash.log` records the latest unhandled exception if a crash ever occurs.
 
 ---
 
@@ -62,4 +72,4 @@ A lightweight 32-bit (`x86`) `dsound.dll` proxy plugin for **Football Manager 20
 
 > **Project Context:** FM 2007 (`fm.exe`, 32-bit x86, base `0x00400000`) `dsound.dll` proxy mod using MinHook + static Zstd.  
 > **Source:** `https://github.com/gmcuploads-wq/fm07dll`  
-> **Active Hooks:** `0x00E1B030` & `0x00E1B240` (Zstd save compression), `0x0076B520` (June 25 dynamic league reputation, continental surge bonus, nation reputation, and youth rating), and `0x0076AD70` (`__thiscall` dynamic TV/prize money scaling).
+> **Active Hooks:** `0x00E1B030` & `0x00E1B240` (Zstd save compression), `0x0076B520` (June 25 dynamic league reputation, continental surge bonus, nation reputation, and youth rating), `0x0076AD70` (`__thiscall` dynamic TV/prize money scaling), `0x00DD5BB0` (`__thiscall` `[+]` positive media choice tagger via `0x00DD3DE0`), and `0x004EF160` (`__cdecl` mandatory `Must Respond` lock for unanswered media items).
