@@ -204,6 +204,13 @@ static const char* kPositiveMediaPrefixes[] = {
     "It's great to have <%person#1-first> back in contention after so long out.",
     "<%person#1-first> has worked really hard on his fitness and it's a boost to have him back.",
     "Having <%person#1-first> fit again is like signing a new player for us."
+
+    // 12. Good Form Pre-Match ("Attention turns to...")
+    "<%team#1-short> have the ability to cause us problems but we're in good form and I think we can win.",
+    "<%team#2-short> have the ability to cause us problems but we're in good form and I think we can win.",
+    "<%team#1-short> are a good side but we're in good form and I think we can win.",
+    "<%team#2-short> are a good side but we're in good form and I think we can win.",
+
 };
 
 static bool PrefixMatchesWithWildcard(const char* str, const char* prefix) {
