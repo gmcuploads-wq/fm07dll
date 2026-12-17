@@ -25,9 +25,8 @@ namespace {
     std::atomic<uint32_t> g_CreateFileACount{ 0 };
     std::atomic<uint32_t> g_ReadFileCount{ 0 };
     std::atomic<uint64_t> g_ReadFileBytes{ 0 };
-    std::atomic<uint32_t> g_DecompressCalls{ 0 };
 
-    // EIP sampling buckets (grouped to 16-byte alignment to cluster hot loops/functions)
+    // EIP sampling buckets (grouped to 32-byte alignment to cluster hot loops/functions)
     std::unordered_map<uintptr_t, uint32_t> g_EipSamples;
     uint32_t g_TotalSamples = 0;
 
@@ -35,13 +34,11 @@ namespace {
     typedef HANDLE(WINAPI* CreateFileA_t)(LPCSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
     typedef BOOL(WINAPI* ReadFile_t)(HANDLE, LPVOID, DWORD, LPDWORD, LPOVERLAPPED);
     typedef HWND(WINAPI* CreateWindowExA_t)(DWORD, LPCSTR, LPCSTR, DWORD, int, int, int, int, HWND, HMENU, HINSTANCE, LPVOID);
-    typedef int(__thiscall* ReadCompressedStream_t)(void* thisPtr, void* outBuf, int maxLen);
 
     CreateFileW_t fpOriginalCreateFileW = nullptr;
     CreateFileA_t fpOriginalCreateFileA = nullptr;
     ReadFile_t fpOriginalReadFile = nullptr;
     CreateWindowExA_t fpOriginalCreateWindowExA = nullptr;
-    ReadCompressedStream_t fpOriginalReadCompressedStream = nullptr;
 
     double GetElapsedMs() {
         LARGE_INTEGER now;
@@ -114,13 +111,6 @@ namespace {
         return hwnd;
     }
 
-    int __fastcall HookedReadCompressedStream(void* thisPtr, void* /*edx*/, void* outBuf, int maxLen) {
-        if (g_ProfilingActive.load(std::memory_order_relaxed)) {
-            g_DecompressCalls.fetch_add(1, std::memory_order_relaxed);
-        }
-        return fpOriginalReadCompressedStream(thisPtr, outBuf, maxLen);
-    }
-
     DWORD WINAPI SamplerThread(LPVOID) {
         while (g_ProfilingActive.load(std::memory_order_relaxed)) {
             if (g_MainThreadHandle && SuspendThread(g_MainThreadHandle) != (DWORD)-1) {
@@ -128,7 +118,6 @@ namespace {
                 ctx.ContextFlags = CONTEXT_CONTROL;
                 if (GetThreadContext(g_MainThreadHandle, &ctx)) {
                     uintptr_t eip = ctx.Eip;
-                    // Bucket to 32-byte blocks to identify hot functions in fm.exe
                     uintptr_t bucket = (eip >= 0x00400000 && eip <= 0x01900000) ? (eip & ~0x1F) : 0xFFFFFFFF;
                     EnterCriticalSection(&g_LogLock);
                     g_EipSamples[bucket]++;
@@ -143,7 +132,7 @@ namespace {
                 StartupProfiler::Shutdown();
                 break;
             }
-            Sleep(5); // Sample every 5ms
+            Sleep(5);
         }
         return 0;
     }
@@ -166,7 +155,6 @@ namespace StartupProfiler {
         MH_CreateHookApi(L"kernel32.dll", "CreateFileA", &HookedCreateFileA, reinterpret_cast<LPVOID*>(&fpOriginalCreateFileA));
         MH_CreateHookApi(L"kernel32.dll", "ReadFile", &HookedReadFile, reinterpret_cast<LPVOID*>(&fpOriginalReadFile));
         MH_CreateHookApi(L"user32.dll", "CreateWindowExA", &HookedCreateWindowExA, reinterpret_cast<LPVOID*>(&fpOriginalCreateWindowExA));
-        MH_CreateHook(reinterpret_cast<LPVOID>(0x00E1B240), &HookedReadCompressedStream, reinterpret_cast<LPVOID*>(&fpOriginalReadCompressedStream));
 
         MH_EnableHook(MH_ALL_HOOKS);
 
@@ -184,7 +172,6 @@ namespace StartupProfiler {
             fprintf(g_LogFile, "CreateFileA calls : %u\n", g_CreateFileACount.load());
             fprintf(g_LogFile, "ReadFile calls    : %u (%.2f MB total)\n",
                 g_ReadFileCount.load(), g_ReadFileBytes.load() / (1024.0 * 1024.0));
-            fprintf(g_LogFile, "Decompress calls  : %u (0x00E1B240)\n", g_DecompressCalls.load());
 
             fprintf(g_LogFile, "\n=== Top Hotspots (EIP 32-byte buckets, %u total samples) ===\n", g_TotalSamples);
             std::vector<std::pair<uintptr_t, uint32_t>> sorted(g_EipSamples.begin(), g_EipSamples.end());
