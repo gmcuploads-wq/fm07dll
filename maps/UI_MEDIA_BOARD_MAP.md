@@ -1,5 +1,7 @@
 # UI, Media Interaction & Board Expectations Memory Map
 
+Image Base `0x00400000`
+
 ---
 
 ## 1. Media Interaction & Inbox Locking (`media_helper.cpp`)
