@@ -10,9 +10,10 @@ struct FM07Config {
     bool DynamicTVMoney        = true;
 
     // [Helpers]
-    bool MediaHelper           = true;
-    bool AutoSplitViewPlay     = true;
-    bool PromotedBoardFix      = true;
+    bool MediaHelper          = true;
+    bool AutoSplitViewPlay    = true;
+    bool PromotedBoardFix     = true;
+    bool ShowCAAndPAInProfile = true;
 
     // [MatchAI]
     bool SmartSubstitutions    = true;
