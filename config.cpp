@@ -27,11 +27,11 @@ static void WriteDefaultIniIfMissing(const std::string& iniPath) {
 
     fprintf(f,
         "[MatchAI]\n"
-        "; Triggers earlier AI substitutions when player condition drops below threshold (1 = on, 0 = off)\n"
+        "; Allows AI managers to react earlier when outfield players become heavily fatigued (1 = on, 0 = off)\n"
         "SmartSubstitutions=1\n"
-        "; Adjusts late-game AI mentality when chasing a 1-goal deficit or protecting a late lead\n"
+        "; Applies personality-preserving late-game tactical nudges when chasing or protecting a 1-goal margin\n"
         "AdaptiveAIMentality=1\n"
-        "; Improves cross zone targeting toward unmarked aerial threats\n"
+        "; Redirects open-play crosses toward stronger aerial threats in the box\n"
         "BetterCrossTargeting=1\n"
         "; Encourages players at tight byline angles to square/cut back for open teammates instead of shooting\n"
         "SquarePassPriority=1\n"
