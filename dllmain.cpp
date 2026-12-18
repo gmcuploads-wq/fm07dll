@@ -19,6 +19,7 @@
 #include "board_helper.h"
 #include "startup_profiler.h"
 #include "match_ai.h"
+#include "config.h"
 
 // ============================================================================
 // FM 2007 Address Table (Base address 0x00400000)
@@ -853,6 +854,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
             InitMediaHelperHooks();
             InitMatchHelperHooks();
             InitBoardHelperHooks();
+            LoadFM07Config();
             MatchAI::InstallHooks();
             MH_EnableHook(MH_ALL_HOOKS);
         }
