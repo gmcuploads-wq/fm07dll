@@ -259,6 +259,33 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
     return foundPass;
 }
 
+// Verified entry point in fm.exe (Image Base 0x00400000):
+constexpr uintptr_t ADDR_CONSTRUCT_NON_PLAYER = 0x00823990; // FUN_00823990
+
+using ConstructNonPlayer_t = void*(__fastcall*)(void* nonPlayer);
+static ConstructNonPlayer_t Original_ConstructNonPlayer = nullptr;
+
+static uint32_t s_RegenSeed = 0x5F3759DF;
+
+static inline uint8_t NextStaffAttr() {
+    s_RegenSeed ^= s_RegenSeed << 13;
+    s_RegenSeed ^= s_RegenSeed >> 17;
+    s_RegenSeed ^= s_RegenSeed << 5;
+    // Generates a realistic secondary baseline in [6..13] instead of 0
+    return (uint8_t)(6 + (s_RegenSeed % 8));
+}
+
+static void* __fastcall Hooked_ConstructNonPlayer(void* nonPlayer) {
+    void* res = Original_ConstructNonPlayer(nonPlayer);
+    if (g_Config.RegenStaffAttributes && res) {
+        uintptr_t np = (uintptr_t)res;
+        for (int offset = 0x1C; offset <= 0x23; ++offset) {
+            *(uint8_t*)(np + offset) = NextStaffAttr();
+        }
+    }
+    return res;
+}
+
 // ----------------------------------------------------------------------------
 // Hook Registration
 // ----------------------------------------------------------------------------
@@ -277,6 +304,11 @@ void InstallHooks() {
         (LPVOID)ADDR_EVAL_PASS_OPTIONS,
         (LPVOID)&Hooked_EvalPassOptions,
         (LPVOID*)&Original_EvalPassOptions
+    ); 
+    MH_CreateHook(
+        (LPVOID)ADDR_CONSTRUCT_NON_PLAYER,
+        (LPVOID)&Hooked_ConstructNonPlayer,
+        (LPVOID*)&Original_ConstructNonPlayer
     );
 }
 
@@ -284,6 +316,7 @@ void RemoveHooks() {
     MH_RemoveHook((LPVOID)ADDR_UPDATE_TACTICS);
     MH_RemoveHook((LPVOID)ADDR_EVAL_SUBS);
     MH_RemoveHook((LPVOID)ADDR_EVAL_PASS_OPTIONS);
+    MH_RemoveHook((LPVOID)ADDR_CONSTRUCT_NON_PLAYER);
 }
 
 } // namespace MatchAI
