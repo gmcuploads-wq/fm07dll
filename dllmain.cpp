@@ -19,6 +19,7 @@
 #include "board_helper.h"
 #include "startup_profiler.h"
 #include "match_ai.h"
+#include "ui_helper.h"
 #include "config.h"
 
 // ============================================================================
@@ -862,15 +863,17 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
                 );
             }
 
-            if (g_Config.MediaHelper)       InitMediaHelperHooks();
-            if (g_Config.AutoSplitViewPlay) InitMatchHelperHooks();
-            if (g_Config.PromotedBoardFix)  InitBoardHelperHooks();
+            if (g_Config.MediaHelper)          InitMediaHelperHooks();
+            if (g_Config.AutoSplitViewPlay)    InitMatchHelperHooks();
+            if (g_Config.PromotedBoardFix)     InitBoardHelperHooks();
+            if (g_Config.ShowCAAndPAInProfile) InitUIHelperHooks();
 
             MatchAI::InstallHooks();
             MH_EnableHook(MH_ALL_HOOKS);
         }
     } else if (reason == DLL_PROCESS_DETACH) {
         MH_DisableHook(MH_ALL_HOOKS);
+        RemoveUIHelperHooks();
         MatchAI::RemoveHooks();
         StartupProfiler::Shutdown();
         MH_Uninitialize();
