@@ -317,18 +317,21 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
         }
     }
 
-    // D. BetterCrossTargeting (actionId 0x69 = open-play cross)
+  // D. BetterCrossTargeting (actionId 0x69 = open-play cross)
     if (g_Config.BetterCrossTargeting && actionId == 0x69) {
-        int matchTeamPtr = *(int*)(p + 0x70);
-        if (matchTeamPtr) {
+        int clubPtr = *(int*)(p + 0x68);
+        if (clubPtr) {
             int currentAerial = GetAerialScore((uintptr_t)targetPlayer);
-            int* teamPlayers = (int*)((uintptr_t)matchTeamPtr + 0x5DC);
+            int8_t squadCount = *(int8_t*)((uintptr_t)clubPtr + 0x701);
+            int* squadPlayers = (int*)((uintptr_t)clubPtr + 0x53C);
 
-            for (int i = 0; i < 11; ++i) {
-                int tm = teamPlayers[i];
+            for (int i = 0; i < squadCount && i < 18; ++i) {
+                int tm = squadPlayers[i];
                 if (!tm || (uintptr_t)tm == p || tm == targetPlayer) continue;
                 uintptr_t tmAddr = (uintptr_t)tm;
-                if (((*(uint8_t*)(tmAddr + 0x982)) & 1) != 0) continue;
+                if (*(int8_t*)(tmAddr + 0xAD4) != 1) continue;          // must be on pitch
+                if (((*(uint8_t*)(tmAddr + 0x982)) & 1) != 0) continue; // not sent off
+                if (*(int8_t*)(tmAddr + 0xADD) != 0) continue;          // not GK
 
                 int tx = *(int*)(tmAddr + 0x44);
                 int ty = *(int*)(tmAddr + 0x48);
