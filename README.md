@@ -1,6 +1,6 @@
 # FM 2007 Engine Overhaul (`dsound.dll` Proxy)
 
-A 32-bit (`x86`) `dsound.dll` proxy plugin for **Football Manager 2007** (`fm.exe`, base `0x00400000`) built with **MinHook** and static **Zstandard (`zstd`)**. It modernizes save/load speed, adds dynamic world progression, refines match tactical AI and newgen generation, and improves journalist and boardroom quality-of-life while keeping `.fm` saves compatible.
+A 32-bit (`x86`) `dsound.dll` proxy plugin for **Football Manager 2007** (`fmpatched.exe`, base `0x00400000`) built with **MinHook** and static **Zstandard (`zstd`)**. It modernizes save/load speed, adds dynamic world progression, refines match tactical AI and newgen generation, and improves journalist and boardroom quality-of-life while keeping `.fm` saves compatible.
 
 ---
 
@@ -24,7 +24,7 @@ A 32-bit (`x86`) `dsound.dll` proxy plugin for **Football Manager 2007** (`fm.ex
 
 ## Configuration (`fm07_fixes.ini`)
 
-Generated automatically next to `fm.exe` on first launch:
+Generated automatically next to `fmpatched.exe` on first launch:
 
 ```ini
 [System]
@@ -83,5 +83,5 @@ All verified `fmpatched.exe` (`v7.0.2` based) function addresses, vtables, and s
 
 ### Quick Start
 1. Build **Win32 (`x86`) Release** (or download the `dsound.dll` artifact from GitHub Actions).
-2. Copy `dsound.dll` into your **Football Manager 2007** directory alongside `fm.exe` (proxies audio to `C:\Windows\System32\dsound.dll`).
+2. Copy `dsound.dll` into your **Football Manager 2007** directory alongside `fmpatched.exe` (proxies audio to `C:\Windows\System32\dsound.dll`).
 3. Launch the game; `fm07_fixes.ini` will be created on first run.
