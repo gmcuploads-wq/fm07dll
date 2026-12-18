@@ -7,12 +7,22 @@
 
 namespace {
 
-constexpr uintptr_t ADDR_PLAYER_GET_PROPERTY = 0x009C5BF0; // __thiscall, 2 stack args (RET 8)
-constexpr uintptr_t ADDR_STR_HEIGHT_CM       = 0x012BDBBC; // "<%number#1> cm[COMMENT..."
-constexpr uintptr_t ADDR_STR_WEIGHT_KG       = 0x012C3FE4; // "<%number#1> kg[COMMENT..."
+constexpr uintptr_t ADDR_ACTUAL_PLAYER_GET_PROP = 0x009D4BB0; // __thiscall, 2 stack args (RET 8)
+constexpr uintptr_t ADDR_VARIANT_SET_INT16      = 0x00DF43B0; // __thiscall, 1 stack arg (RET 4)
+constexpr uintptr_t ADDR_VARIANT_ASSIGN         = 0x00DF1C80; // __thiscall, 1 stack arg (RET 4)
+constexpr uintptr_t ADDR_VARIANT_DTOR           = 0x00DF1C70; // __thiscall, 0 stack args (RET)
+constexpr uintptr_t ADDR_STR_HEIGHT_CM          = 0x012BDBBC; // "<%number#1> cm[COMMENT..."
+constexpr uintptr_t ADDR_STR_WEIGHT_KG          = 0x012C3FE4; // "<%number#1> kg[COMMENT..."
 
-using PlayerGetProperty_t = bool(__thiscall*)(int* playerPropObj, uint32_t fourCC, void* outVariant);
-PlayerGetProperty_t Original_PlayerGetProperty = nullptr;
+using ActualPlayerGetProp_t = bool(__thiscall*)(int* propObj, uint32_t fourCC, void* outVariant);
+using VariantSetInt16_t     = void(__thiscall*)(void* variant, int value);
+using VariantAssign_t       = void(__thiscall*)(void* dstVariant, const void* srcVariant);
+using VariantDtor_t         = void(__thiscall*)(void* variant);
+
+ActualPlayerGetProp_t Original_ActualPlayerGetProp = nullptr;
+const VariantSetInt16_t VariantSetInt16 = reinterpret_cast<VariantSetInt16_t>(ADDR_VARIANT_SET_INT16);
+const VariantAssign_t   VariantAssign   = reinterpret_cast<VariantAssign_t>(ADDR_VARIANT_ASSIGN);
+const VariantDtor_t     VariantDtor     = reinterpret_cast<VariantDtor_t>(ADDR_VARIANT_DTOR);
 
 void StripHeightAndWeightUnitStrings() {
     auto patchString = [](uintptr_t addr, const char* replacement) {
@@ -28,27 +38,25 @@ void StripHeightAndWeightUnitStrings() {
     patchString(ADDR_STR_WEIGHT_KG, "<%number#1>[COMMENT - weight of a player in kgs]");
 }
 
-bool __fastcall Hooked_PlayerGetProperty(int* playerPropObj, void* /*edx*/, uint32_t fourCC, void* outVariant) {
-    bool ok = Original_PlayerGetProperty(playerPropObj, fourCC, outVariant);
-
-    if (ok && fourCC == 0x50686569 && playerPropObj && outVariant) {
-        // playerPropObj - 1 is PERSON*; vtable[0x14 / 4](fourCC) returns ACTUAL_PLAYER*
-        int* personObj = playerPropObj - 1;
-        uintptr_t vtable = static_cast<uintptr_t>(static_cast<uint32_t>(*personObj));
+bool __fastcall Hooked_ActualPlayerGetProp(int* propObj, void* /*edx*/, uint32_t fourCC, void* outVariant) {
+    if (fourCC == 0x50686569 && propObj && outVariant) {
+        // Mirrors LAB_009d9f76 ('Pwei' -> PA): [ESI - 0x10] is ACTUAL_PLAYER*
+        uintptr_t actualPlayer = reinterpret_cast<uintptr_t>(propObj) - 0x10;
+        uintptr_t vtable = *reinterpret_cast<uintptr_t*>(actualPlayer);
         if (vtable > 0x00400000 && vtable < 0x01600000) {
-            using GetChildPropObj_t = uintptr_t(__thiscall*)(void*, uint32_t);
-            GetChildPropObj_t getChild = reinterpret_cast<GetChildPropObj_t>(*reinterpret_cast<uintptr_t*>(vtable + 0x14));
-            uintptr_t actualPlayer = getChild(personObj, fourCC);
-            if (actualPlayer > 0x00400000) {
-                int16_t ca = *reinterpret_cast<int16_t*>(actualPlayer + 0x14);
-                if (ca > 0 && ca <= 200) {
-                    *reinterpret_cast<int32_t*>(reinterpret_cast<uintptr_t>(outVariant) + 4) = static_cast<int32_t>(ca);
-                }
-            }
+            // Read Current Ability (CA) directly from ACTUAL_PLAYER + 0x14
+            int16_t ca = *reinterpret_cast<int16_t*>(actualPlayer + 0x14);
+            if (ca < 0) ca = 0;
+
+            uint8_t tempVariant[16] = { 0 };
+            VariantSetInt16(tempVariant, static_cast<int>(ca));
+            VariantAssign(outVariant, tempVariant);
+            VariantDtor(tempVariant);
+            return true;
         }
     }
 
-    return ok;
+    return Original_ActualPlayerGetProp(propObj, fourCC, outVariant);
 }
 
 } // namespace
@@ -60,15 +68,15 @@ void InitUIHelperHooks() {
 
     StripHeightAndWeightUnitStrings();
     MH_CreateHook(
-        reinterpret_cast<LPVOID>(ADDR_PLAYER_GET_PROPERTY),
-        reinterpret_cast<LPVOID>(&Hooked_PlayerGetProperty),
-        reinterpret_cast<LPVOID*>(&Original_PlayerGetProperty)
+        reinterpret_cast<LPVOID>(ADDR_ACTUAL_PLAYER_GET_PROP),
+        reinterpret_cast<LPVOID>(&Hooked_ActualPlayerGetProp),
+        reinterpret_cast<LPVOID*>(&Original_ActualPlayerGetProp)
     );
 }
 
 void RemoveUIHelperHooks() {
-    if (Original_PlayerGetProperty) {
-        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_PLAYER_GET_PROPERTY));
-        Original_PlayerGetProperty = nullptr;
+    if (Original_ActualPlayerGetProp) {
+        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_ACTUAL_PLAYER_GET_PROP));
+        Original_ActualPlayerGetProp = nullptr;
     }
 }
