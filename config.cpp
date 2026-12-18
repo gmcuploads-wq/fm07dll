@@ -35,6 +35,10 @@ static void WriteDefaultIniIfMissing(const std::string& iniPath) {
         "BetterCrossTargeting=1\n"
         "; Encourages players at tight byline angles to square/cut back for open teammates instead of shooting\n"
         "SquarePassPriority=1\n"
+        "; Discourages low-Long-Shots players from blasting speculative shots outside the box when a progressive pass is open\n"
+        "LongShotDiscipline=1\n"
+        "; Rewards high-Creativity/Passing playmakers for attempting open-play through-balls\n"
+        "ThroughBallVision=1\n"
     );
 
     fclose(f);
@@ -49,5 +53,6 @@ void LoadFM07Config() {
     g_Config.AdaptiveAIMentality  = GetPrivateProfileIntA("MatchAI", "AdaptiveAIMentality",  1, p) != 0;
     g_Config.BetterCrossTargeting = GetPrivateProfileIntA("MatchAI", "BetterCrossTargeting", 1, p) != 0;
     g_Config.SquarePassPriority   = GetPrivateProfileIntA("MatchAI", "SquarePassPriority",   1, p) != 0;
+    g_Config.LongShotDiscipline   = GetPrivateProfileIntA("MatchAI", "LongShotDiscipline",   1, p) != 0;
+    g_Config.ThroughBallVision    = GetPrivateProfileIntA("MatchAI", "ThroughBallVision",    1, p) != 0;
 }
-
