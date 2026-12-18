@@ -1,6 +1,6 @@
 # FM 2007 Engine Overhaul (`dsound.dll` Proxy)
 
-A lightweight 32-bit (`x86`) `dsound.dll` proxy plugin for **Football Manager 2007** (`fm.exe`, base `0x00400000`) built with **MinHook** and **Zstandard (`zstd`)**. Designed to modernize save/load performance, add dynamic long-term world progression, and improve journalist media interaction quality-of-life without altering `.fm` save-file compatibility.
+A lightweight 32-bit (`x86`) `dsound.dll` proxy plugin for **Football Manager 2007** (`fm.exe`, base `0x00400000`) built with **MinHook** and **Zstandard (`zstd`)**. Designed to modernize save/load performance, add dynamic long-term world progression, refine match engine tactical AI, fix regen staff attribute generation, and improve journalist media interaction quality-of-life without altering `.fm` save-file compatibility.
 
 ---
 
@@ -26,19 +26,34 @@ A lightweight 32-bit (`x86`) `dsound.dll` proxy plugin for **Football Manager 20
 * **AI & Human Parity:** Applies equally to both AI and human-managed clubs (`paymentPtr + 0x18`) while filtering out transfer installments and player clauses (`flags 0x0C, 0x0D, 0x0E, 0x20, 0x30`).
 
 ### 5. Journalist Media Helper & Mandatory Response Lock (`0x00DD5BB0` & `0x004EF160`)
-* **Positive Rapport Tagging (`[+] `):** Hooks `BuildLocalizedString` (`FUN_00dd5bb0`, `__thiscall`) to match constructive/safe media response templates in `.rdata` (with wildcard `<%person#N`, `<%team#N`, and `<%club#N` token support) and prepends `"[+] "` cleanly via FM 2007's native `SI_StringData::insert` (`0x00DD3DE0`).
-* **Unskippable "Must Respond" Lock:** Hooks `GetHumanManager` (`FUN_004ef160`, `__cdecl`) to scan recent inbox items (`0x00727100` / `0x00727110`) for unanswered media news vtables (`0x010A4554`, `0x012E7B4C`, `0x010A45C4`), promoting `newsItem + 0x20` from optional (`-3`/`-4`) to mandatory (`-2` / `0xFFFE`) and engaging `g_HumanManager + 0x10` until answered—preventing accidental `"declined to comment"` timeouts while leaving genuine contract offers untouched.
+* **Positive Rapport Tagging (`[+] `):** Hooks `BuildLocalizedString` (`FUN_00dd5bb0`, `__thiscall`) to match constructive/safe media response templates in `.rdata` (with wildcard `= 42`) for attempting validated killer through-balls (`actionId 0x72`) in open play.
+* **Regen Staff Secondary Attributes (`RegenStaffAttributes`):** Hooks `ACTUAL_NON_PLAYER` construction (`0x00823990`, `__fastcall`) so newly generated regen staff initialize secondary coaching and physiotherapy attributes (`+0x1C`–`+0x23`) to realistic baselines (`6..13`) instead of `0` (`1` in-game) while preserving primary specialty `20`s.
 
-### 6. Automatic Match Split View & Auto-Kickoff (`0x006E10B0`)
+---
 
-- **Default Split View Layout:** Hooks the human `MATCH_SCREEN` constructor (`FUN_006e10b0`, `__thiscall`, 4 stack args) and sends a zero-cursor background click (`WM_LBUTTONDOWN` / `WM_LBUTTONUP`) to FM 2007's client window (`(47, 420)`) on match load so matches open directly in Split View instead of Overview.
-- **One-Shot Auto-Play:** Follows the Split View switch with a single click on the Play button (`(43, 575)`) to start play automatically.
-- **Once-Per-Match-Day Lock:** Tracks `(g_CurrentYear << 16) | g_DayOfYear` (`0x0183FFDA` / `0x0183FFD8`) so returning to the match screen from Tactics, Team Talk, or Ratings during the same match never re-triggers the clicks.
+## Configuration (`fm07_fixes.ini`)
 
-### 7. Realistic Newly Promoted Board Expectations (`0x00440000`)
-* **Promotion-Aware Target Scaling:** Hooks `CLUB_CONFIDENCE::calc_season_expectations` (`FUN_00440000`, `__thiscall`) to detect newly promoted clubs (`TEAM::last_division` at `+0x5C` vs. `TEAM::current_division` at `+0x54` where the new division has higher reputation at `+0x6C`).
-* **Prevents Unrealistic Mid-Table Demands:** Downgrades unrealistic *Safe Mid-Table* (`7`), *Stay Clear of Relegation* (`6`), or *Respectable Position* (`4`) goals on `CLUB_CONFIDENCE + 0x2C` to *Relegation Battle* (`5`) so promoted teams are judged on survival rather than immediate mid-table finishes.
-* **Clean Diagnostics:** Logs every promoted club evaluation and adjusted expectation to `fm07_board.log` in the `fm.exe` folder (reset cleanly on game startup).
+On first launch, `dsound.dll` automatically generates `fm07_fixes.ini` next to `fm.exe` so each Match AI and bug-fix feature can be toggled individually without recompiling:
+
+```ini
+[MatchAI]
+; Allows AI managers to react earlier when outfield players become heavily fatigued (1 = on, 0 = off)
+SmartSubstitutions=1
+; Applies personality-preserving late-game tactical nudges when chasing or protecting a 1-goal margin
+AdaptiveAIMentality=1
+; Redirects open-play crosses toward stronger aerial threats in the box
+BetterCrossTargeting=1
+; Encourages players at tight byline angles to square/cut back for open teammates instead of shooting
+SquarePassPriority=1
+; Discourages low-Long-Shots players from blasting speculative shots outside the box when a progressive pass is open
+LongShotDiscipline=1
+; Rewards high-Creativity/Passing playmakers for attempting open-play through-balls
+ThroughBallVision=1
+
+[BugFixes]
+; Prevents newly generated regen staff from spawning with 0/1 in secondary coaching and physio attributes
+RegenStaffAttributes=1
+```
 
 ---
 
@@ -73,28 +88,35 @@ A lightweight 32-bit (`x86`) `dsound.dll` proxy plugin for **Football Manager 20
 | `CLUB_CONFIDENCE::calc_season_expectations` | `0x00440000` | `FUN_00440000` (`__thiscall` annual expectation generator; `+0x1C` = `TEAM*`, `+0x2C` = `0..11` enum, `+0x4A`/`+0x59` = predicted finish) |
 | `TEAM::current_division` / `last_division` | `+0x54` / `+0x5C` | `REAL_COMP*` / `COMP*` pointers on First Team struct (`+0x6C` = `int16_t` reputation) |
 | `CLUB_CONFIDENCE::relegation_subflag` | `+0xF8` | `uint8_t` (`1` = avoid relegation, `0` = fight bravely against relegation) |
+| `MATCH_TEAM::update_tactical_instructions` | `0x00A71F70` | `FUN_00a71f70` (`__fastcall` live AI mentality `+0x986`/`+0xEB7`, tempo `+0x989`/`+0xEB8`, pressing `+0x98C`/`+0xEB6`) |
+| `AI_MANAGER::evaluate_substitutions` | `0x00A83FB0` | `FUN_00a83fb0` (`__thiscall` AI substitution evaluator; `+0xF8C` = subs left, `+0xA08` = cooldown clock) |
+| `MATCH_PLAYER::evaluate_pass_options` | `0x00AB60D0` | `FUN_00ab60d0` (`__thiscall` open-play pass/cross/through-ball scorer; `outBestPass[0x0C]` = score, `outBestPass[0x0E]` = target) |
+| `ACTUAL_NON_PLAYER::ctor` | `0x00823990` | `FUN_00823990` (`__fastcall` regen staff constructor; coaching/physio attributes at `+0x1C..+0x23`) |
 
 ---
 
 ## Project Structure
 
 * `dllmain.cpp` — `dsound.dll` export forwarding, unhandled exception crash logger (`fm07_crash.log`), MinHook initialization, Zstandard save compression hooks, dynamic reputation/youth rating rollover, and TV/prize scaling hooks.
+* `config.h` / `config.cpp` — Runtime INI configuration loader (`fm07_fixes.ini`) with automatic default file generation.
+* `match_ai.h` / `match_ai.cpp` — Match engine AI hooks (`0x00A71F70`, `0x00A83FB0`, `0x00AB60D0`) and regen staff attribute initialization (`0x00823990`).
 * `media_helper.h` / `media_helper.cpp` — Positive media response template matching (`[+] ` prefix injection via `0x00DD5BB0` / `0x00DD3DE0`) and unanswered journalist prompt `Must Respond` lock (`0x004EF160`).
-- `match_helper.h` / `match_helper.cpp` — Human `MATCH_SCREEN` constructor hook (`0x006E10B0`) that triggers Split View (`(47, 420)`) and Play (`(43, 575)`) once per match day via window-relative client messages without moving the mouse cursor.
+* `match_helper.h` / `match_helper.cpp` — Human `MATCH_SCREEN` constructor hook (`0x006E10B0`) that triggers Split View (`(47, 420)`) and Play (`(43, 575)`) once per match day via window-relative client messages without moving the mouse cursor.
 * `board_helper.h` / `board_helper.cpp` — Newly promoted club detection and season board expectation balancer (`0x00440000`) with startup-reset diagnostics (`fm07_board.log`).
+* `startup_profiler.h` / `startup_profiler.cpp` — Startup profiling and initialization diagnostics.
 
 ---
 
 ## Installation & Usage
 
-1. Build `dsound.dll` as **Win32 (`x86`) Release** linked against **MinHook** and static **libzstd**.
+1. Build `dsound.dll` as **Win32 (`x86`) Release** linked against **MinHook** and static **libzstd** (or download the artifact from GitHub Actions).
 2. Place `dsound.dll` directly into your **Football Manager 2007** installation directory next to `fm.exe` (it forwards audio calls to `C:\Windows\System32\dsound.dll`).
-3. Launch the game normally—saves created with the DLL active use Zstandard compression automatically, `fm07_reputation.log` updates every June 25, positive media options are marked with `[+]`, unanswered media questions lock `Continue` as `Must Respond`, and `fm07_crash.log` records the latest unhandled exception if a crash ever occurs.
+3. Launch the game normally—`fm07_fixes.ini` generates automatically on first run, saves created with the DLL active use Zstandard compression automatically, `fm07_reputation.log` updates every June 25, positive media options are marked with `[+]`, unanswered media questions lock `Continue` as `Must Respond`, and `fm07_crash.log` records the latest unhandled exception if a crash ever occurs.
 
 ---
 
 ## AI Context Prompt (For Future Development)
 
 > **Project Context:** FM 2007 (`fm.exe`, 32-bit x86, base `0x00400000`) `dsound.dll` proxy mod using MinHook + static Zstd.  
-> **Source:** `https://github.com/gmcuploads-wq/fm07dll`  
-> **Active Hooks:** `0x00E1B030` & `0x00E1B240` (Zstd save compression), `0x0076B520` (June 25 dynamic league reputation, continental surge bonus, nation reputation, and youth rating), `0x0076AD70` (`__thiscall` dynamic TV/prize money scaling), `0x00DD5BB0` (`__thiscall` `[+]` positive media choice tagger via `0x00DD3DE0`), `0x004EF160` (`__cdecl` mandatory `Must Respond` lock for unanswered media items), `0x006E10B0` (`__thiscall` once-per-match-day Split View + Play automation in `match_helper.cpp`), and `0x00440000` (`__thiscall` realistic board expectations for newly promoted clubs in `board_helper.cpp`).
+> **Source:** `https://github.com`  
+> **Active Hooks:** `0x00E1B030` & `0x00E1B240` (Zstd save compression), `0x0076B520` (June 25 dynamic league reputation, continental surge bonus, nation reputation, and youth rating), `0x0076AD70` (`__thiscall` dynamic TV/prize money scaling), `0x00DD5BB0` (`__thiscall` `[+]` positive media choice tagger via `0x00DD3DE0`), `0x004EF160` (`__cdecl` mandatory `Must Respond` lock for unanswered media items), `0x006E10B0` (`__thiscall` once-per-match-day Split View + Play automation in `match_helper.cpp`), `0x00440000` (`__thiscall` realistic board expectations for newly promoted clubs in `board_helper.cpp`), `0x00A71F70` (`__fastcall` personality-preserving late-game AI mentality/tempo/pressing), `0x00A83FB0` (`__thiscall` fatigue-aware AI substitution cooldown), `0x00AB60D0` (`__thiscall` open-play cutback priority, aerial cross targeting, long-shot discipline, and through-ball vision), and `0x00823990` (`__fastcall` regen staff secondary attribute baseline in `match_ai.cpp`, toggled via `fm07_fixes.ini` in `config.cpp`).
