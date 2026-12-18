@@ -8,21 +8,21 @@
 namespace {
 
 constexpr uintptr_t ADDR_ACTUAL_PLAYER_GET_PROP = 0x009D4BB0; // Squad View & tables (__thiscall, RET 8)
-constexpr uintptr_t ADDR_PERSONAL_PANEL_BUILD   = 0x00540B60; // Player Personal Screen (__fastcall, 0 stack args)
+constexpr uintptr_t ADDR_INFO_PANEL_BUILD       = 0x00544D70; // Player Personal / Info Screen (__fastcall, 0 stack args)
 constexpr uintptr_t ADDR_VARIANT_SET_INT16      = 0x00DF43B0; // __thiscall, 1 stack arg (RET 4)
 constexpr uintptr_t ADDR_VARIANT_ASSIGN         = 0x00DF1C80; // __thiscall, 1 stack arg (RET 4)
 constexpr uintptr_t ADDR_VARIANT_DTOR           = 0x00DF1C70; // __thiscall, 0 stack args (RET)
 constexpr uintptr_t ADDR_STR_HEIGHT_CM          = 0x012BDBBC; // "<%number#1> cm[COMMENT..."
 constexpr uintptr_t ADDR_STR_WEIGHT_KG          = 0x012C3FE4; // "<%number#1> kg[COMMENT..."
 
-using GetProperty_t         = bool(__thiscall*)(int* propObj, uint32_t fourCC, void* outVariant);
-using BuildPersonalPanel_t  = void(__fastcall*)(uintptr_t panel);
-using VariantSetInt16_t     = void(__thiscall*)(void* variant, int value);
-using VariantAssign_t       = void(__thiscall*)(void* dstVariant, const void* srcVariant);
-using VariantDtor_t         = void(__thiscall*)(void* variant);
+using GetProperty_t    = bool(__thiscall*)(int* propObj, uint32_t fourCC, void* outVariant);
+using BuildInfoPanel_t = void(__fastcall*)(uintptr_t panel);
+using VariantSetInt16_t = void(__thiscall*)(void* variant, int value);
+using VariantAssign_t   = void(__thiscall*)(void* dstVariant, const void* srcVariant);
+using VariantDtor_t     = void(__thiscall*)(void* variant);
 
-GetProperty_t        Original_ActualPlayerGetProp = nullptr;
-BuildPersonalPanel_t Original_BuildPersonalPanel  = nullptr;
+GetProperty_t    Original_ActualPlayerGetProp = nullptr;
+BuildInfoPanel_t Original_BuildInfoPanel      = nullptr;
 
 const VariantSetInt16_t VariantSetInt16 = reinterpret_cast<VariantSetInt16_t>(ADDR_VARIANT_SET_INT16);
 const VariantAssign_t   VariantAssign   = reinterpret_cast<VariantAssign_t>(ADDR_VARIANT_ASSIGN);
@@ -66,10 +66,11 @@ bool __fastcall Hooked_ActualPlayerGetProp(int* propObj, void* /*edx*/, uint32_t
     return Original_ActualPlayerGetProp(propObj, fourCC, outVariant);
 }
 
-// 2. Player Personal / Profile Panel (0x00540B60)
-void __fastcall Hooked_BuildPersonalPanel(uintptr_t panel) {
-    if (panel && *reinterpret_cast<uint8_t*>(panel + 0x1364) != 0) {
-        uintptr_t personPtr = *reinterpret_cast<uintptr_t*>(panel + 0x1294);
+// 2. Player Personal / Information Screen (0x00544D70)
+//    panel + 0x1268 holds PERSON*; panel + 0x1436 holds Height (replaced with CA)
+void __fastcall Hooked_BuildInfoPanel(uintptr_t panel) {
+    if (panel) {
+        uintptr_t personPtr = *reinterpret_cast<uintptr_t*>(panel + 0x1268);
         if (personPtr > 0x00400000) {
             uintptr_t personVtable = *reinterpret_cast<uintptr_t*>(personPtr);
             if (personVtable > 0x00400000 && personVtable < 0x01600000) {
@@ -86,7 +87,7 @@ void __fastcall Hooked_BuildPersonalPanel(uintptr_t panel) {
         }
     }
 
-    Original_BuildPersonalPanel(panel);
+    Original_BuildInfoPanel(panel);
 }
 
 } // namespace
@@ -103,9 +104,9 @@ void InitUIHelperHooks() {
         reinterpret_cast<LPVOID*>(&Original_ActualPlayerGetProp)
     );
     MH_CreateHook(
-        reinterpret_cast<LPVOID>(ADDR_PERSONAL_PANEL_BUILD),
-        reinterpret_cast<LPVOID>(&Hooked_BuildPersonalPanel),
-        reinterpret_cast<LPVOID*>(&Original_BuildPersonalPanel)
+        reinterpret_cast<LPVOID>(ADDR_INFO_PANEL_BUILD),
+        reinterpret_cast<LPVOID>(&Hooked_BuildInfoPanel),
+        reinterpret_cast<LPVOID*>(&Original_BuildInfoPanel)
     );
 }
 
@@ -114,8 +115,8 @@ void RemoveUIHelperHooks() {
         MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_ACTUAL_PLAYER_GET_PROP));
         Original_ActualPlayerGetProp = nullptr;
     }
-    if (Original_BuildPersonalPanel) {
-        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_PERSONAL_PANEL_BUILD));
-        Original_BuildPersonalPanel = nullptr;
+    if (Original_BuildInfoPanel) {
+        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_INFO_PANEL_BUILD));
+        Original_BuildInfoPanel = nullptr;
     }
 }
