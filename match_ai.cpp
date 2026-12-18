@@ -211,13 +211,16 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
             for (int i = 0; i < 11; ++i) {
                 int tm = teamPlayers[i];
                 if (!tm || static_cast<uintptr_t>(tm) == p || tm == targetPlayer) continue;
-                    uintptr_t tmAddr = static_cast<uintptr_t>(tm);
-                if ((reinterpret_cast<uint8_t>(tmAddr + 0x982) & 1) != 0) continue;
-                    int tx = reinterpret_cast<int>(tmAddr + 0x44);
-                    int ty = reinterpret_cast<int>(tmAddr + 0x48);
+                               uintptr_t tmAddr = static_cast<uintptr_t>(tm);
+                if (((*(uint8_t*)(tmAddr + 0x982)) & 1) != 0) continue;
+
+                int tx = *(int*)(tmAddr + 0x44);
+                int ty = *(int*)(tmAddr + 0x48);
+
+                // Teammate is inside the danger zone in front of goal
                 if (std::abs(ty - goalY) < 155 && std::abs(tx - goalCenterX) < 145) {
                     int tmAerial = GetAerialScore(tmAddr);
-                if (tmAerial > currentAerial + 16) {
+                    if (tmAerial > currentAerial + 16) {
                         outBestPass[0x01] = tx;
                         outBestPass[0x02] = ty;
                         outBestPass[0x0E] = tm;
@@ -229,31 +232,35 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
             }
         }
     }
+
     return foundPass;
-    }
-    // ----------------------------------------------------------------------------
-    // Hook Registration
-    // ----------------------------------------------------------------------------
-    void InstallHooks() {
+}
+
+// ----------------------------------------------------------------------------
+// Hook Registration
+// ----------------------------------------------------------------------------
+void InstallHooks() {
     MH_CreateHook(
-        reinterpret_cast(ADDR_UPDATE_TACTICS),
-        reinterpret_cast(&Hooked_UpdateTactics),
-        reinterpret_cast<LPVOID*>(&Original_UpdateTactics)
-        );
+        (LPVOID)ADDR_UPDATE_TACTICS,
+        (LPVOID)&Hooked_UpdateTactics,
+        (LPVOID*)&Original_UpdateTactics
+    );
     MH_CreateHook(
-        reinterpret_cast(ADDR_EVAL_SUBS),
-        reinterpret_cast(&Hooked_EvalSubs),
-        reinterpret_cast<LPVOID*>(&Original_EvalSubs)
-        );
+        (LPVOID)ADDR_EVAL_SUBS,
+        (LPVOID)&Hooked_EvalSubs,
+        (LPVOID*)&Original_EvalSubs
+    );
     MH_CreateHook(
-        reinterpret_cast(ADDR_EVAL_PASS_OPTIONS),
-        reinterpret_cast(&Hooked_EvalPassOptions),
-        reinterpret_cast<LPVOID*>(&Original_EvalPassOptions)
-        );
-    }
-    void RemoveHooks() {
-        MH_RemoveHook(reinterpret_cast(ADDR_UPDATE_TACTICS));
-        MH_RemoveHook(reinterpret_cast(ADDR_EVAL_SUBS));
-        MH_RemoveHook(reinterpret_cast(ADDR_EVAL_PASS_OPTIONS));
-    }
+        (LPVOID)ADDR_EVAL_PASS_OPTIONS,
+        (LPVOID)&Hooked_EvalPassOptions,
+        (LPVOID*)&Original_EvalPassOptions
+    );
+}
+
+void RemoveHooks() {
+    MH_RemoveHook((LPVOID)ADDR_UPDATE_TACTICS);
+    MH_RemoveHook((LPVOID)ADDR_EVAL_SUBS);
+    MH_RemoveHook((LPVOID)ADDR_EVAL_PASS_OPTIONS);
+}
+
 } // namespace MatchAI
