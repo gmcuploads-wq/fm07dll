@@ -11,7 +11,6 @@ namespace {
 
 constexpr uintptr_t ADDR_ACTUAL_PLAYER_GET_PROP = 0x009D4BB0; // Squad View & tables (__thiscall, RET 8)
 constexpr uintptr_t ADDR_PROFILE_DESERIALIZE    = 0x00546760; // Profile packet reader (__thiscall, RET 4)
-constexpr uintptr_t ADDR_PERSONAL_PANEL_BUILD   = 0x00540B60; // Profile panel renderer (__fastcall, 0 stack args)
 constexpr uintptr_t ADDR_VARIANT_SET_INT16      = 0x00DF43B0; // __thiscall, 1 stack arg (RET 4)
 constexpr uintptr_t ADDR_VARIANT_ASSIGN         = 0x00DF1C80; // __thiscall, 1 stack arg (RET 4)
 constexpr uintptr_t ADDR_VARIANT_DTOR           = 0x00DF1C70; // __thiscall, 0 stack args (RET)
@@ -20,35 +19,16 @@ constexpr uintptr_t ADDR_STR_WEIGHT_KG          = 0x012C3FE4; // "<%number#1> kg
 
 using GetProperty_t        = bool(__thiscall*)(int* propObj, uint32_t fourCC, void* outVariant);
 using DeserializeProfile_t = void(__thiscall*)(void* panel, int msg);
-using BuildPersonalPanel_t = void(__fastcall*)(uintptr_t panel, void* edx);
 using VariantSetInt16_t    = void(__thiscall*)(void* variant, int value);
 using VariantAssign_t      = void(__thiscall*)(void* dstVariant, const void* srcVariant);
 using VariantDtor_t        = void(__thiscall*)(void* variant);
 
 GetProperty_t        Original_ActualPlayerGetProp = nullptr;
 DeserializeProfile_t Original_DeserializeProfile  = nullptr;
-BuildPersonalPanel_t Original_BuildPersonalPanel  = nullptr;
 
 const VariantSetInt16_t VariantSetInt16 = reinterpret_cast<VariantSetInt16_t>(ADDR_VARIANT_SET_INT16);
 const VariantAssign_t   VariantAssign   = reinterpret_cast<VariantAssign_t>(ADDR_VARIANT_ASSIGN);
 const VariantDtor_t     VariantDtor     = reinterpret_cast<VariantDtor_t>(ADDR_VARIANT_DTOR);
-
-void LogUIDebug(const char* tag, uintptr_t panel, int16_t ca, int16_t h, int16_t pa) {
-    if (!g_Config.DebugLogging) return;
-    char exePath[MAX_PATH] = { 0 };
-    GetModuleFileNameA(nullptr, exePath, MAX_PATH);
-    std::string dir(exePath);
-    size_t pos = dir.find_last_of("\\/");
-    if (pos != std::string::npos) dir = dir.substr(0, pos + 1);
-    std::string logPath = dir + "fm07_ui_debug.log";
-
-    FILE* f = nullptr;
-    if (fopen_s(&f, logPath.c_str(), "a") == 0 && f) {
-        fprintf(f, "[%s] panel=0x%08X | +0x142C(CA)=%d | +0x1436(H)=%d | +0x1438(PA)=%d\n",
-            tag, static_cast<uint32_t>(panel), static_cast<int>(ca), static_cast<int>(h), static_cast<int>(pa));
-        fclose(f);
-    }
-}
 
 void StripHeightAndWeightUnitStrings() {
     auto patchString = [](uintptr_t addr, const char* replacement) {
@@ -88,52 +68,37 @@ bool __fastcall Hooked_ActualPlayerGetProp(int* propObj, void* /*edx*/, uint32_t
     return Original_ActualPlayerGetProp(propObj, fourCC, outVariant);
 }
 
-// 2. Profile Packet Reader (0x00546760)
+// 2. Player Personal / Profile Screen (0x00546760)
 void __fastcall Hooked_DeserializeProfile(void* panel, void* /*edx*/, int msg) {
     Original_DeserializeProfile(panel, msg);
+
     if (!panel) return;
 
     uintptr_t p = reinterpret_cast<uintptr_t>(panel);
-    int16_t ca = *reinterpret_cast<int16_t*>(p + 0x142C);
-    int16_t h  = *reinterpret_cast<int16_t*>(p + 0x1436);
-    int16_t pa = *reinterpret_cast<int16_t*>(p + 0x1438);
-    LogUIDebug("0x00546760", p, ca, h, pa);
+    int16_t c1 = *reinterpret_cast<int16_t*>(p + 0x126E);
+    int16_t c2 = *reinterpret_cast<int16_t*>(p + 0x12CE);
+    int16_t c3 = *reinterpret_cast<int16_t*>(p + 0x13D6);
 
-    if (ca > 0 && ca <= 200) {
-        *reinterpret_cast<int16_t*>(p + 0x1436) = ca;
-    }
-}
-
-// 3. Profile Panel Renderer (0x00540B60 -> reads [edi + 0x1436] at 0x005412B1)
-void __fastcall Hooked_BuildPersonalPanel(uintptr_t panel, void* edx) {
-    if (panel) {
-        if (g_Config.DebugLogging) {
-            char exePath[MAX_PATH] = { 0 };
-            GetModuleFileNameA(nullptr, exePath, MAX_PATH);
-            std::string dir(exePath);
-            size_t pos = dir.find_last_of("\\/");
-            if (pos != std::string::npos) dir = dir.substr(0, pos + 1);
-            FILE* f = nullptr;
-            if (fopen_s(&f, (dir + "fm07_ui_debug.log").c_str(), "a") == 0 && f) {
-                fprintf(f, "[0x00540B60] panel=0x%08X | H(+0x1436)=%d | PA(+0x1438)=%d | candidates(1..200): ",
-                    static_cast<uint32_t>(panel),
-                    static_cast<int>(*reinterpret_cast<int16_t*>(panel + 0x1436)),
-                    static_cast<int>(*reinterpret_cast<int16_t*>(panel + 0x1438)));
-                for (uintptr_t off = 0x1260; off <= 0x1460; off += 2) {
-                    int16_t v = *reinterpret_cast<int16_t*>(panel + off);
-                    if (v >= 20 && v <= 200) {
-                        fprintf(f, "+0x%04X=%d ", static_cast<uint32_t>(off), static_cast<int>(v));
-                    }
-                }
-                fprintf(f, "\n");
-                fclose(f);
-            }
+    if (g_Config.DebugLogging) {
+        char exePath[MAX_PATH] = { 0 };
+        GetModuleFileNameA(nullptr, exePath, MAX_PATH);
+        std::string dir(exePath);
+        size_t pos = dir.find_last_of("\\/");
+        if (pos != std::string::npos) dir = dir.substr(0, pos + 1);
+        FILE* f = nullptr;
+        if (fopen_s(&f, (dir + "fm07_ui_debug.log").c_str(), "a") == 0 && f) {
+            fprintf(f, "[0x00546760] +0x126E=%d | +0x12CE=%d | +0x13D6=%d | H(+0x1436)=%d | PA(+0x1438)=%d\n",
+                static_cast<int>(c1), static_cast<int>(c2), static_cast<int>(c3),
+                static_cast<int>(*reinterpret_cast<int16_t*>(p + 0x1436)),
+                static_cast<int>(*reinterpret_cast<int16_t*>(p + 0x1438)));
+            fclose(f);
         }
     }
 
-    Original_BuildPersonalPanel(panel, edx);
+    if (c3 > 0 && c3 <= 200) {
+        *reinterpret_cast<int16_t*>(p + 0x1436) = c3;
+    }
 }
-
 
 } // namespace
 
@@ -153,11 +118,6 @@ void InitUIHelperHooks() {
         reinterpret_cast<LPVOID>(&Hooked_DeserializeProfile),
         reinterpret_cast<LPVOID*>(&Original_DeserializeProfile)
     );
-    MH_CreateHook(
-        reinterpret_cast<LPVOID>(ADDR_PERSONAL_PANEL_BUILD),
-        reinterpret_cast<LPVOID>(&Hooked_BuildPersonalPanel),
-        reinterpret_cast<LPVOID*>(&Original_BuildPersonalPanel)
-    );
 }
 
 void RemoveUIHelperHooks() {
@@ -168,9 +128,5 @@ void RemoveUIHelperHooks() {
     if (Original_DeserializeProfile) {
         MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_PROFILE_DESERIALIZE));
         Original_DeserializeProfile = nullptr;
-    }
-    if (Original_BuildPersonalPanel) {
-        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_PERSONAL_PANEL_BUILD));
-        Original_BuildPersonalPanel = nullptr;
     }
 }
