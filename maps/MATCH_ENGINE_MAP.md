@@ -1,6 +1,6 @@
 # Match Engine & Tactical AI Memory Map (`0x00A00000`–`0x00AEFFFF`)
 
-All offsets below are verified against `fm.exe` (`v7.0.2`, Image Base `0x00400000`).
+Image Base `0x00400000`
 
 ---
 
