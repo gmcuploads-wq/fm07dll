@@ -34,7 +34,7 @@ bool __fastcall Hooked_PlayerGetProperty(int* playerPropObj, void* /*edx*/, uint
     if (ok && fourCC == 0x50686569 && playerPropObj && outVariant) {
         // playerPropObj - 1 is PERSON*; vtable[0x14 / 4](fourCC) returns ACTUAL_PLAYER*
         int* personObj = playerPropObj - 1;
-        uintptr_t vtable = reinterpret_cast<uintptr_t>(*personObj);
+        uintptr_t vtable = static_cast<uintptr_t>(static_cast<uint32_t>(*personObj));
         if (vtable > 0x00400000 && vtable < 0x01600000) {
             using GetChildPropObj_t = uintptr_t(__thiscall*)(void*, uint32_t);
             GetChildPropObj_t getChild = reinterpret_cast<GetChildPropObj_t>(*reinterpret_cast<uintptr_t*>(vtable + 0x14));
