@@ -8,26 +8,19 @@
 namespace {
 
 constexpr uintptr_t ADDR_ACTUAL_PLAYER_GET_PROP = 0x009D4BB0; // Squad View & tables (__thiscall, RET 8)
-constexpr uintptr_t ADDR_PROFILE_DESERIALIZE    = 0x00546760; // Profile packet reader (__thiscall, RET 4)
-constexpr uintptr_t ADDR_GET_PERSON_BY_UID      = 0x00B63220; // __thiscall(void* g_Database, int personUid) -> PERSON*
-constexpr uintptr_t ADDR_GLOBAL_DATABASE_OBJ    = 0x0183FE98; // g_Database object address (passed directly in ECX)
 constexpr uintptr_t ADDR_VARIANT_SET_INT16      = 0x00DF43B0; // __thiscall, 1 stack arg (RET 4)
 constexpr uintptr_t ADDR_VARIANT_ASSIGN         = 0x00DF1C80; // __thiscall, 1 stack arg (RET 4)
 constexpr uintptr_t ADDR_VARIANT_DTOR           = 0x00DF1C70; // __thiscall, 0 stack args (RET)
 constexpr uintptr_t ADDR_STR_HEIGHT_CM          = 0x012BDBBC; // "<%number#1> cm[COMMENT..."
 constexpr uintptr_t ADDR_STR_WEIGHT_KG          = 0x012C3FE4; // "<%number#1> kg[COMMENT..."
 
-using GetProperty_t        = bool(__thiscall*)(int* propObj, uint32_t fourCC, void* outVariant);
-using DeserializeProfile_t = void(__thiscall*)(int* panel, int msg);
-using GetPersonByUid_t     = uintptr_t(__thiscall*)(void* databaseObj, int personUid);
-using VariantSetInt16_t    = void(__thiscall*)(void* variant, int value);
-using VariantAssign_t      = void(__thiscall*)(void* dstVariant, const void* srcVariant);
-using VariantDtor_t        = void(__thiscall*)(void* variant);
+using GetProperty_t     = bool(__thiscall*)(int* propObj, uint32_t fourCC, void* outVariant);
+using VariantSetInt16_t = void(__thiscall*)(void* variant, int value);
+using VariantAssign_t   = void(__thiscall*)(void* dstVariant, const void* srcVariant);
+using VariantDtor_t     = void(__thiscall*)(void* variant);
 
-GetProperty_t        Original_ActualPlayerGetProp = nullptr;
-DeserializeProfile_t Original_DeserializeProfile  = nullptr;
+GetProperty_t Original_ActualPlayerGetProp = nullptr;
 
-const GetPersonByUid_t  GetPersonByUid  = reinterpret_cast<GetPersonByUid_t>(ADDR_GET_PERSON_BY_UID);
 const VariantSetInt16_t VariantSetInt16 = reinterpret_cast<VariantSetInt16_t>(ADDR_VARIANT_SET_INT16);
 const VariantAssign_t   VariantAssign   = reinterpret_cast<VariantAssign_t>(ADDR_VARIANT_ASSIGN);
 const VariantDtor_t     VariantDtor     = reinterpret_cast<VariantDtor_t>(ADDR_VARIANT_DTOR);
@@ -53,7 +46,6 @@ void WriteCAIntoVariant(void* outVariant, int16_t ca) {
     VariantDtor(tempVariant);
 }
 
-// 1. Squad View & Search Tables (0x009D4BB0)
 bool __fastcall Hooked_ActualPlayerGetProp(int* propObj, void* /*edx*/, uint32_t fourCC, void* outVariant) {
     if (fourCC == 0x50686569 && propObj && outVariant) {
         uintptr_t actualPlayer = reinterpret_cast<uintptr_t>(propObj) - 0x10;
@@ -70,34 +62,6 @@ bool __fastcall Hooked_ActualPlayerGetProp(int* propObj, void* /*edx*/, uint32_t
     return Original_ActualPlayerGetProp(propObj, fourCC, outVariant);
 }
 
-// 2. Player Profile Packet Deserializer (0x00546760)
-//    After Original_DeserializeProfile populates panel + 0x1436 (Height),
-//    look up PERSON* by panel[0x7C] (personUid) and replace panel + 0x1436 with CA.
-void __fastcall Hooked_DeserializeProfile(int* panel, void* /*edx*/, int msg) {
-    Original_DeserializeProfile(panel, msg);
-
-    if (!panel) return;
-
-    int personUid = panel[0x7C]; // panel + 0x1F0
-    if (personUid != -1 && personUid != 0) {
-        uintptr_t personPtr = GetPersonByUid(reinterpret_cast<void*>(ADDR_GLOBAL_DATABASE_OBJ), personUid);
-        if (personPtr > 0x00400000) {
-            uintptr_t personVtable = *reinterpret_cast<uintptr_t*>(personPtr);
-            if (personVtable > 0x00400000 && personVtable < 0x01600000) {
-                using GetChildObj_t = uintptr_t(__thiscall*)(void*, uint32_t);
-                GetChildObj_t getChild = reinterpret_cast<GetChildObj_t>(*reinterpret_cast<uintptr_t*>(personVtable + 0x14));
-                uintptr_t actualPlayer = getChild(reinterpret_cast<void*>(personPtr), 0x50686569);
-                if (actualPlayer > 0x00400000) {
-                    int16_t ca = *reinterpret_cast<int16_t*>(actualPlayer + 0x14);
-                    if (ca > 0 && ca <= 200) {
-                        *reinterpret_cast<int16_t*>(reinterpret_cast<uintptr_t>(panel) + 0x1436) = ca;
-                    }
-                }
-            }
-        }
-    }
-}
-
 } // namespace
 
 void InitUIHelperHooks() {
@@ -111,20 +75,11 @@ void InitUIHelperHooks() {
         reinterpret_cast<LPVOID>(&Hooked_ActualPlayerGetProp),
         reinterpret_cast<LPVOID*>(&Original_ActualPlayerGetProp)
     );
-    MH_CreateHook(
-        reinterpret_cast<LPVOID>(ADDR_PROFILE_DESERIALIZE),
-        reinterpret_cast<LPVOID>(&Hooked_DeserializeProfile),
-        reinterpret_cast<LPVOID*>(&Original_DeserializeProfile)
-    );
 }
 
 void RemoveUIHelperHooks() {
     if (Original_ActualPlayerGetProp) {
         MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_ACTUAL_PLAYER_GET_PROP));
         Original_ActualPlayerGetProp = nullptr;
-    }
-    if (Original_DeserializeProfile) {
-        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_PROFILE_DESERIALIZE));
-        Original_DeserializeProfile = nullptr;
     }
 }
