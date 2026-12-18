@@ -43,6 +43,8 @@ static void WriteDefaultIniIfMissing(const std::string& iniPath) {
         "AutoSplitViewPlay=1\n"
         "; Prevents unrealistic mid-table board expectations for newly promoted clubs\n"
         "PromotedBoardFix=1\n"
+        "; Replaces player Height with Current Ability (CA) and strips 'cm' / 'kg' units in profiles\n"
+        "ShowCAAndPAInProfile=1\n"
         "\n"
         "[MatchAI]\n"
         "; Allows AI managers to react earlier when outfield players become heavily fatigued\n"
@@ -89,6 +91,7 @@ void LoadFM07Config() {
     g_Config.MediaHelper           = GetPrivateProfileIntA("Helpers",     "MediaHelper",           1, p) != 0;
     g_Config.AutoSplitViewPlay     = GetPrivateProfileIntA("Helpers",     "AutoSplitViewPlay",     1, p) != 0;
     g_Config.PromotedBoardFix      = GetPrivateProfileIntA("Helpers",     "PromotedBoardFix",      1, p) != 0;
+    g_Config.ShowCAAndPAInProfile  = GetPrivateProfileIntA("Helpers", "ShowCAAndPAInProfile", 1, p) != 0;
 
     g_Config.SmartSubstitutions    = GetPrivateProfileIntA("MatchAI",     "SmartSubstitutions",    1, p) != 0;
     g_Config.AdaptiveAIMentality   = GetPrivateProfileIntA("MatchAI",     "AdaptiveAIMentality",   1, p) != 0;
@@ -102,4 +105,5 @@ void LoadFM07Config() {
 
     g_Config.RegenStaffAttributes  = GetPrivateProfileIntA("BugFixes",    "RegenStaffAttributes",  1, p) != 0;
     g_Config.DebugLogging          = GetPrivateProfileIntA("Diagnostics", "DebugLogging",          0, p) != 0;
+
 }
