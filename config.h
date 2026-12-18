@@ -12,4 +12,3 @@ struct FM07Config {
 extern FM07Config g_Config;
 
 void LoadFM07Config();
-
