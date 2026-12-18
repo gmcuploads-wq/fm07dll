@@ -2,6 +2,15 @@
 #include <windows.h>
 
 struct FM07Config {
+    // [System]
+    bool UseZstdCompression   = true;
+    // [Economy]
+    bool DynamicLeagueRep     = true;
+    bool DynamicTVMoney       = true;
+    // [Helpers]
+    bool MediaHelper          = true;
+    bool AutoSplitViewPlay    = true;
+    bool PromotedBoardFix     = true;
     // [MatchAI]
     bool SmartSubstitutions   = true;
     bool AdaptiveAIMentality  = true;
@@ -9,9 +18,10 @@ struct FM07Config {
     bool SquarePassPriority   = true;
     bool LongShotDiscipline   = true;
     bool ThroughBallVision    = true;
-
     // [BugFixes]
     bool RegenStaffAttributes = true;
+    // [Diagnostics]
+    bool DebugLogging         = false;
 };
 
 extern FM07Config g_Config;
