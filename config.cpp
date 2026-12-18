@@ -39,6 +39,10 @@ static void WriteDefaultIniIfMissing(const std::string& iniPath) {
         "LongShotDiscipline=1\n"
         "; Rewards high-Creativity/Passing playmakers for attempting open-play through-balls\n"
         "ThroughBallVision=1\n"
+        "\n"
+        "[BugFixes]\n"
+        "; Prevents newly generated regen staff from spawning with 0/1 in secondary coaching and physio attributes\n"
+        "RegenStaffAttributes=1\n"
     );
 
     fclose(f);
@@ -49,10 +53,11 @@ void LoadFM07Config() {
     WriteDefaultIniIfMissing(iniPath);
 
     const char* p = iniPath.c_str();
-    g_Config.SmartSubstitutions   = GetPrivateProfileIntA("MatchAI", "SmartSubstitutions",   1, p) != 0;
-    g_Config.AdaptiveAIMentality  = GetPrivateProfileIntA("MatchAI", "AdaptiveAIMentality",  1, p) != 0;
-    g_Config.BetterCrossTargeting = GetPrivateProfileIntA("MatchAI", "BetterCrossTargeting", 1, p) != 0;
-    g_Config.SquarePassPriority   = GetPrivateProfileIntA("MatchAI", "SquarePassPriority",   1, p) != 0;
-    g_Config.LongShotDiscipline   = GetPrivateProfileIntA("MatchAI", "LongShotDiscipline",   1, p) != 0;
-    g_Config.ThroughBallVision    = GetPrivateProfileIntA("MatchAI", "ThroughBallVision",    1, p) != 0;
+    g_Config.SmartSubstitutions   = GetPrivateProfileIntA("MatchAI",  "SmartSubstitutions",   1, p) != 0;
+    g_Config.AdaptiveAIMentality  = GetPrivateProfileIntA("MatchAI",  "AdaptiveAIMentality",  1, p) != 0;
+    g_Config.BetterCrossTargeting = GetPrivateProfileIntA("MatchAI",  "BetterCrossTargeting", 1, p) != 0;
+    g_Config.SquarePassPriority   = GetPrivateProfileIntA("MatchAI",  "SquarePassPriority",   1, p) != 0;
+    g_Config.LongShotDiscipline   = GetPrivateProfileIntA("MatchAI",  "LongShotDiscipline",   1, p) != 0;
+    g_Config.ThroughBallVision    = GetPrivateProfileIntA("MatchAI",  "ThroughBallVision",    1, p) != 0;
+    g_Config.RegenStaffAttributes = GetPrivateProfileIntA("BugFixes", "RegenStaffAttributes", 1, p) != 0;
 }
