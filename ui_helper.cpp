@@ -107,18 +107,33 @@ void __fastcall Hooked_DeserializeProfile(void* panel, void* /*edx*/, int msg) {
 // 3. Profile Panel Renderer (0x00540B60 -> reads [edi + 0x1436] at 0x005412B1)
 void __fastcall Hooked_BuildPersonalPanel(uintptr_t panel, void* edx) {
     if (panel) {
-        int16_t ca = *reinterpret_cast<int16_t*>(panel + 0x142C);
-        int16_t h  = *reinterpret_cast<int16_t*>(panel + 0x1436);
-        int16_t pa = *reinterpret_cast<int16_t*>(panel + 0x1438);
-        LogUIDebug("0x00540B60", panel, ca, h, pa);
-
-        if (ca > 0 && ca <= 200) {
-            *reinterpret_cast<int16_t*>(panel + 0x1436) = ca;
+        if (g_Config.DebugLogging) {
+            char exePath[MAX_PATH] = { 0 };
+            GetModuleFileNameA(nullptr, exePath, MAX_PATH);
+            std::string dir(exePath);
+            size_t pos = dir.find_last_of("\\/");
+            if (pos != std::string::npos) dir = dir.substr(0, pos + 1);
+            FILE* f = nullptr;
+            if (fopen_s(&f, (dir + "fm07_ui_debug.log").c_str(), "a") == 0 && f) {
+                fprintf(f, "[0x00540B60] panel=0x%08X | H(+0x1436)=%d | PA(+0x1438)=%d | candidates(1..200): ",
+                    static_cast<uint32_t>(panel),
+                    static_cast<int>(*reinterpret_cast<int16_t*>(panel + 0x1436)),
+                    static_cast<int>(*reinterpret_cast<int16_t*>(panel + 0x1438)));
+                for (uintptr_t off = 0x1260; off <= 0x1460; off += 2) {
+                    int16_t v = *reinterpret_cast<int16_t*>(panel + off);
+                    if (v >= 20 && v <= 200) {
+                        fprintf(f, "+0x%04X=%d ", static_cast<uint32_t>(off), static_cast<int>(v));
+                    }
+                }
+                fprintf(f, "\n");
+                fclose(f);
+            }
         }
     }
 
     Original_BuildPersonalPanel(panel, edx);
 }
+
 
 } // namespace
 
