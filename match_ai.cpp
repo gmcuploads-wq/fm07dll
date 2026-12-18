@@ -5,7 +5,9 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
 #include <string>
+#include <unordered_map>
 
 namespace MatchAI {
 
@@ -16,38 +18,28 @@ constexpr uintptr_t ADDR_EVAL_PASS_OPTIONS    = 0x00AB60D0; // __thiscall, 2 sta
 constexpr uintptr_t ADDR_CONSTRUCT_NON_PLAYER = 0x00823990; // __fastcall, 0 stack args
 
 // ----------------------------------------------------------------------------
-// Lightweight Per-Match Telemetry (flushed once per match when DebugLogging=1)
+// Per-Match Telemetry (deduplicated across simultaneous background matches)
 // ----------------------------------------------------------------------------
-struct MatchTelemetry {
-    int      activeMatchPtr     = 0;
-    uint32_t subCooldownNudges  = 0;
-    uint32_t mentalityChasing   = 0;
-    uint32_t mentalityHolding   = 0;
-    uint32_t squarePassBoosts   = 0;
-    uint32_t crossRedirects     = 0;
-    uint32_t longShotPasses     = 0;
-    uint32_t throughBallBoosts  = 0;
-    uint32_t regenStaffSeeded   = 0;
+struct MatchCounters {
+    uint32_t subCooldownNudges = 0;
+    uint32_t mentalityChasing  = 0;
+    uint32_t mentalityHolding  = 0;
+    uint32_t squarePassBoosts  = 0;
+    uint32_t crossRedirects    = 0;
+    uint32_t longShotPasses    = 0;
+    uint32_t throughBallBoosts = 0;
 
-    bool HasMatchActivity() const {
+    bool HasActivity() const {
         return (subCooldownNudges + mentalityChasing + mentalityHolding +
                 squarePassBoosts + crossRedirects + longShotPasses +
                 throughBallBoosts) > 0;
     }
-
-    void ResetMatchCounters(int newMatchPtr) {
-        activeMatchPtr    = newMatchPtr;
-        subCooldownNudges = 0;
-        mentalityChasing  = 0;
-        mentalityHolding  = 0;
-        squarePassBoosts  = 0;
-        crossRedirects    = 0;
-        longShotPasses    = 0;
-        throughBallBoosts = 0;
-    }
 };
 
-static MatchTelemetry s_Stats;
+static std::unordered_map<int, MatchCounters> s_MatchTable;
+static std::deque<int> s_MatchOrder;
+static uint32_t s_RegenStaffSeeded = 0;
+static uint32_t s_ProbeLinesWritten = 0;
 static uint32_t s_RngState = 0x5F3759DF;
 
 static inline uint32_t NextRand() {
@@ -57,7 +49,7 @@ static inline uint32_t NextRand() {
     return s_RngState;
 }
 
-static std::string GetTelemetryLogPath() {
+static std::string GetExeDir() {
     char exePath[MAX_PATH] = { 0 };
     GetModuleFileNameA(nullptr, exePath, MAX_PATH);
     std::string dir(exePath);
@@ -65,34 +57,59 @@ static std::string GetTelemetryLogPath() {
     if (pos != std::string::npos) {
         dir = dir.substr(0, pos + 1);
     }
-    return dir + "fm07_match_ai.log";
+    return dir;
 }
 
-static void TrackMatchTransition(int matchPtr) {
-    if (!g_Config.DebugLogging || !matchPtr || matchPtr == s_Stats.activeMatchPtr) {
-        return;
+static MatchCounters& GetMatchCounters(int matchPtr) {
+    auto it = s_MatchTable.find(matchPtr);
+    if (it != s_MatchTable.end()) {
+        return it->second;
     }
 
-    if (s_Stats.activeMatchPtr != 0 && s_Stats.HasMatchActivity()) {
-        FILE* f = nullptr;
-        if (fopen_s(&f, GetTelemetryLogPath().c_str(), "a") == 0 && f) {
-            fprintf(f,
-                "[Match 0x%08X] Subs=%u | Ment(+2=%u,-2=%u) | Square=%u | Cross=%u | LongShot=%u | ThruBall=%u | Staff=%u\n",
-                (uint32_t)s_Stats.activeMatchPtr,
-                s_Stats.subCooldownNudges,
-                s_Stats.mentalityChasing,
-                s_Stats.mentalityHolding,
-                s_Stats.squarePassBoosts,
-                s_Stats.crossRedirects,
-                s_Stats.longShotPasses,
-                s_Stats.throughBallBoosts,
-                s_Stats.regenStaffSeeded
-            );
-            fclose(f);
+    if (s_MatchOrder.size() >= 16) {
+        int oldestPtr = s_MatchOrder.front();
+        s_MatchOrder.pop_front();
+        auto oldIt = s_MatchTable.find(oldestPtr);
+        if (oldIt != s_MatchTable.end()) {
+            if (g_Config.DebugLogging && oldIt->second.HasActivity()) {
+                FILE* f = nullptr;
+                if (fopen_s(&f, (GetExeDir() + "fm07_match_ai.log").c_str(), "a") == 0 && f) {
+                    fprintf(f,
+                        "[Match 0x%08X] Subs=%u | Ment(+2=%u,-2=%u) | Square=%u | Cross=%u | LongShot=%u | ThruBall=%u | Staff=%u\n",
+                        static_cast<uint32_t>(oldestPtr),
+                        oldIt->second.subCooldownNudges,
+                        oldIt->second.mentalityChasing,
+                        oldIt->second.mentalityHolding,
+                        oldIt->second.squarePassBoosts,
+                        oldIt->second.crossRedirects,
+                        oldIt->second.longShotPasses,
+                        oldIt->second.throughBallBoosts,
+                        s_RegenStaffSeeded
+                    );
+                    fclose(f);
+                }
+            }
+            s_MatchTable.erase(oldIt);
         }
     }
 
-    s_Stats.ResetMatchCounters(matchPtr);
+    s_MatchOrder.push_back(matchPtr);
+    return s_MatchTable[matchPtr];
+}
+
+static void LogProbeLine(const char* fmt, ...) {
+    if (!g_Config.DebugLogging || s_ProbeLinesWritten >= 60) {
+        return;
+    }
+    s_ProbeLinesWritten++;
+    FILE* f = nullptr;
+    if (fopen_s(&f, (GetExeDir() + "fm07_pass_probe.log").c_str(), "a") == 0 && f) {
+        va_list args;
+        va_start(args, fmt);
+        vfprintf(f, fmt, args);
+        va_end(args);
+        fclose(f);
+    }
 }
 
 // ----------------------------------------------------------------------------
@@ -111,8 +128,6 @@ static void __fastcall Hooked_EvalSubs(void* aiManager, void* /*edx*/, uint8_t f
             int clubPtr     = *(int*)(t + 0x68);
 
             if (subsLeft > 0 && matchPtr && clubPtr) {
-                TrackMatchTransition(matchPtr);
-
                 int minute = (*(int*)((uintptr_t)matchPtr + 0x5F254)) / 240;
                 int8_t squadCount = *(int8_t*)((uintptr_t)clubPtr + 0x701);
                 int* squadPlayers = (int*)((uintptr_t)clubPtr + 0x53C);
@@ -137,7 +152,7 @@ static void __fastcall Hooked_EvalSubs(void* aiManager, void* /*edx*/, uint8_t f
                     int* lastSubClock = (int*)(t + 0xA08);
                     if (*lastSubClock > 1200) {
                         *lastSubClock -= 1200;
-                        s_Stats.subCooldownNudges++;
+                        GetMatchCounters(matchPtr).subCooldownNudges++;
                     }
                 }
             }
@@ -171,8 +186,6 @@ static void __fastcall Hooked_UpdateTactics(void* team) {
     int matchPtr = *(int*)(t + 0x64);
     if (!matchPtr) return;
 
-    TrackMatchTransition(matchPtr);
-
     int minute = (*(int*)((uintptr_t)matchPtr + 0x5F254)) / 240;
     if (minute < 72) return;
 
@@ -194,6 +207,9 @@ static void __fastcall Hooked_UpdateTactics(void* team) {
     int8_t* pressing    = (int8_t*)(t + 0x98C);
     int8_t* pressingBk  = (int8_t*)(t + 0xEB6);
 
+    LogProbeLine("[Tactics] min=%d goalDiff=%d (rawByte=%d) repDiff=%d ment=%d\n",
+        minute, goalDiff, static_cast<int>(*(int8_t*)(t + 0x9E8)), repDiff, static_cast<int>(*mentality));
+
     if (goalDiff == -1 && minute >= 72 && repDiff >= -2500) {
         int8_t newMent  = ClampSlider((int)(*mentality) + 2, 1, 18);
         int8_t newTempo = ClampSlider((int)(*tempo)     + 1, 1, 18);
@@ -203,7 +219,7 @@ static void __fastcall Hooked_UpdateTactics(void* team) {
         if (newMent  > *mentality) { *mentality = newMent;   *mentalityBk = newMent;  changed = true; }
         if (newTempo > *tempo)     { *tempo     = newTempo;  *tempoBk     = newTempo; changed = true; }
         if (newPress > *pressing)  { *pressing  = newPress;  *pressingBk  = newPress; changed = true; }
-        if (changed) s_Stats.mentalityChasing++;
+        if (changed) GetMatchCounters(matchPtr).mentalityChasing++;
     }
     else if (goalDiff == 1 && minute >= 80) {
         int8_t newMent  = ClampSlider((int)(*mentality) - 2, 9, 20);
@@ -212,7 +228,7 @@ static void __fastcall Hooked_UpdateTactics(void* team) {
         bool changed = false;
         if (newMent  < *mentality) { *mentality = newMent;   *mentalityBk = newMent;  changed = true; }
         if (newTempo < *tempo)     { *tempo     = newTempo;  *tempoBk     = newTempo; changed = true; }
-        if (changed) s_Stats.mentalityHolding++;
+        if (changed) GetMatchCounters(matchPtr).mentalityHolding++;
     }
 }
 
@@ -239,6 +255,7 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
 
     if (flags != 0) return foundPass;
     uintptr_t p = (uintptr_t)player;
+
     if (((*(uint8_t*)(p + 0x982)) & 1) != 0) return foundPass;
     if (*(int8_t*)(p + 0xADD) != 0) return foundPass;
 
@@ -247,7 +264,6 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
         return foundPass;
     }
 
-    TrackMatchTransition(matchPtr);
     int actionId     = outBestPass[0x00];
     int passScore    = outBestPass[0x0C];
     int targetPlayer = outBestPass[0x0E];
@@ -264,9 +280,15 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
     int lateralOffset  = std::abs(px - goalCenterX);
 
     int targetX = outBestPass[0x01];
-      int targetY = outBestPass[0x02];
+    int targetY = outBestPass[0x02];
     int targetDistToGoalLine = std::abs(targetY - goalY);
     int targetLateralOffset  = std::abs(targetX - goalCenterX);
+
+    LogProbeLine("[Pass] action=0x%X score=%d | p=(%d,%d) goal=(%d,%d) distY=%d latX=%d -> tgt=(%d,%d) tDistY=%d tLatX=%d\n",
+        actionId, passScore, px, py, goalCenterX, goalY, distToGoalLine, lateralOffset,
+        targetX, targetY, targetDistToGoalLine, targetLateralOffset);
+
+    MatchCounters& stats = GetMatchCounters(matchPtr);
 
     // A. SquarePassPriority
     if (g_Config.SquarePassPriority && distToGoalLine < 165 && lateralOffset > 115) {
@@ -278,7 +300,7 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
             int bonus = 420 + (teamwork + decisions) * 10;
             passScore += bonus;
             outBestPass[0x0C] = passScore;
-            s_Stats.squarePassBoosts++;
+            stats.squarePassBoosts++;
         }
     }
 
@@ -293,7 +315,7 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
             int bonus = 140 + decisions * 8;
             passScore += bonus;
             outBestPass[0x0C] = passScore;
-            s_Stats.longShotPasses++;
+            stats.longShotPasses++;
         }
     }
 
@@ -307,7 +329,7 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
             int bonus = 90 + (visionSum - 42) * 10;
             passScore += bonus;
             outBestPass[0x0C] = passScore;
-            s_Stats.throughBallBoosts++;
+            stats.throughBallBoosts++;
         }
     }
 
@@ -337,7 +359,7 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
                         outBestPass[0x0C] = passScore;
                         targetPlayer = tm;
                         currentAerial = tmAerial;
-                        s_Stats.crossRedirects++;
+                        stats.crossRedirects++;
                     }
                 }
             }
@@ -360,7 +382,7 @@ static void* __fastcall Hooked_ConstructNonPlayer(void* nonPlayer) {
         for (int offset = 0x1C; offset <= 0x23; ++offset) {
             *(uint8_t*)(np + offset) = (uint8_t)(6 + (NextRand() % 8));
         }
-        s_Stats.regenStaffSeeded++;
+        s_RegenStaffSeeded++;
     }
     return res;
 }
@@ -396,6 +418,9 @@ void RemoveHooks() {
     MH_RemoveHook((LPVOID)ADDR_EVAL_SUBS);
     MH_RemoveHook((LPVOID)ADDR_EVAL_PASS_OPTIONS);
     MH_RemoveHook((LPVOID)ADDR_CONSTRUCT_NON_PLAYER);
+    s_MatchTable.clear();
+    s_MatchOrder.clear();
 }
 
 } // namespace MatchAI
+
