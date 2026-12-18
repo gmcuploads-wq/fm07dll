@@ -83,14 +83,12 @@ void __fastcall Hooked_DeserializeProfile(void* panel, void* /*edx*/, int msg) {
         if (pos != std::string::npos) dir = dir.substr(0, pos + 1);
         FILE* f = nullptr;
         if (fopen_s(&f, (dir + "fm07_ui_debug.log").c_str(), "a") == 0 && f) {
-            fprintf(f, "[0x00546760] H(+0x1436)=%d | PA(+0x1438)=%d | vals(1..200): ",
+            fprintf(f, "[0x00546760] H=%d PA=%d | ptrs: ",
                 static_cast<int>(*reinterpret_cast<int16_t*>(p + 0x1436)),
                 static_cast<int>(*reinterpret_cast<int16_t*>(p + 0x1438)));
-            for (uintptr_t off = 0x1260; off <= 0x1460; off += 2) {
-                int16_t v = *reinterpret_cast<int16_t*>(p + off);
-                if (v >= 1 && v <= 200) {
-                    fprintf(f, "+0x%04X=%d ", static_cast<uint32_t>(off), static_cast<int>(v));
-                }
+            for (uintptr_t off = 0x1260; off <= 0x12B8; off += 4) {
+                uintptr_t val = *reinterpret_cast<uintptr_t*>(p + off);
+                fprintf(f, "+0x%04X=0x%08X ", static_cast<uint32_t>(off), static_cast<uint32_t>(val));
             }
             fprintf(f, "\n");
             fclose(f);
