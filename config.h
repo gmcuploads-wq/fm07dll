@@ -7,6 +7,8 @@ struct FM07Config {
     bool AdaptiveAIMentality  = true;
     bool BetterCrossTargeting = true;
     bool SquarePassPriority   = true;
+    bool LongShotDiscipline   = true;
+    bool ThroughBallVision    = true;
 };
 
 extern FM07Config g_Config;
