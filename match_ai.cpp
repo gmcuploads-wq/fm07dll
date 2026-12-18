@@ -8,7 +8,6 @@
 #include <deque>
 #include <string>
 #include <unordered_map>
-#include <cstdarg>
 
 namespace MatchAI {
 
@@ -19,7 +18,7 @@ constexpr uintptr_t ADDR_EVAL_PASS_OPTIONS    = 0x00AB60D0; // __thiscall, 2 sta
 constexpr uintptr_t ADDR_CONSTRUCT_NON_PLAYER = 0x00823990; // __fastcall, 0 stack args
 
 // ----------------------------------------------------------------------------
-// Per-Match Telemetry (deduplicated across simultaneous background matches)
+// Per-Match Telemetry (deduplicated: 1 clean summary line per completed match)
 // ----------------------------------------------------------------------------
 struct MatchCounters {
     uint32_t subCooldownNudges = 0;
@@ -40,7 +39,6 @@ struct MatchCounters {
 static std::unordered_map<int, MatchCounters> s_MatchTable;
 static std::deque<int> s_MatchOrder;
 static uint32_t s_RegenStaffSeeded = 0;
-static uint32_t s_ProbeLinesWritten = 0;
 static uint32_t s_RngState = 0x5F3759DF;
 
 static inline uint32_t NextRand() {
@@ -50,7 +48,7 @@ static inline uint32_t NextRand() {
     return s_RngState;
 }
 
-static std::string GetExeDir() {
+static std::string GetLogPath() {
     char exePath[MAX_PATH] = { 0 };
     GetModuleFileNameA(nullptr, exePath, MAX_PATH);
     std::string dir(exePath);
@@ -58,7 +56,29 @@ static std::string GetExeDir() {
     if (pos != std::string::npos) {
         dir = dir.substr(0, pos + 1);
     }
-    return dir;
+    return dir + "fm07_match_ai.log";
+}
+
+static void WriteMatchLine(int matchPtr, const MatchCounters& c) {
+    if (!g_Config.DebugLogging || !c.HasActivity()) {
+        return;
+    }
+    FILE* f = nullptr;
+    if (fopen_s(&f, GetLogPath().c_str(), "a") == 0 && f) {
+        fprintf(f,
+            "[Match 0x%08X] Subs=%u | Ment(+2=%u,-2=%u) | Square=%u | Cross=%u | LongShot=%u | ThruBall=%u | Staff=%u\n",
+            static_cast<uint32_t>(matchPtr),
+            c.subCooldownNudges,
+            c.mentalityChasing,
+            c.mentalityHolding,
+            c.squarePassBoosts,
+            c.crossRedirects,
+            c.longShotPasses,
+            c.throughBallBoosts,
+            s_RegenStaffSeeded
+        );
+        fclose(f);
+    }
 }
 
 static MatchCounters& GetMatchCounters(int matchPtr) {
@@ -67,50 +87,18 @@ static MatchCounters& GetMatchCounters(int matchPtr) {
         return it->second;
     }
 
-    if (s_MatchOrder.size() >= 16) {
+    if (s_MatchOrder.size() >= 3) {
         int oldestPtr = s_MatchOrder.front();
         s_MatchOrder.pop_front();
         auto oldIt = s_MatchTable.find(oldestPtr);
         if (oldIt != s_MatchTable.end()) {
-            if (g_Config.DebugLogging && oldIt->second.HasActivity()) {
-                FILE* f = nullptr;
-                if (fopen_s(&f, (GetExeDir() + "fm07_match_ai.log").c_str(), "a") == 0 && f) {
-                    fprintf(f,
-                        "[Match 0x%08X] Subs=%u | Ment(+2=%u,-2=%u) | Square=%u | Cross=%u | LongShot=%u | ThruBall=%u | Staff=%u\n",
-                        static_cast<uint32_t>(oldestPtr),
-                        oldIt->second.subCooldownNudges,
-                        oldIt->second.mentalityChasing,
-                        oldIt->second.mentalityHolding,
-                        oldIt->second.squarePassBoosts,
-                        oldIt->second.crossRedirects,
-                        oldIt->second.longShotPasses,
-                        oldIt->second.throughBallBoosts,
-                        s_RegenStaffSeeded
-                    );
-                    fclose(f);
-                }
-            }
+            WriteMatchLine(oldestPtr, oldIt->second);
             s_MatchTable.erase(oldIt);
         }
     }
 
     s_MatchOrder.push_back(matchPtr);
     return s_MatchTable[matchPtr];
-}
-
-static void LogProbeLine(const char* fmt, ...) {
-    if (!g_Config.DebugLogging || s_ProbeLinesWritten >= 60) {
-        return;
-    }
-    s_ProbeLinesWritten++;
-    FILE* f = nullptr;
-    if (fopen_s(&f, (GetExeDir() + "fm07_pass_probe.log").c_str(), "a") == 0 && f) {
-        va_list args;
-        va_start(args, fmt);
-        vfprintf(f, fmt, args);
-        va_end(args);
-        fclose(f);
-    }
 }
 
 // ----------------------------------------------------------------------------
@@ -188,9 +176,9 @@ static void __fastcall Hooked_UpdateTactics(void* team) {
     if (!matchPtr) return;
 
     int minute = (*(int*)((uintptr_t)matchPtr + 0x5F254)) / 240;
-    if (minute < 72) return;
+    if (minute < 70) return;
 
-    int goalDiff = *(int*)(t + 0x9E8);
+    int goalDiff = (int)(*(int8_t*)(t + 0x9E8));
 
     int myClub  = *(int*)(t + 0x68);
     int oppClub = *(int*)(t + 0x6C);
@@ -208,13 +196,10 @@ static void __fastcall Hooked_UpdateTactics(void* team) {
     int8_t* pressing    = (int8_t*)(t + 0x98C);
     int8_t* pressingBk  = (int8_t*)(t + 0xEB6);
 
-    LogProbeLine("[Tactics] min=%d goalDiff=%d (rawByte=%d) repDiff=%d ment=%d\n",
-        minute, goalDiff, static_cast<int>(*(int8_t*)(t + 0x9E8)), repDiff, static_cast<int>(*mentality));
-
-    if (goalDiff == -1 && minute >= 72 && repDiff >= -2500) {
-        int8_t newMent  = ClampSlider((int)(*mentality) + 2, 1, 18);
-        int8_t newTempo = ClampSlider((int)(*tempo)     + 1, 1, 18);
-        int8_t newPress = ClampSlider((int)(*pressing)  + 2, 1, 18);
+    if (goalDiff == -1 && minute >= 70 && repDiff >= -3500) {
+        int8_t newMent  = ClampSlider((int)(*mentality) + 2, 1, 19);
+        int8_t newTempo = ClampSlider((int)(*tempo)     + 1, 1, 19);
+        int8_t newPress = ClampSlider((int)(*pressing)  + 2, 1, 19);
 
         bool changed = false;
         if (newMent  > *mentality) { *mentality = newMent;   *mentalityBk = newMent;  changed = true; }
@@ -235,6 +220,8 @@ static void __fastcall Hooked_UpdateTactics(void* team) {
 
 // ----------------------------------------------------------------------------
 // 3. Open-Play Pass, Cross, Long-Shot Discipline & Through-Ball Vision (0x00AB60D0)
+//    Verified pitch coordinates: X in [0..760], Y in [0..1139] (~10.85 units/m)
+//    Verified open-play actionIds: 0x64 = pass, 0x68 = through ball, 0x69 = cross
 // ----------------------------------------------------------------------------
 using EvalPassOptions_t = bool(__thiscall*)(void* player, int* outBestPass, uint8_t flags);
 static EvalPassOptions_t Original_EvalPassOptions = nullptr;
@@ -285,17 +272,13 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
     int targetDistToGoalLine = std::abs(targetY - goalY);
     int targetLateralOffset  = std::abs(targetX - goalCenterX);
 
-    LogProbeLine("[Pass] action=0x%X score=%d | p=(%d,%d) goal=(%d,%d) distY=%d latX=%d -> tgt=(%d,%d) tDistY=%d tLatX=%d\n",
-        actionId, passScore, px, py, goalCenterX, goalY, distToGoalLine, lateralOffset,
-        targetX, targetY, targetDistToGoalLine, targetLateralOffset);
-
     MatchCounters& stats = GetMatchCounters(matchPtr);
 
-    // A. SquarePassPriority
-    if (g_Config.SquarePassPriority && distToGoalLine < 165 && lateralOffset > 115) {
-        if (targetDistToGoalLine < 185 &&
-            targetLateralOffset < 135 &&
-            targetLateralOffset + 45 < lateralOffset) {
+    // A. SquarePassPriority (cutback from byline/wide box to central teammate)
+    if (g_Config.SquarePassPriority && distToGoalLine < 180 && lateralOffset > 125) {
+        if (targetDistToGoalLine < 200 &&
+            targetLateralOffset < 140 &&
+            targetLateralOffset + 50 < lateralOffset) {
             int teamwork  = *(int*)(p + 0xF7C);
             int decisions = *(int*)(p + 0xF64);
             int bonus = 420 + (teamwork + decisions) * 10;
@@ -305,13 +288,13 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
         }
     }
 
-    // B. LongShotDiscipline
-    if (g_Config.LongShotDiscipline && distToGoalLine > 185 && distToGoalLine < 360) {
+    // B. LongShotDiscipline (200..380 units = 18m..35m zone; reward progressive pass/layoff)
+    if (g_Config.LongShotDiscipline && distToGoalLine >= 200 && distToGoalLine <= 380) {
         int longShotsAttr   = *(int*)(p + 0xF48);
         int longShotsSlider = *(int*)(p + 0x1014);
-        if (longShotsAttr < 11 && longShotsSlider < 15 &&
-            targetDistToGoalLine + 30 < distToGoalLine &&
-            targetLateralOffset < 175) {
+        if (longShotsAttr < 12 && longShotsSlider < 15 &&
+            (targetDistToGoalLine + 15 < distToGoalLine || targetDistToGoalLine < 195) &&
+            targetLateralOffset < 190) {
             int decisions = *(int*)(p + 0xF64);
             int bonus = 140 + decisions * 8;
             passScore += bonus;
@@ -320,22 +303,22 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
         }
     }
 
-    // C. ThroughBallVision
-    if (g_Config.ThroughBallVision && actionId == 0x72) {
+    // C. ThroughBallVision (actionId 0x68 = open-play through ball)
+    if (g_Config.ThroughBallVision && actionId == 0x68) {
         int creativity = *(int*)(p + 0xF60);
         int passing    = *(int*)(p + 0xF58);
         int decisions  = *(int*)(p + 0xF64);
         int visionSum  = creativity + passing + decisions;
-        if (visionSum >= 42) {
-            int bonus = 90 + (visionSum - 42) * 10;
+        if (visionSum >= 40 && targetDistToGoalLine + 35 < distToGoalLine) {
+            int bonus = 110 + (visionSum - 40) * 10;
             passScore += bonus;
             outBestPass[0x0C] = passScore;
             stats.throughBallBoosts++;
         }
     }
 
-    // D. BetterCrossTargeting
-    if (g_Config.BetterCrossTargeting && actionId >= 0x2BD && actionId <= 0x2C0) {
+    // D. BetterCrossTargeting (actionId 0x69 = open-play cross)
+    if (g_Config.BetterCrossTargeting && actionId == 0x69) {
         int matchTeamPtr = *(int*)(p + 0x70);
         if (matchTeamPtr) {
             int currentAerial = GetAerialScore((uintptr_t)targetPlayer);
@@ -350,13 +333,13 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
                 int tx = *(int*)(tmAddr + 0x44);
                 int ty = *(int*)(tmAddr + 0x48);
 
-                if (std::abs(ty - goalY) < 155 && std::abs(tx - goalCenterX) < 145) {
+                if (std::abs(ty - goalY) < 180 && std::abs(tx - goalCenterX) < 155) {
                     int tmAerial = GetAerialScore(tmAddr);
                     if (tmAerial > currentAerial + 16) {
                         outBestPass[0x01] = tx;
                         outBestPass[0x02] = ty;
                         outBestPass[0x0E] = tm;
-                        passScore += 120;
+                        passScore += 140;
                         outBestPass[0x0C] = passScore;
                         targetPlayer = tm;
                         currentAerial = tmAerial;
@@ -415,13 +398,19 @@ void InstallHooks() {
 }
 
 void RemoveHooks() {
+    for (int matchPtr : s_MatchOrder) {
+        auto it = s_MatchTable.find(matchPtr);
+        if (it != s_MatchTable.end()) {
+            WriteMatchLine(matchPtr, it->second);
+        }
+    }
+    s_MatchTable.clear();
+    s_MatchOrder.clear();
+
     MH_RemoveHook((LPVOID)ADDR_UPDATE_TACTICS);
     MH_RemoveHook((LPVOID)ADDR_EVAL_SUBS);
     MH_RemoveHook((LPVOID)ADDR_EVAL_PASS_OPTIONS);
     MH_RemoveHook((LPVOID)ADDR_CONSTRUCT_NON_PLAYER);
-    s_MatchTable.clear();
-    s_MatchOrder.clear();
 }
 
 } // namespace MatchAI
-
