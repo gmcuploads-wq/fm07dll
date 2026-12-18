@@ -429,6 +429,15 @@ void InstallHooks() {
         (LPVOID)&Hooked_ConstructNonPlayer,
         (LPVOID*)&Original_ConstructNonPlayer
     );
+    if (g_Config.ShowCAAndPAInProfile) {
+        StripHeightAndWeightUnitStrings();
+    }
+    MH_CreateHook(
+        (LPVOID)ADDR_PLAYER_GET_PROPERTY,
+        (LPVOID)&Hooked_PlayerGetProperty,
+        (LPVOID*)&Original_PlayerGetProperty
+    );
+
 }
 
 void RemoveHooks() {
@@ -436,6 +445,7 @@ void RemoveHooks() {
     MH_RemoveHook((LPVOID)ADDR_EVAL_SUBS);
     MH_RemoveHook((LPVOID)ADDR_EVAL_PASS_OPTIONS);
     MH_RemoveHook((LPVOID)ADDR_CONSTRUCT_NON_PLAYER);
+    MH_RemoveHook((LPVOID)ADDR_PLAYER_GET_PROPERTY);
 }
 
 } // namespace MatchAI
