@@ -39,15 +39,18 @@ static bool __fastcall Hooked_PlayerGetProperty(int* playerPropObj, void* /*edx*
     bool ok = Original_PlayerGetProperty(playerPropObj, fourCC, outVariant);
 
     if (ok && g_Config.ShowCAAndPAInProfile && fourCC == 0x50686569 && playerPropObj && outVariant) {
-        // playerPropObj[-1] is the PERSON* vtable; vtable[0] returns Current Ability (CA, 1..200)
+        // playerPropObj - 1 is PERSON*; vtable[0x14 / 4](fourCC) returns ACTUAL_PLAYER*
         int* personObj = playerPropObj - 1;
         uintptr_t vtable = (uintptr_t)(*personObj);
         if (vtable > 0x00400000 && vtable < 0x01600000) {
-            using GetCA_t = int16_t(__thiscall*)(void*);
-            GetCA_t getCA = (GetCA_t)(*(uintptr_t*)vtable);
-            int16_t ca = getCA(personObj);
-            if (ca > 0 && ca <= 200) {
-                *(int16_t*)((uintptr_t)outVariant + 4) = ca;
+            using GetChildPropObj_t = uintptr_t(__thiscall*)(void*, uint32_t);
+            GetChildPropObj_t getChild = (GetChildPropObj_t)(*(uintptr_t*)(vtable + 0x14));
+            uintptr_t actualPlayer = getChild(personObj, fourCC);
+            if (actualPlayer > 0x00400000) {
+                int16_t ca = *(int16_t*)(actualPlayer + 0x14);
+                if (ca > 0 && ca <= 200) {
+                    *(int32_t*)((uintptr_t)outVariant + 4) = (int32_t)ca;
+                }
             }
         }
     }
