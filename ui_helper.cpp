@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <cstdint>
 #include <cstring>
+#include <unordered_map>
 
 namespace {
 
@@ -28,6 +29,9 @@ const VariantSetInt16_t VariantSetInt16 = reinterpret_cast<VariantSetInt16_t>(AD
 const VariantAssign_t   VariantAssign   = reinterpret_cast<VariantAssign_t>(ADDR_VARIANT_ASSIGN);
 const VariantDtor_t     VariantDtor     = reinterpret_cast<VariantDtor_t>(ADDR_VARIANT_DTOR);
 
+// Maps ((uint32_t)height << 16) | (uint16_t)pa -> ca
+std::unordered_map<uint32_t, int16_t> s_PlayerCACache;
+
 void StripHeightAndWeightUnitStrings() {
     auto patchString = [](uintptr_t addr, const char* replacement) {
         size_t len = std::strlen(replacement) + 1;
@@ -51,12 +55,21 @@ void WriteCAIntoVariant(void* outVariant, int16_t ca) {
 
 // 1. Squad View & Search Tables (0x009D4BB0)
 bool __fastcall Hooked_ActualPlayerGetProp(int* propObj, void* /*edx*/, uint32_t fourCC, void* outVariant) {
-    if (fourCC == 0x50686569 && propObj && outVariant) {
+    if (propObj) {
         uintptr_t actualPlayer = reinterpret_cast<uintptr_t>(propObj) - 0x10;
         uintptr_t vtable = *reinterpret_cast<uintptr_t*>(actualPlayer);
         if (vtable > 0x00400000 && vtable < 0x01600000) {
-            int16_t ca = *reinterpret_cast<int16_t*>(actualPlayer + 0x14);
-            if (ca > 0 && ca <= 200) {
+            int16_t ca     = *reinterpret_cast<int16_t*>(actualPlayer + 0x14);
+            int16_t pa     = *reinterpret_cast<int16_t*>(actualPlayer + 0x16);
+            int16_t height = *reinterpret_cast<int16_t*>(actualPlayer + 0x1E);
+
+            if (ca > 0 && ca <= 200 && pa > 0 && pa <= 200 && height >= 120 && height <= 230) {
+                uint32_t key = (static_cast<uint32_t>(static_cast<uint16_t>(height)) << 16) |
+                                static_cast<uint32_t>(static_cast<uint16_t>(pa));
+                s_PlayerCACache[key] = ca;
+            }
+
+            if (fourCC == 0x50686569 && outVariant && ca > 0 && ca <= 200) {
                 WriteCAIntoVariant(outVariant, ca);
                 return true;
             }
@@ -67,26 +80,22 @@ bool __fastcall Hooked_ActualPlayerGetProp(int* propObj, void* /*edx*/, uint32_t
 }
 
 // 2. Player Personal / Profile Screen (0x00546760)
-//    panel + 0x1268 holds PERSON*; panel + 0x1436 holds Height (replaced with CA)
 void __fastcall Hooked_DeserializeProfile(void* panel, void* /*edx*/, int msg) {
     Original_DeserializeProfile(panel, msg);
 
     if (!panel) return;
 
     uintptr_t p = reinterpret_cast<uintptr_t>(panel);
-    uintptr_t personPtr = *reinterpret_cast<uintptr_t*>(p + 0x1268);
-    if (personPtr > 0x00400000) {
-        uintptr_t personVtable = *reinterpret_cast<uintptr_t*>(personPtr);
-        if (personVtable > 0x00400000 && personVtable < 0x01600000) {
-            using GetChildObj_t = uintptr_t(__thiscall*)(void*, uint32_t);
-            GetChildObj_t getChild = reinterpret_cast<GetChildObj_t>(*reinterpret_cast<uintptr_t*>(personVtable + 0x14));
-            uintptr_t actualPlayer = getChild(reinterpret_cast<void*>(personPtr), 0x50686569);
-            if (actualPlayer > 0x00400000) {
-                int16_t ca = *reinterpret_cast<int16_t*>(actualPlayer + 0x14);
-                if (ca > 0 && ca <= 200) {
-                    *reinterpret_cast<int16_t*>(p + 0x1436) = ca;
-                }
-            }
+    int16_t* heightPtr = reinterpret_cast<int16_t*>(p + 0x1436);
+    int16_t  height    = *heightPtr;
+    int16_t  pa        = *reinterpret_cast<int16_t*>(p + 0x1438);
+
+    if (height >= 120 && height <= 230 && pa > 0 && pa <= 200) {
+        uint32_t key = (static_cast<uint32_t>(static_cast<uint16_t>(height)) << 16) |
+                        static_cast<uint32_t>(static_cast<uint16_t>(pa));
+        auto it = s_PlayerCACache.find(key);
+        if (it != s_PlayerCACache.end()) {
+            *heightPtr = it->second;
         }
     }
 }
@@ -120,4 +129,5 @@ void RemoveUIHelperHooks() {
         MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_PROFILE_DESERIALIZE));
         Original_DeserializeProfile = nullptr;
     }
+    s_PlayerCACache.clear();
 }
