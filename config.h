@@ -9,6 +9,9 @@ struct FM07Config {
     bool SquarePassPriority   = true;
     bool LongShotDiscipline   = true;
     bool ThroughBallVision    = true;
+
+    // [BugFixes]
+    bool RegenStaffAttributes = true;
 };
 
 extern FM07Config g_Config;
