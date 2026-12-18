@@ -3,9 +3,7 @@
 #include "MinHook.h"
 #include <windows.h>
 #include <cstdint>
-#include <cstdio>
 #include <cstring>
-#include <string>
 
 namespace {
 
@@ -69,29 +67,26 @@ bool __fastcall Hooked_ActualPlayerGetProp(int* propObj, void* /*edx*/, uint32_t
 }
 
 // 2. Player Personal / Profile Screen (0x00546760)
+//    panel + 0x1268 holds PERSON*; panel + 0x1436 holds Height (replaced with CA)
 void __fastcall Hooked_DeserializeProfile(void* panel, void* /*edx*/, int msg) {
     Original_DeserializeProfile(panel, msg);
 
     if (!panel) return;
 
     uintptr_t p = reinterpret_cast<uintptr_t>(panel);
-    if (g_Config.DebugLogging) {
-        char exePath[MAX_PATH] = { 0 };
-        GetModuleFileNameA(nullptr, exePath, MAX_PATH);
-        std::string dir(exePath);
-        size_t pos = dir.find_last_of("\\/");
-        if (pos != std::string::npos) dir = dir.substr(0, pos + 1);
-        FILE* f = nullptr;
-        if (fopen_s(&f, (dir + "fm07_ui_debug.log").c_str(), "a") == 0 && f) {
-            fprintf(f, "[0x00546760] H=%d PA=%d | ptrs: ",
-                static_cast<int>(*reinterpret_cast<int16_t*>(p + 0x1436)),
-                static_cast<int>(*reinterpret_cast<int16_t*>(p + 0x1438)));
-            for (uintptr_t off = 0x1260; off <= 0x12B8; off += 4) {
-                uintptr_t val = *reinterpret_cast<uintptr_t*>(p + off);
-                fprintf(f, "+0x%04X=0x%08X ", static_cast<uint32_t>(off), static_cast<uint32_t>(val));
+    uintptr_t personPtr = *reinterpret_cast<uintptr_t*>(p + 0x1268);
+    if (personPtr > 0x00400000) {
+        uintptr_t personVtable = *reinterpret_cast<uintptr_t*>(personPtr);
+        if (personVtable > 0x00400000 && personVtable < 0x01600000) {
+            using GetChildObj_t = uintptr_t(__thiscall*)(void*, uint32_t);
+            GetChildObj_t getChild = reinterpret_cast<GetChildObj_t>(*reinterpret_cast<uintptr_t*>(personVtable + 0x14));
+            uintptr_t actualPlayer = getChild(reinterpret_cast<void*>(personPtr), 0x50686569);
+            if (actualPlayer > 0x00400000) {
+                int16_t ca = *reinterpret_cast<int16_t*>(actualPlayer + 0x14);
+                if (ca > 0 && ca <= 200) {
+                    *reinterpret_cast<int16_t*>(p + 0x1436) = ca;
+                }
             }
-            fprintf(f, "\n");
-            fclose(f);
         }
     }
 }
