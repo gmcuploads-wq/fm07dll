@@ -8,6 +8,7 @@
 #include <deque>
 #include <string>
 #include <unordered_map>
+#include <cstdarg>
 
 namespace MatchAI {
 
