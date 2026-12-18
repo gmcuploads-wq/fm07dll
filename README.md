@@ -62,7 +62,7 @@ DebugLogging=0
 
 ## Reverse-Engineering Maps
 
-All verified `fm.exe` (`v7.0.2`) function addresses, vtables, and struct layouts are maintained in [`maps/INDEX.md`](maps/INDEX.md):
+All verified `fmpatched.exe` (`v7.0.2` based) function addresses, vtables, and struct layouts are maintained in [`maps/INDEX.md`](maps/INDEX.md):
 
 * [`maps/MATCH_ENGINE_MAP.md`](maps/MATCH_ENGINE_MAP.md) — `MATCH`, `MATCH_TEAM`, `AI_MANAGER`, `MATCH_PLAYER`, and pass scoring
 * [`maps/REGEN_DATABASE_MAP.md`](maps/REGEN_DATABASE_MAP.md) — `REGENERATION_MANAGER`, `ACTUAL_PLAYER`, `ACTUAL_NON_PLAYER`, `CLUB`, and attribute offsets
