@@ -1,6 +1,6 @@
-# FM 2007 (`fm.exe` v7.0.2) Reverse Engineering Master Map
+# FM 2007 (`fmpatched.exe` base v7.0.2) Reverse Engineering Master Map
 
-* **Binary:** `fm.exe` (32-bit x86 PE, Image Base `0x00400000`, no ASLR)
+* **Binary:** `fmpatched.exe` (32-bit x86 PE, Image Base `0x00400000`, no ASLR)
 * **Compiler / ABI:** MSVC 32-bit (`__thiscall` passes `this` in `ECX` with callee stack cleanup; `__fastcall` passes first two `<= 32-bit` args in `ECX`, `EDX`; `__cdecl` uses caller stack cleanup)
 * **Proxy DLL:** `dsound.dll` (`gmcuploads-wq/fm07dll`) using MinHook + static Zstandard
 
