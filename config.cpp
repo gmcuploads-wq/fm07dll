@@ -26,8 +26,26 @@ static void WriteDefaultIniIfMissing(const std::string& iniPath) {
     }
 
     fprintf(f,
+        "[System]\n"
+        "; Uses Zstandard compression for new .fm saves while remaining 100%% compatible with older zlib saves (1 = on, 0 = off)\n"
+        "\n"
+        "[Economy]\n"
+        "UseZstdCompression=1\n"
+        "; Dynamically adjusts league reputation, nation reputation, and youth rating every June 25\n"
+        "DynamicLeagueRep=1\n"
+        "; Scales TV and competition prize payouts proportionally to updated division reputation\n"
+        "DynamicTVMoney=1\n"
+        "\n"
+        "[Helpers]\n"
+        "; Marks positive journalist responses with [+] and locks unanswered media questions as Must Respond\n"
+        "MediaHelper=1\n"
+        "; Automatically switches human matches to Split View and presses Play once per match day\n"
+        "AutoSplitViewPlay=1\n"
+        "; Prevents unrealistic mid-table board expectations for newly promoted clubs\n"
+        "PromotedBoardFix=1\n"
+        "\n"
         "[MatchAI]\n"
-        "; Allows AI managers to react earlier when outfield players become heavily fatigued (1 = on, 0 = off)\n"
+        "; Allows AI managers to react earlier when outfield players become heavily fatigued\n"
         "SmartSubstitutions=1\n"
         "; Applies personality-preserving late-game tactical nudges when chasing or protecting a 1-goal margin\n"
         "AdaptiveAIMentality=1\n"
@@ -43,6 +61,10 @@ static void WriteDefaultIniIfMissing(const std::string& iniPath) {
         "[BugFixes]\n"
         "; Prevents newly generated regen staff from spawning with 0/1 in secondary coaching and physio attributes\n"
         "RegenStaffAttributes=1\n"
+        "\n"
+        "[Diagnostics]\n"
+        "; Logs per-match AI trigger counts and regen staff stats to fm07_match_ai.log (1 = on, 0 = off)\n"
+        "DebugLogging=0\n"
     );
 
     fclose(f);
@@ -53,11 +75,21 @@ void LoadFM07Config() {
     WriteDefaultIniIfMissing(iniPath);
 
     const char* p = iniPath.c_str();
-    g_Config.SmartSubstitutions   = GetPrivateProfileIntA("MatchAI",  "SmartSubstitutions",   1, p) != 0;
-    g_Config.AdaptiveAIMentality  = GetPrivateProfileIntA("MatchAI",  "AdaptiveAIMentality",  1, p) != 0;
-    g_Config.BetterCrossTargeting = GetPrivateProfileIntA("MatchAI",  "BetterCrossTargeting", 1, p) != 0;
-    g_Config.SquarePassPriority   = GetPrivateProfileIntA("MatchAI",  "SquarePassPriority",   1, p) != 0;
-    g_Config.LongShotDiscipline   = GetPrivateProfileIntA("MatchAI",  "LongShotDiscipline",   1, p) != 0;
-    g_Config.ThroughBallVision    = GetPrivateProfileIntA("MatchAI",  "ThroughBallVision",    1, p) != 0;
-    g_Config.RegenStaffAttributes = GetPrivateProfileIntA("BugFixes", "RegenStaffAttributes", 1, p) != 0;
+    g_Config.UseZstdCompression   = GetPrivateProfileIntA("System",     "UseZstdCompression",   1, p) != 0;
+    g_Config.DynamicLeagueRep     = GetPrivateProfileIntA("Economy",     "DynamicLeagueRep",     1, p) != 0;
+    g_Config.DynamicTVMoney       = GetPrivateProfileIntA("Economy",     "DynamicTVMoney",       1, p) != 0;
+
+    g_Config.MediaHelper          = GetPrivateProfileIntA("Helpers",     "MediaHelper",          1, p) != 0;
+    g_Config.AutoSplitViewPlay    = GetPrivateProfileIntA("Helpers",     "AutoSplitViewPlay",    1, p) != 0;
+    g_Config.PromotedBoardFix     = GetPrivateProfileIntA("Helpers",     "PromotedBoardFix",     1, p) != 0;
+
+    g_Config.SmartSubstitutions   = GetPrivateProfileIntA("MatchAI",     "SmartSubstitutions",   1, p) != 0;
+    g_Config.AdaptiveAIMentality  = GetPrivateProfileIntA("MatchAI",     "AdaptiveAIMentality",  1, p) != 0;
+    g_Config.BetterCrossTargeting = GetPrivateProfileIntA("MatchAI",     "BetterCrossTargeting", 1, p) != 0;
+    g_Config.SquarePassPriority   = GetPrivateProfileIntA("MatchAI",     "SquarePassPriority",   1, p) != 0;
+    g_Config.LongShotDiscipline   = GetPrivateProfileIntA("MatchAI",     "LongShotDiscipline",   1, p) != 0;
+    g_Config.ThroughBallVision    = GetPrivateProfileIntA("MatchAI",     "ThroughBallVision",    1, p) != 0;
+
+    g_Config.RegenStaffAttributes = GetPrivateProfileIntA("BugFixes",    "RegenStaffAttributes", 1, p) != 0;
+    g_Config.DebugLogging         = GetPrivateProfileIntA("Diagnostics", "DebugLogging",         0, p) != 0;
 }
