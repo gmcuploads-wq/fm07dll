@@ -288,20 +288,21 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
         }
     }
 
-    // B. LongShotDiscipline (200..380 units = 18m..35m zone; reward progressive pass/layoff)
+    // B. LongShotDiscipline (200..380 units = 18m..35m zone; match attributes at +0xF48 use 0..100 scale, ~58 = 12/20)
     if (g_Config.LongShotDiscipline && distToGoalLine >= 200 && distToGoalLine <= 380) {
         int longShotsAttr   = *(int*)(p + 0xF48);
         int longShotsSlider = *(int*)(p + 0x1014);
-        if (longShotsAttr < 12 && longShotsSlider < 15 &&
+        if (longShotsAttr < 58 && longShotsSlider < 15 &&
             (targetDistToGoalLine + 15 < distToGoalLine || targetDistToGoalLine < 195) &&
             targetLateralOffset < 190) {
             int decisions = *(int*)(p + 0xF64);
-            int bonus = 140 + decisions * 8;
+            int bonus = 140 + decisions * 4;
             passScore += bonus;
             outBestPass[0x0C] = passScore;
             stats.longShotPasses++;
         }
     }
+
 
     // C. ThroughBallVision (actionId 0x68 = open-play through ball)
     if (g_Config.ThroughBallVision && actionId == 0x68) {
