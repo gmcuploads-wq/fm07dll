@@ -1,87 +1,62 @@
-# FM 2007 Engine Overhaul (`dsound.dll` Proxy)
+# FM 2007 Modernization & AI Enhancement Patch (`dsound.dll`)
 
-A 32-bit (`x86`) `dsound.dll` proxy plugin for **Football Manager 2007** (`fmpatched.exe`, base `0x00400000`) built with **MinHook** and static **Zstandard (`zstd`)**. It modernizes save/load speed, adds dynamic world progression, refines match tactical AI and newgen generation, and improves journalist and boardroom quality-of-life while keeping `.fm` saves compatible.
-
----
-
-## Core Features
-
-1. **Zstandard Save Compression (`0x00E1B030`, `0x00E1B240`)**: Compresses save streams `>= 64 KB` with Zstd (`level 2`, magic `0xFD2FB528`) and falls back to native `zlib` when loading legacy `.fm` files.
-2. **Dynamic League Reputation (`0x0076B520`)**: Runs every June 25 (`dayOfYear >= 175`) to adjust division reputation (`5%` annual step) using top-6 club strength (`3.5x`), league depth (`1.0x`), and up to `+150` continental surge bonus, logging to `fm07_reputation.log`.
-3. **Dynamic Nation Prestige & Youth Rating**: Adjusts each top-flight nation's reputation (`+0x0E`) by `10%` of the gap toward its top division and shifts `youth_rating` (`+0x14`, `15..195`) by `±1..2` per season.
-4. **Dynamic TV & Prize Money (`0x0076AD70`)**: Scales non-transfer scheduled payouts by `(current_rep / baseline_rep)^2` (`0.50x..4.00x`) for both AI and human clubs.
-5. **Journalist Media Helper (`0x00DD5BB0`, `0x004EF160`)**: Tags constructive media replies with `[+]` via `SI_StringData::insert` (`0x00DD3DE0`) and promotes unanswered media inbox items (`-2`) so `Continue` locks as `Must Respond`.
-6. **Auto Split View & Play (`0x006E10B0`)**: Sends a once-per-match-day client click to switch human matches to Split View (`(47, 420)`) and press Play (`(43, 575)`).
-7. **Promoted Board Expectations (`0x00440000`)**: Lowers unrealistic mid-table demands on newly promoted clubs to *Relegation Battle* (`5`), logging changes to `fm07_board.log`.
-8. **Match AI, Newgens & Staff Fixes (`0x00A71F70`, `0x00A83FB0`, `0x00AB60D0`, `0x00BEA790`, `0x00B73DE0`, `0x00823990`)**:
-   * **Smart Substitutions**: Relaxes AI sub cooldown (`+0xA08`) when outfielders drop below `60%` after 55' or `50%` after 46'.
-   * **Adaptive Mentality**: Applies a relative `+2` nudge when trailing by 1 goal after 72' (excluding heavy underdogs) or `-2` when protecting a 1-goal lead after 80'.
-   * **Pass, Cross & Shot AI**: Boosts byline cutbacks, redirects crosses to stronger aerial targets, discourages weak long shooters outside the box, and rewards high-vision playmakers for killer through-balls.
-   * **Newgen Balance & Academy Scaling**: Converts `28%` of central-only newgens into natural `DL`/`WBL` or `DR`/`WBR` fullbacks before attribute generation, and boosts youth intake `PA` (`+6..+14`, max `185`) when club youth setup rating `>= 75`.
-   * **Regen Staff Fix**: Seeds secondary coaching/physio attributes (`+0x1C..+0x23`) to `6..13` instead of `0`.
+An x86 DLL proxy (`dsound.dll`) for **Football Manager 2007 (v7.0.2, `fm_patched.exe` image base `0x00400000`)** built with MinHook that modernizes save-game compression, enhances 2D match-engine AI decision-making, seeds realistic hidden attributes on regenerated staff, and displays Current Ability (`CA`) and Potential Ability (`PA`) cleanly across Squad Views and Player Profiles.
 
 ---
 
-## Configuration (`fm07_fixes.ini`)
+## Installation
 
-Generated automatically next to `fmpatched.exe` on first launch:
+1. Build the project in **Release | Win32 (x86)** to produce `dsound.dll`.
+2. Copy `dsound.dll` and `fm07_zstd.ini` into your Football Manager 2007 root directory (next to `fm_patched.exe`).
+3. Launch `fm_patched.exe` normally. All features are toggled via `fm07_zstd.ini` without modifying the executable on disk.
+
+---
+
+## Configuration (`fm07_zstd.ini`)
 
 ```ini
-[System]
-UseZstdCompression=1
-
-[Economy]
-DynamicLeagueRep=1
-DynamicTVMoney=1
-
-[Helpers]
-MediaHelper=1
-AutoSplitViewPlay=1
-PromotedBoardFix=1
+[Compression]
+EnableZstd=1
+CompressionLevel=3
 
 [MatchAI]
 SmartSubstitutions=1
 AdaptiveAIMentality=1
-BetterCrossTargeting=1
 SquarePassPriority=1
+BetterCrossTargeting=1
 LongShotDiscipline=1
 ThroughBallVision=1
 
-[Newgens]
-NewgenPositionBalance=1
-YouthAcademyScaling=1
-
-[BugFixes]
+[Regen]
 RegenStaffAttributes=1
 
-[Diagnostics]
+[UI]
+ShowCAAndPAInProfile=1
+
+[Logging]
 DebugLogging=0
 ```
 
 ---
 
-## Reverse-Engineering Maps
+## Features
 
-All verified `fmpatched.exe` (`v7.0.2` based) function addresses, vtables, and struct layouts are maintained in [`maps/INDEX.md`](maps/INDEX.md):
+### 1. Zstandard Save-Game Compression (`[Compression]`)
+* **Transparent Zstd Serialization**: Replaces legacy zlib save-stream compression/decompression with Zstandard (`EnableZstd=1`, `CompressionLevel=1..22`) while remaining 100% backward-compatible with existing vanilla `.fm` save files.
 
-* [`maps/MATCH_ENGINE_MAP.md`](maps/MATCH_ENGINE_MAP.md) — `MATCH`, `MATCH_TEAM`, `AI_MANAGER`, `MATCH_PLAYER`, and pass scoring
-* [`maps/REGEN_DATABASE_MAP.md`](maps/REGEN_DATABASE_MAP.md) — `REGENERATION_MANAGER`, `ACTUAL_PLAYER`, `ACTUAL_NON_PLAYER`, `CLUB`, and attribute offsets
-* [`maps/ECONOMY_FINANCE_MAP.md`](maps/ECONOMY_FINANCE_MAP.md) — Zstd streams, `FINANCE_MANAGER`, `REAL_COMP`, `NATION`, and calendar globals
-* [`maps/UI_MEDIA_BOARD_MAP.md`](maps/UI_MEDIA_BOARD_MAP.md) — `HumanMatchScreen`, `BuildLocalizedString`, `NEWS_ITEM`, and `CLUB_CONFIDENCE`
+### 2. 2D Match-Engine AI Enhancements (`[MatchAI]`)
+* **`SmartSubstitutions`**: Reduces the AI substitution cooldown (`team + 0xA08`) when an on-pitch outfielder (`+0xAD4 == 1`) drops below `60%` condition after the 55th minute or `50%` after halftime, preventing late-game exhaustion collapses.
+* **`AdaptiveAIMentality`**: Adjusts AI tactical mentality (`+0x986`), tempo (`+0x989`), and closing down (`+0x98C`) in the closing stages—pushing `+2` mentality/pressing and `+1` tempo when trailing by 1 goal from the 70th minute (within `3500` reputation), and tightening `-2` mentality/tempo when protecting a 1-goal lead from the 80th minute.
+* **`SquarePassPriority`**: Rewards square cutbacks (`+420 + (Teamwork + Decisions) * 10`) when an attacker reaches the byline/wide box (`distToGoalLine < 180`, `lateralOffset > 125`) and a teammate is open centrally (`targetLateralOffset < 140`).
+* **`BetterCrossTargeting`**: Intercepts open-play crosses (`actionId == 0x69`) and redirects the target to an on-pitch teammate in the box (`tDistY < 180`, `tLatX < 155`) with a significantly higher aerial profile (`Heading*2 + Jumping*2 + Strength + OffTheBall`).
+* **`LongShotDiscipline`**: Encourages poor-to-average long shooters (`LongShots < 58` on the `0..100` match scale, `~12/20`, with slider `< 15`) in the `200..380` unit (`18m..35m`) zone to lay off progressive passes into space rather than taking low-percentage shots.
+* **`ThroughBallVision`**: Boosts open-play through-balls (`actionId == 0x68`) by `+110 + (VisionSum - 40) * 10` for creative playmakers (`Creativity + Passing + Decisions >= 40`) splitting the defense (`targetDistToGoalLine + 35 < distToGoalLine`).
 
----
+### 3. Regen Staff Attribute Seeding (`[Regen]`)
+* **`RegenStaffAttributes`**: Hooks `NON_PLAYER` construction (`0x00823990`) to seed non-zero baseline coaching and judging attributes (`0x1C..0x23`) on newly generated staff members instead of leaving them uninitialized.
 
-## Repository Layout & Installation
+### 4. CA & PA UI Display (`[UI]`)
+* **`ShowCAAndPAInProfile`**: Displays Current Ability (`CA`) in place of Height across Squad Views, Search/Shortlist tables (`0x009D4BB0`), and Player Profiles (`0x00546760`), and strips the `" cm"` (`0x012BDBBC`) and `" kg"` (`0x012C3FE4`) unit strings so `CA` and `PA` appear as clean integers.
 
-* `dllmain.cpp` — `dsound.dll` proxy exports, crash logger (`fm07_crash.log`), Zstd hooks, and dynamic reputation/TV hooks
-* `config.h` / `config.cpp` — `fm07_fixes.ini` generator and loader
-* `match_ai.h` / `match_ai.cpp` — Match AI, newgen balance, youth academy scaling, regen staff fix, and `fm07_match_ai.log` telemetry
-* `media_helper.h` / `media_helper.cpp` — `[+]` positive reply tagger and `Must Respond` lock
-* `match_helper.h` / `match_helper.cpp` — Match Split View and auto-Play automation
-* `board_helper.h` / `board_helper.cpp` — Newly promoted club board expectation scaler
-* `startup_profiler.h` / `startup_profiler.cpp` — Startup profiling
-
-### Quick Start
-1. Build **Win32 (`x86`) Release** (or download the `dsound.dll` artifact from GitHub Actions).
-2. Copy `dsound.dll` into your **Football Manager 2007** directory alongside `fmpatched.exe` (proxies audio to `C:\Windows\System32\dsound.dll`).
-3. Launch the game; `fm07_fixes.ini` will be created on first run.
+### 5. Per-Match Telemetry (`[Logging]`)
+* **`DebugLogging`**: When set to `1`, writes one deduplicated summary line per completed full-detail match to `fm07_match_ai.log`. Keep at `0` during normal play for zero disk I/O overhead.
