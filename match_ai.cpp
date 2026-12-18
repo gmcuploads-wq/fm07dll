@@ -1,277 +1,228 @@
-#include "match_ai.h"
+#include "pch.h"
+#include "hooks.h"
 #include "config.h"
-#include "MinHook.h"
-#include <windows.h>
+#include <cmath>
+#include <algorithm>
 
-namespace {
-
-    // -------------------------------------------------------------------------
-    // FM 2007 (base 0x00400000) Function Addresses
-    // -------------------------------------------------------------------------
-    constexpr uintptr_t ADDR_LOAD_FORMATION_PRESET = 0x0084E370; // bool __thiscall (void* this, char formationId, uint16_t version)
-    constexpr uintptr_t ADDR_EVAL_SUITABILITY       = 0x00A4BEC0; // int  __thiscall (void* player, ...)
-    constexpr uintptr_t ADDR_APPLY_EVENT_RATING     = 0x00A4FAA0; // void __thiscall (void* player, int delta)
-    constexpr uintptr_t ADDR_LOAD_TACTICS           = 0x00A75E00; // void __fastcall (void* aiMgr)
-    constexpr uintptr_t ADDR_EVAL_TACTICS_SUBS      = 0x00A83FB0; // void __fastcall (void* aiMgr, uint8_t evalFlags)
-
-    // -------------------------------------------------------------------------
-    // Verified Struct Offsets
-    // -------------------------------------------------------------------------
-    // MATCH
-    constexpr size_t OFF_MATCH_TICK         = 0x5F254; // int: 8 ticks/sec, 480 ticks/min
-
-    // TEAM
-    constexpr size_t OFF_TEAM_PLAYERS       = 0x053C;  // MATCH_PLAYER* array
-    constexpr size_t OFF_TEAM_SQUAD_COUNT   = 0x0701;  // char
-
-    // MATCH_MANAGER
-    constexpr size_t OFF_AIMGR_MATCH        = 0x0064;  // MATCH*
-    constexpr size_t OFF_AIMGR_TEAM         = 0x0068;  // TEAM*
-    constexpr size_t OFF_AIMGR_IS_HUMAN     = 0x0967;  // char (0 = AI, 1 = Human)
-    constexpr size_t OFF_AIMGR_PREF_FORM    = 0x0969;  // char (Preferred formation ID)
-    constexpr size_t OFF_AIMGR_ATT_FORM     = 0x096A;  // char (Attacking formation ID)
-    constexpr size_t OFF_AIMGR_LAST_EVAL    = 0x0A08;  // int (Last tactical/sub eval tick)
-    constexpr size_t OFF_AIMGR_ACTIVE_FORM  = 0x0F74;  // char (Active formation ID)
-    constexpr size_t OFF_AIMGR_SUBS_LEFT    = 0x0F8C;  // char (Remaining subs)
-
-    // MATCH_PLAYER
-    constexpr size_t OFF_PLAYER_BASE_COND   = 0x00BC;  // int (0..10000)
-    constexpr size_t OFF_PLAYER_FATIGUE     = 0x00C0;  // int (accumulated drain)
-    constexpr size_t OFF_PLAYER_SLOT        = 0x0915;  // char (0..10)
-    constexpr size_t OFF_PLAYER_ROLE_FLAGS  = 0x0982;  // uint8_t (bit 0 = GK)
-    constexpr size_t OFF_PLAYER_STATUS      = 0x0AD4;  // char (1 = On pitch)
-    constexpr size_t OFF_PLAYER_RATING      = 0x0CC4;  // int (1000..10000 -> 1.0..10.0)
-
-    // Thread-local tracker for the MATCH_MANAGER currently inside load_tactics()
-    thread_local uintptr_t g_currentLoadTacticsMgr = 0;
-
-    // -------------------------------------------------------------------------
-    // Original Function Typedefs & Trampolines
-    // -------------------------------------------------------------------------
-    using EvalTacticsSubs_t = void(__fastcall*)(uintptr_t aiMgr, uint8_t evalFlags);
-    using LoadTactics_t     = void(__fastcall*)(uintptr_t aiMgr);
-    using LoadFormation_t   = char(__fastcall*)(uintptr_t thisPtr, uintptr_t edx, char formationId, uint16_t version);
-    using ApplyRating_t     = void(__fastcall*)(uintptr_t player, uintptr_t edx, int delta);
-    using EvalSuitability_t = int(__fastcall*)(
-        uintptr_t player, uintptr_t edx,
-        uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4,
-        uint32_t a5, uint32_t a6, uint32_t a7, uint32_t a8, uint32_t a9);
-
-    EvalTacticsSubs_t oEvalTacticsSubs = nullptr;
-    LoadTactics_t     oLoadTactics     = nullptr;
-    LoadFormation_t   oLoadFormation   = nullptr;
-    ApplyRating_t     oApplyRating     = nullptr;
-    EvalSuitability_t oEvalSuitability = nullptr;
-
-    // -------------------------------------------------------------------------
-    // Helpers
-    // -------------------------------------------------------------------------
-    inline int GetLiveCondition(uintptr_t player) {
-        int baseCond = *reinterpret_cast<int*>(player + OFF_PLAYER_BASE_COND);
-        int fatigue  = *reinterpret_cast<int*>(player + OFF_PLAYER_FATIGUE);
-        int cond = (baseCond - fatigue) / 100;
-        if (cond < 0) return 0;
-        if (cond > 10000) return 10000;
-        return cond;
-    }
-
-    // -------------------------------------------------------------------------
-    // Hook 1: MATCH_MANAGER::eval_tactics_subs (0x00A83FB0)
-    // Accelerates AI substitution checks after minute 55 when starters are
-    // visibly fatigued (< 66% condition) or playing poorly (< 5.8 rating).
-    // -------------------------------------------------------------------------
-    void __fastcall hkEvalTacticsSubs(uintptr_t aiMgr, uint8_t evalFlags) {
-        if (Config::EnableBetterAISubs && aiMgr != 0) {
-            char isHuman  = *reinterpret_cast<char*>(aiMgr + OFF_AIMGR_IS_HUMAN);
-            char subsLeft = *reinterpret_cast<char*>(aiMgr + OFF_AIMGR_SUBS_LEFT);
-
-            if (isHuman == 0 && subsLeft > 0) {
-                uintptr_t match = *reinterpret_cast<uintptr_t*>(aiMgr + OFF_AIMGR_MATCH);
-                uintptr_t team  = *reinterpret_cast<uintptr_t*>(aiMgr + OFF_AIMGR_TEAM);
-
-                if (match != 0 && team != 0) {
-                    int currentTick = *reinterpret_cast<int*>(match + OFF_MATCH_TICK);
-                    int minute      = currentTick / 480;
-
-                    if (minute >= Config::AISubMinMinute) {
-                        char squadCount = *reinterpret_cast<char*>(team + OFF_TEAM_SQUAD_COUNT);
-                        auto* players   = reinterpret_cast<uintptr_t*>(team + OFF_TEAM_PLAYERS);
-
-                        bool needsSub = false;
-                        int condThreshold   = Config::AISubConditionPercent * 100; // e.g. 66 -> 6600
-                        int ratingThreshold = Config::AISubPoorRating;             // e.g. 5800 (5.8)
-
-                        for (int i = 0; i < squadCount && i < 25; ++i) {
-                            uintptr_t p = players[i];
-                            if (p == 0) continue;
-
-                            char status     = *reinterpret_cast<char*>(p + OFF_PLAYER_STATUS);
-                            uint8_t flags   = *reinterpret_cast<uint8_t*>(p + OFF_PLAYER_ROLE_FLAGS);
-                            bool isGK       = (flags & 0x01) != 0;
-
-                            // Only check active outfield starters
-                            if (status == 1 && !isGK) {
-                                int liveCond = GetLiveCondition(p);
-                                int rating   = *reinterpret_cast<int*>(p + OFF_PLAYER_RATING);
-
-                                if (liveCond < condThreshold || (minute >= 60 && rating < ratingThreshold)) {
-                                    needsSub = true;
-                                    break;
-                                }
-                            }
-                        }
-
-                        if (needsSub) {
-                            // Vanilla cooldown is (100 - minute) * 120 ticks (up to 5,400 ticks = 11+ mins).
-                            // Cap cooldown to 960 ticks (2 minutes) so AI acts promptly at the next stoppage.
-                            int lastEval = *reinterpret_cast<int*>(aiMgr + OFF_AIMGR_LAST_EVAL);
-                            constexpr int MAX_COOLDOWN_TICKS = 960;
-                            if (currentTick - lastEval >= MAX_COOLDOWN_TICKS) {
-                                *reinterpret_cast<int*>(aiMgr + OFF_AIMGR_LAST_EVAL) = currentTick - 6000;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        oEvalTacticsSubs(aiMgr, evalFlags);
-    }
-
-    // -------------------------------------------------------------------------
-    // Hook 2: MATCH_PLAYER::eval_suitability (0x00A4BEC0)
-    // Applies a progressive fatigue penalty during AI sub-off candidate ranking
-    // (evalFlags & 0x4000000) so tired starters are replaced ahead of fresh ones.
-    // -------------------------------------------------------------------------
-    int __fastcall hkEvalSuitability(
-        uintptr_t player, uintptr_t edx,
-        uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4,
-        uint32_t a5, uint32_t a6, uint32_t a7, uint32_t a8, uint32_t a9)
-    {
-        int score = oEvalSuitability(player, edx, a1, a2, a3, a4, a5, a6, a7, a8, a9);
-
-        // a2 is evalFlags; bit 0x4000000 indicates AI manager ranking active players to sub off
-        if (Config::EnableBetterAISubs && player != 0 && (a2 & 0x4000000U) != 0) {
-            uint8_t flags = *reinterpret_cast<uint8_t*>(player + OFF_PLAYER_ROLE_FLAGS);
-            bool isGK     = (flags & 0x01) != 0;
-
-            if (!isGK) {
-                int liveCond = GetLiveCondition(player); // 0..10000
-                // Vanilla only penalizes heavily below 3750 (37.5%).
-                // Start penalizing progressively below 6800 (68.0%).
-                if (liveCond < 6800) {
-                    int deficit = 6800 - liveCond; // up to ~3000+
-                    score -= (deficit * 2);
-                }
-            }
-        }
-
-        return score;
-    }
-
-    // -------------------------------------------------------------------------
-    // Hook 3: MATCH_MANAGER::load_tactics (0x00A75E00) & load_formation (0x0084E370)
-    // Prevents AI managers from switching to the overpowered 4-2-4 (ID 2) or
-    // 3-4-3 (ID 4) panic formations late in matches unless that was already their
-    // preferred base formation.
-    // -------------------------------------------------------------------------
-    void __fastcall hkLoadTactics(uintptr_t aiMgr) {
-        g_currentLoadTacticsMgr = aiMgr;
-        oLoadTactics(aiMgr);
-        g_currentLoadTacticsMgr = 0;
-    }
-
-    char __fastcall hkLoadFormation(uintptr_t thisPtr, uintptr_t edx, char formationId, uint16_t version) {
-        if (Config::BlockAIPanicFormations && g_currentLoadTacticsMgr != 0) {
-            char isHuman = *reinterpret_cast<char*>(g_currentLoadTacticsMgr + OFF_AIMGR_IS_HUMAN);
-
-            if (isHuman == 0 && (formationId == 2 || formationId == 4)) {
-                char prefForm = *reinterpret_cast<char*>(g_currentLoadTacticsMgr + OFF_AIMGR_PREF_FORM);
-                char attForm  = *reinterpret_cast<char*>(g_currentLoadTacticsMgr + OFF_AIMGR_ATT_FORM);
-
-                // Only block if the manager's natural preferred formation isn't 4-2-4 or 3-4-3
-                if (prefForm != 2 && prefForm != 4) {
-                    if (attForm > 0 && attForm != 2 && attForm != 4) {
-                        formationId = attForm;
-                    } else if (prefForm > 0 && prefForm != 2 && prefForm != 4) {
-                        formationId = prefForm;
-                    } else {
-                        formationId = 9; // Balanced 4-3-3 / attacking 4-4-2 fallback
-                    }
-                    *reinterpret_cast<char*>(g_currentLoadTacticsMgr + OFF_AIMGR_ACTIVE_FORM) = formationId;
-                }
-            }
-        }
-
-        return oLoadFormation(thisPtr, edx, formationId, version);
-    }
-
-    // -------------------------------------------------------------------------
-    // Hook 4: MATCH_PLAYER::apply_event_rating (0x00A4FAA0)
-    // Balances match rating progression for Goalkeepers and defensive players
-    // without touching negative penalties or mentality confidence logic.
-    // -------------------------------------------------------------------------
-    void __fastcall hkApplyRating(uintptr_t player, uintptr_t edx, int delta) {
-        if (Config::EnableRatingBalance && player != 0 && delta > 0) {
-            uint8_t flags = *reinterpret_cast<uint8_t*>(player + OFF_PLAYER_ROLE_FLAGS);
-            bool isGK     = (flags & 0x01) != 0;
-            char slot     = *reinterpret_cast<char*>(player + OFF_PLAYER_SLOT);
-
-            if (isGK && Config::GKPositiveRatingBoostPct > 0) {
-                delta += (delta * Config::GKPositiveRatingBoostPct) / 100;
-            } else if (!isGK && slot >= 1 && slot <= 5 && Config::DefPositiveRatingBoostPct > 0) {
-                // Slots 1..4 are defenders, slot 5 is typically DM/defensive mid
-                delta += (delta * Config::DefPositiveRatingBoostPct) / 100;
-            }
-        }
-
-        oApplyRating(player, edx, delta);
-    }
-
-} // namespace
+// ============================================================================
+// FM 2007 (v7.0.2) Match Engine & Tactical AI Improvements
+// Verified offsets against fm.exe (Image Base 0x00400000):
+//   0x00A6A9B0 : TEAM::evaluate_substitutions (SmartSubstitutions)
+//   0x00A66C10 : TEAM::update_tactical_mentality (AdaptiveAIMentality)
+//   0x00ACA6D0 : MATCH_PLAYER::choose_cross_target (BetterCrossTargeting)
+//   0x00AB60D0 : MATCH_PLAYER::evaluate_pass_options (SquarePassPriority)
+// ============================================================================
 
 namespace MatchAI {
 
-    bool InstallHooks() {
-        if (MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_EVAL_TACTICS_SUBS),
-                          reinterpret_cast<LPVOID>(&hkEvalTacticsSubs),
-                          reinterpret_cast<LPVOID*>(&oEvalTacticsSubs)) != MH_OK) {
-            return false;
-        }
+// ----------------------------------------------------------------------------
+// 1. SmartSubstitutions (0x00A6A9B0)
+// ----------------------------------------------------------------------------
+typedef void(__thiscall* EvalSubs_t)(void* team, int matchPtr);
+static EvalSubs_t oEvalSubs = nullptr;
 
-        if (MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_EVAL_SUITABILITY),
-                          reinterpret_cast<LPVOID>(&hkEvalSuitability),
-                          reinterpret_cast<LPVOID*>(&oEvalSuitability)) != MH_OK) {
-            return false;
-        }
-
-        if (MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_LOAD_TACTICS),
-                          reinterpret_cast<LPVOID>(&hkLoadTactics),
-                          reinterpret_cast<LPVOID*>(&oLoadTactics)) != MH_OK) {
-            return false;
-        }
-
-        if (MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_LOAD_FORMATION_PRESET),
-                          reinterpret_cast<LPVOID>(&hkLoadFormation),
-                          reinterpret_cast<LPVOID*>(&oLoadFormation)) != MH_OK) {
-            return false;
-        }
-
-        if (MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_APPLY_EVENT_RATING),
-                          reinterpret_cast<LPVOID>(&hkApplyRating),
-                          reinterpret_cast<LPVOID*>(&oApplyRating)) != MH_OK) {
-            return false;
-        }
-
-        return true;
+static void __fastcall hkEvalSubs(void* team, void* /*edx*/, int matchPtr) {
+    if (!g_Config.SmartSubstitutions || !team || !matchPtr) {
+        oEvalSubs(team, matchPtr);
+        return;
     }
 
-    void RemoveHooks() {
-        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_APPLY_EVENT_RATING));
-        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_LOAD_FORMATION_PRESET));
-        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_LOAD_TACTICS));
-        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_EVAL_SUITABILITY));
-        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_EVAL_TACTICS_SUBS));
+    // Current match clock in seconds (match + 0x5F254, 4 ticks/sec -> / 240 = minute)
+    int currentTick = *(int*)(matchPtr + 0x5F254);
+    int minute = currentTick / 240;
+
+    // Scan active on-pitch players (team + 0x5DC array, count at team + 0x638)
+    uint8_t playerCount = *(uint8_t*)((uintptr_t)team + 0x638);
+    int* players = (int*)((uintptr_t)team + 0x5DC);
+
+    for (uint8_t i = 0; i < playerCount && i < 11; ++i) {
+        int p = players[i];
+        if (!p) continue;
+
+        // Skip goalkeeper (flag at p + 0x982 bit 0)
+        if ((*(uint8_t*)(p + 0x982) & 1) != 0) continue;
+
+        // Condition / stamina scale (p + 0x972, 0..100)
+        int condition = (int)(*(int8_t*)(p + 0x972));
+
+        // Lower fatigue threshold slightly so AI reacts before players hit red condition
+        if ((minute >= 55 && condition < 62) || (minute >= 45 && condition < 52)) {
+            // Nudge player fatigue accumulator (p + 0xC0) so vanilla sub evaluator prioritizes them
+            int* fatigueAcc = (int*)(p + 0xC0);
+            if (*fatigueAcc < 8500) {
+                *fatigueAcc = 8500;
+            }
+        }
     }
+
+    oEvalSubs(team, matchPtr);
+}
+
+// ----------------------------------------------------------------------------
+// 2. AdaptiveAIMentality (0x00A66C10)
+// ----------------------------------------------------------------------------
+typedef void(__thiscall* UpdateMentality_t)(void* team);
+static UpdateMentality_t oUpdateMentality = nullptr;
+
+static void __fastcall hkUpdateMentality(void* team, void* /*edx*/) {
+    oUpdateMentality(team);
+
+    if (!g_Config.AdaptiveAIMentality || !team) return;
+
+    int matchPtr = *(int*)((uintptr_t)team + 0x7E8);
+    if (!matchPtr) return;
+
+    // Skip human-controlled teams (isHuman flag at team + 0x530 -> + 0x970 bit 0)
+    int managerPtr = *(int*)((uintptr_t)team + 0x530);
+    if (managerPtr && ((*(uint8_t*)(managerPtr + 0x970) & 1) != 0)) return;
+
+    int minute = *(int*)(matchPtr + 0x5F254) / 240;
+    if (minute < 65) return;
+
+    // Goals scored by this team vs opponent (team + 0x720 / opponent at match + 0x5F22C / 0x5F230)
+    int teamA = *(int*)(matchPtr + 0x5F22C);
+    int teamB = *(int*)(matchPtr + 0x5F230);
+    int oppTeam = ((uintptr_t)team == (uintptr_t)teamA) ? teamB : teamA;
+    if (!oppTeam) return;
+
+    int myGoals = *(int*)((uintptr_t)team + 0x720);
+    int oppGoals = *(int*)((uintptr_t)oppTeam + 0x720);
+    int goalDiff = myGoals - oppGoals;
+
+    // Team mentality slider (team + 0x988, 1..20)
+    int8_t* teamMentality = (int8_t*)((uintptr_t)team + 0x988);
+
+    // Chasing a 1-goal deficit late: push mentality up to at least 15 (Attacking)
+    if (goalDiff == -1 && minute >= 72 && *teamMentality < 15) {
+        *teamMentality = 15;
+    }
+    // Protecting a 1-goal lead in the final 10 minutes: tighten up from reckless >16 to 12
+    else if (goalDiff == 1 && minute >= 80 && *teamMentality > 15) {
+        *teamMentality = 12;
+    }
+}
+
+// ----------------------------------------------------------------------------
+// 3. BetterCrossTargeting (0x00ACA6D0)
+// ----------------------------------------------------------------------------
+typedef int(__thiscall* ChooseCrossTarget_t)(void* player, int outTargetX, int outTargetY, int flags);
+static ChooseCrossTarget_t oChooseCrossTarget = nullptr;
+
+static int __fastcall hkChooseCrossTarget(void* player, void* /*edx*/, int outTargetX, int outTargetY, int flags) {
+    int bestTarget = oChooseCrossTarget(player, outTargetX, outTargetY, flags);
+
+    if (!g_Config.BetterCrossTargeting || !player || !bestTarget) {
+        return bestTarget;
+    }
+
+    // Check if there is a significantly stronger aerial target unmarked in the box
+    int teamPtr = *(int*)((uintptr_t)player + 0x68);
+    if (!teamPtr) return bestTarget;
+
+    auto getAerialScore = [](int p) -> int {
+        // Heading (0xF54), Jumping (0xF94), Strength (0xFA4), Off the Ball (0xF78)
+        int heading  = *(int*)(p + 0xF54);
+        int jumping  = *(int*)(p + 0xF94);
+        int strength = *(int*)(p + 0xFA4);
+        int offBall  = *(int*)(p + 0xF78);
+        return heading * 2 + jumping * 2 + strength + offBall;
+    };
+
+    int currentScore = getAerialScore(bestTarget);
+    int goalY = (*(int8_t*)((uintptr_t)player + 0x57) == 0) ? 0 : *(int*)((uintptr_t)player + 0x78);
+    int goalCenterX = *(int*)((uintptr_t)player + 0x80);
+
+    uint8_t count = *(uint8_t*)((uintptr_t)teamPtr + 0x638);
+    int* teammates = (int*)((uintptr_t)teamPtr + 0x5DC);
+
+    for (uint8_t i = 0; i < count && i < 11; ++i) {
+        int tm = teammates[i];
+        if (!tm || tm == (int)(uintptr_t)player || tm == bestTarget) continue;
+        if ((*(uint8_t*)(tm + 0x982) & 1) != 0) continue; // skip GK
+
+        int tx = *(int*)(tm + 0x44);
+        int ty = *(int*)(tm + 0x48);
+        if (std::abs(ty - goalY) < 150 && std::abs(tx - goalCenterX) < 140) {
+            int tmScore = getAerialScore(tm);
+            if (tmScore > currentScore + 18) {
+                bestTarget = tm;
+                currentScore = tmScore;
+                if (outTargetX) *(int*)outTargetX = tx;
+                if (outTargetY) *(int*)outTargetY = ty;
+            }
+        }
+    }
+
+    return bestTarget;
+}
+
+// ----------------------------------------------------------------------------
+// 4. SquarePassPriority (0x00AB60D0)
+//    Fixes players blasting shots from tight byline angles instead of squaring
+//    the ball across the box for an open teammate tap-in.
+// ----------------------------------------------------------------------------
+typedef bool(__thiscall* EvalPassOptions_t)(void* player, int* outBestPass, uint8_t flags);
+static EvalPassOptions_t oEvalPassOptions = nullptr;
+
+static bool __fastcall hkEvalPassOptions(void* player, void* /*edx*/, int* outBestPass, uint8_t flags) {
+    bool foundPass = oEvalPassOptions(player, outBestPass, flags);
+
+    if (!g_Config.SquarePassPriority || !foundPass || !player || !outBestPass) {
+        return foundPass;
+    }
+
+    // Only apply during open play (flags == 0, not a set piece, not goalkeeper)
+    if (flags != 0) return foundPass;
+    if ((*(uint8_t*)((uintptr_t)player + 0x982) & 1) != 0) return foundPass;
+    if (*(int8_t*)((uintptr_t)player + 0xADD) != 0) return foundPass;
+
+    int matchPtr = *(int*)((uintptr_t)player + 0x64);
+    if (!matchPtr || *(int*)(matchPtr + 0x653A0) != 0) return foundPass;
+
+    // outBestPass[0x0C] (+0x30) = pass utility score, outBestPass[0x0E] (+0x38) = target teammate
+    int passScore = outBestPass[0x0C];
+    int targetPlayer = outBestPass[0x0E];
+    if (passScore <= 0 || !targetPlayer) return foundPass;
+
+    int px = *(int*)((uintptr_t)player + 0x44);
+    int py = *(int*)((uintptr_t)player + 0x48);
+    int goalCenterX = *(int*)((uintptr_t)player + 0x80);
+    int goalY = (*(int8_t*)((uintptr_t)player + 0x57) == 0) ? 0 : *(int*)((uintptr_t)player + 0x78);
+
+    int distToGoalLine = std::abs(py - goalY);
+    int lateralOffset  = std::abs(px - goalCenterX);
+
+    // Ball carrier is wide near the opponent's byline (acute shooting angle)
+    if (distToGoalLine < 165 && lateralOffset > 115) {
+        int targetX = outBestPass[0x01];
+        int targetY = outBestPass[0x02];
+
+        int targetDistToGoalLine = std::abs(targetY - goalY);
+        int targetLateralOffset  = std::abs(targetX - goalCenterX);
+
+        // Target teammate is in a central scoring area inside the penalty box
+        if (targetDistToGoalLine < 185 &&
+            targetLateralOffset < 135 &&
+            targetLateralOffset + 45 < lateralOffset) {
+            // Scale bonus by passer's Teamwork (0xF7C) & Decisions (0xF64)
+            int teamwork  = *(int*)((uintptr_t)player + 0xF7C);
+            int decisions = *(int*)((uintptr_t)player + 0xF64);
+            int bonus = 420 + (teamwork + decisions) * 10;
+            outBestPass[0x0C] = passScore + bonus;
+        }
+    }
+
+    return foundPass;
+}
+
+// ----------------------------------------------------------------------------
+// Initialization
+// ----------------------------------------------------------------------------
+void Install() {
+    Hooks::CreateAndEnable(0x00A6A9B0, &hkEvalSubs,         reinterpret_cast<void**>(&oEvalSubs));
+    Hooks::CreateAndEnable(0x00A66C10, &hkUpdateMentality,  reinterpret_cast<void**>(&oUpdateMentality));
+    Hooks::CreateAndEnable(0x00ACA6D0, &hkChooseCrossTarget, reinterpret_cast<void**>(&oChooseCrossTarget));
+    Hooks::CreateAndEnable(0x00AB60D0, &hkEvalPassOptions,  reinterpret_cast<void**>(&oEvalPassOptions));
+}
 
 } // namespace MatchAI
