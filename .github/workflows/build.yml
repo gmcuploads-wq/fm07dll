@@ -16,7 +16,7 @@ jobs:
 
       - name: Compile dsound.dll
         shell: cmd
-        run: cl /O2 /MT /LD /EHsc dllmain.cpp media_helper.cpp match_helper.cpp board_helper.cpp startup_profiler.cpp match_ai.cpp /I "C:\vcpkg\installed\x86-windows-static\include" /link "C:\vcpkg\installed\x86-windows-static\lib\*.lib" /OUT:dsound.dll
+        run: cl /O2 /MT /LD /EHsc dllmain.cpp config.cpp media_helper.cpp match_helper.cpp board_helper.cpp startup_profiler.cpp match_ai.cpp /I "C:\vcpkg\installed\x86-windows-static\include" /link "C:\vcpkg\installed\x86-windows-static\lib\*.lib" /OUT:dsound.dll
 
       - name: Upload compiled dsound.dll
         uses: actions/upload-artifact@v7
