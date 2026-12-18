@@ -104,14 +104,13 @@ namespace
         HWND hwnd = GetFMWindow();
         if (hwnd != nullptr)
         {
-            // Step 1: Switch to Split View once
-            HardwareClickClient(hwnd, RATINGS_CLIENT_X, RATINGS_CLIENT_Y);
-
-            // Step 2: Click Play once after Split View switches
-            Sleep(350);
+            // Step 1: Click Play once after Split View switches
             HardwareClickClient(hwnd, PLAY_BUTTON_CLIENT_X, PLAY_BUTTON_CLIENT_Y);
+            // Step 2: Switch to Ratings View once
+            Sleep(350);
+            HardwareClickClient(hwnd, RATINGS_CLIENT_X, RATINGS_CLIENT_Y);
         }
-
+    
         return 0;
     }
 
