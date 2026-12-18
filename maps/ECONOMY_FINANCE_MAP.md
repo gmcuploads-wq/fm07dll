@@ -1,6 +1,6 @@
 # Economy, Reputation & Save Compression Memory Map
 
-Verified against `fm.exe` (`v7.0.2`, Image Base `0x00400000`).
+Image Base `0x00400000`
 
 ---
 
