@@ -8,20 +8,21 @@
 namespace {
 
 constexpr uintptr_t ADDR_ACTUAL_PLAYER_GET_PROP = 0x009D4BB0; // Squad View & tables (__thiscall, RET 8)
-constexpr uintptr_t ADDR_PERSON_BASE_GET_PROP   = 0x00B863E0; // Personal Screen & panels (__thiscall, RET 8)
+constexpr uintptr_t ADDR_PERSONAL_PANEL_BUILD   = 0x00540B60; // Player Personal Screen (__fastcall, 0 stack args)
 constexpr uintptr_t ADDR_VARIANT_SET_INT16      = 0x00DF43B0; // __thiscall, 1 stack arg (RET 4)
 constexpr uintptr_t ADDR_VARIANT_ASSIGN         = 0x00DF1C80; // __thiscall, 1 stack arg (RET 4)
 constexpr uintptr_t ADDR_VARIANT_DTOR           = 0x00DF1C70; // __thiscall, 0 stack args (RET)
 constexpr uintptr_t ADDR_STR_HEIGHT_CM          = 0x012BDBBC; // "<%number#1> cm[COMMENT..."
 constexpr uintptr_t ADDR_STR_WEIGHT_KG          = 0x012C3FE4; // "<%number#1> kg[COMMENT..."
 
-using GetProperty_t     = bool(__thiscall*)(int* propObj, uint32_t fourCC, void* outVariant);
-using VariantSetInt16_t = void(__thiscall*)(void* variant, int value);
-using VariantAssign_t   = void(__thiscall*)(void* dstVariant, const void* srcVariant);
-using VariantDtor_t     = void(__thiscall*)(void* variant);
+using GetProperty_t         = bool(__thiscall*)(int* propObj, uint32_t fourCC, void* outVariant);
+using BuildPersonalPanel_t  = void(__fastcall*)(uintptr_t panel);
+using VariantSetInt16_t     = void(__thiscall*)(void* variant, int value);
+using VariantAssign_t       = void(__thiscall*)(void* dstVariant, const void* srcVariant);
+using VariantDtor_t         = void(__thiscall*)(void* variant);
 
-GetProperty_t Original_ActualPlayerGetProp = nullptr;
-GetProperty_t Original_PersonBaseGetProp   = nullptr;
+GetProperty_t        Original_ActualPlayerGetProp = nullptr;
+BuildPersonalPanel_t Original_BuildPersonalPanel  = nullptr;
 
 const VariantSetInt16_t VariantSetInt16 = reinterpret_cast<VariantSetInt16_t>(ADDR_VARIANT_SET_INT16);
 const VariantAssign_t   VariantAssign   = reinterpret_cast<VariantAssign_t>(ADDR_VARIANT_ASSIGN);
@@ -65,27 +66,27 @@ bool __fastcall Hooked_ActualPlayerGetProp(int* propObj, void* /*edx*/, uint32_t
     return Original_ActualPlayerGetProp(propObj, fourCC, outVariant);
 }
 
-// 2. Player Personal Screen & Profile Panels (0x00B863E0)
-bool __fastcall Hooked_PersonBaseGetProp(int* propObj, void* /*edx*/, uint32_t fourCC, void* outVariant) {
-    bool ok = Original_PersonBaseGetProp(propObj, fourCC, outVariant);
-
-    if (ok && fourCC == 0x50686569 && propObj && outVariant) {
-        // Mirrors FUN_00b863e0: (**(code **)(param_1[-1] + 0x14))(0x50686569) returns ACTUAL_PLAYER*
-        uintptr_t personVtable = static_cast<uintptr_t>(static_cast<uint32_t>(propObj[-1]));
-        if (personVtable > 0x00400000 && personVtable < 0x01600000) {
-            using GetChildObj_t = uintptr_t(__thiscall*)(void*, uint32_t);
-            GetChildObj_t getChild = reinterpret_cast<GetChildObj_t>(*reinterpret_cast<uintptr_t*>(personVtable + 0x14));
-            uintptr_t actualPlayer = getChild(propObj - 1, fourCC);
-            if (actualPlayer > 0x00400000) {
-                int16_t ca = *reinterpret_cast<int16_t*>(actualPlayer + 0x14);
-                if (ca > 0 && ca <= 200) {
-                    WriteCAIntoVariant(outVariant, ca);
+// 2. Player Personal / Profile Panel (0x00540B60)
+void __fastcall Hooked_BuildPersonalPanel(uintptr_t panel) {
+    if (panel && *reinterpret_cast<uint8_t*>(panel + 0x1364) != 0) {
+        uintptr_t personPtr = *reinterpret_cast<uintptr_t*>(panel + 0x1294);
+        if (personPtr > 0x00400000) {
+            uintptr_t personVtable = *reinterpret_cast<uintptr_t*>(personPtr);
+            if (personVtable > 0x00400000 && personVtable < 0x01600000) {
+                using GetChildObj_t = uintptr_t(__thiscall*)(void*, uint32_t);
+                GetChildObj_t getChild = reinterpret_cast<GetChildObj_t>(*reinterpret_cast<uintptr_t*>(personVtable + 0x14));
+                uintptr_t actualPlayer = getChild(reinterpret_cast<void*>(personPtr), 0x50686569);
+                if (actualPlayer > 0x00400000) {
+                    int16_t ca = *reinterpret_cast<int16_t*>(actualPlayer + 0x14);
+                    if (ca > 0 && ca <= 200) {
+                        *reinterpret_cast<int16_t*>(panel + 0x1436) = ca;
+                    }
                 }
             }
         }
     }
 
-    return ok;
+    Original_BuildPersonalPanel(panel);
 }
 
 } // namespace
@@ -102,9 +103,9 @@ void InitUIHelperHooks() {
         reinterpret_cast<LPVOID*>(&Original_ActualPlayerGetProp)
     );
     MH_CreateHook(
-        reinterpret_cast<LPVOID>(ADDR_PERSON_BASE_GET_PROP),
-        reinterpret_cast<LPVOID>(&Hooked_PersonBaseGetProp),
-        reinterpret_cast<LPVOID*>(&Original_PersonBaseGetProp)
+        reinterpret_cast<LPVOID>(ADDR_PERSONAL_PANEL_BUILD),
+        reinterpret_cast<LPVOID>(&Hooked_BuildPersonalPanel),
+        reinterpret_cast<LPVOID*>(&Original_BuildPersonalPanel)
     );
 }
 
@@ -113,8 +114,8 @@ void RemoveUIHelperHooks() {
         MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_ACTUAL_PLAYER_GET_PROP));
         Original_ActualPlayerGetProp = nullptr;
     }
-    if (Original_PersonBaseGetProp) {
-        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_PERSON_BASE_GET_PROP));
-        Original_PersonBaseGetProp = nullptr;
+    if (Original_BuildPersonalPanel) {
+        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_PERSONAL_PANEL_BUILD));
+        Original_BuildPersonalPanel = nullptr;
     }
 }
