@@ -1,0 +1,71 @@
+# FM 2007 (`fm.exe` v7.0.2) Reverse Engineering Master Map
+
+* **Binary:** `fm.exe` (32-bit x86 PE, Image Base `0x00400000`, no ASLR)
+* **Compiler / ABI:** MSVC 32-bit (`__thiscall` passes `this` in `ECX` with callee stack cleanup; `__fastcall` passes first two `<= 32-bit` args in `ECX`, `EDX`; `__cdecl` uses caller stack cleanup)
+* **Proxy DLL:** `dsound.dll` (`gmcuploads-wq/fm07dll`) using MinHook + static Zstandard
+
+---
+
+## Domain Map Files
+
+| Map File | Scope | Key Classes Covered |
+| :--- | :--- | :--- |
+| [`MATCH_ENGINE_MAP.md`](MATCH_ENGINE_MAP.md) | Live match simulation, tactics, substitutions, open-play passing/crossing/shooting, replay scrubber | `MATCH`, `MATCH_TEAM`, `AI_MANAGER`, `MATCH_PLAYER` |
+| [`REGEN_DATABASE_MAP.md`](REGEN_DATABASE_MAP.md) | Newgen player & staff generation, PA/CA rolling, position weights, attributes, club/nation structs | `REGENERATION_MANAGER`, `PERSON`, `ACTUAL_PLAYER`, `ACTUAL_NON_PLAYER`, `CLUB`, `NATION` |
+| [`ECONOMY_FINANCE_MAP.md`](ECONOMY_FINANCE_MAP.md) | Save/load compression streams, annual June 25 finance tick, TV/prize scaling, calendar globals | `SI_CompressorContext`, `FINANCE_MANAGER`, `REAL_COMP`, `COMP` |
+| [`UI_MEDIA_BOARD_MAP.md`](UI_MEDIA_BOARD_MAP.md) | Match screen UI automation, journalist media responses, inbox locking, season board expectations | `HumanMatchScreen`, `SI_StringData`, `NEWS_ITEM`, `CLUB_CONFIDENCE`, `TRAINING_MANAGER` |
+
+---
+
+## Master Function Address Index (`0x00400000` Base)
+
+| Address | Ghidra Symbol | Calling Convention | Class / Role | Active Hook |
+| :--- | :--- | :--- | :--- | :--- |
+| `0x00440000` | `FUN_00440000` | `__thiscall` | `CLUB_CONFIDENCE::calc_season_expectations` | `board_helper.cpp` |
+| `0x004EF160` | `FUN_004ef160` | `__cdecl` | `GetHumanManager()` | `media_helper.cpp` |
+| `0x006E0330` | `FUN_006e0330` | `__thiscall` | `MATCH_SCREEN::receive_message` (`'slpv'` = `0x736C7076`) | Reference |
+| `0x006E10B0` | `FUN_006e10b0` | `__thiscall` (4 args) | `HumanMatchScreen::ctor` | `match_helper.cpp` |
+| `0x00727100` | `FUN_00727100` | `__thiscall` | `INBOX::get_news_count()` | Called by `media_helper.cpp` |
+| `0x00727110` | `FUN_00727110` | `__thiscall` | `INBOX::get_news_item(int index)` | Called by `media_helper.cpp` |
+| `0x0076AD70` | `FUN_0076ad70` | `__thiscall` | `FINANCE_MANAGER::ProcessScheduledPayment` | `dllmain.cpp` |
+| `0x0076B520` | `FUN_0076b520` | `__thiscall` | `FINANCE_MANAGER::receive_message` (June 25 rollover) | `dllmain.cpp` |
+| `0x00819D60` | `FUN_00819d60` | `__thiscall` | Replay / highlight scrubber (`match + 0x5F254`) | Reference |
+| `0x0081E990` | `FUN_0081e990` | `__cdecl` | `PERSON::assign_second_nationality(PERSON*)` | Reference |
+| `0x0081FD30` | `FUN_0081fd30` | `__cdecl` | `PickCityOfBirth(NATION*, CLUB*)` | Reference |
+| `0x00820313` | `FUN_00820310` | `__thiscall` | `REGENERATION_MANAGER::save_game` | Reference |
+| `0x00822A10` | `FUN_00822a10` | `__cdecl` | `PERSON::assign_city_of_birth(PERSON*, CLUB*)` | Reference |
+| `0x008238C0` | `FUN_008238c0` | `__fastcall` | `ACTUAL_PLAYER::ctor` (`0x6C` bytes) | Reference |
+| `0x00823990` | `FUN_00823990` | `__fastcall` | `ACTUAL_NON_PLAYER::ctor` (`0x24` bytes) | `match_ai.cpp` |
+| `0x00828110` | `FUN_00828110` | `__cdecl` | `REGENERATION_MANAGER::register_and_assign_person` | Reference |
+| `0x008289E0` | `FUN_008289e0` | `__cdecl` | `PERSON::assign_favoured_personnel_and_clubs` | Reference |
+| `0x00829990` | `FUN_00829990` | `__thiscall` | `REGENERATION_MANAGER::generate_person` | Reference |
+| `0x0082BE10` | `FUN_0082be10` | `__thiscall` | `REGENERATION_MANAGER::load_config_file` | Reference |
+| `0x00869D00` | `FUN_00869d00` | `__cdecl` | `TRAINING_MANAGER::assign_player` | Reference |
+| `0x0086D2B0` | `FUN_0086d2b0` | `__thiscall` | `TRAINING_MANAGER::update_player` | Reference |
+| `0x009BF4F0` | `FUN_009bf4f0` | `__thiscall` | `NON_PLAYER` fourCC UI property resolver (`0x4E70xxxx`) | Reference |
+| `0x009DA330` | `FUN_009da330` | `__cdecl` | `ACTUAL_PLAYER::generate_attributes_from_ca_and_pos` | Reference |
+| `0x00A65B90` | `FUN_00a65b90` | `__cdecl` | `MATCH_TEAM::swap_player_positions` | Reference |
+| `0x00A6B3C0` | `FUN_00a6b3c0` | `__thiscall` | `MATCH_TEAM::evaluate_in_match_adjustments` | Reference |
+| `0x00A70CD0` | `FUN_00a70cd0` | `__thiscall` | `MATCH_TEAM::get_formation_name_string` | Reference |
+| `0x00A718F0` | `FUN_00a718f0` | `__thiscall` | `MATCH_TEAM::get_goal_difference` | Reference |
+| `0x00A71F70` | `FUN_00a71f70` | `__fastcall` | `MATCH_TEAM::update_tactical_instructions` | `match_ai.cpp` |
+| `0x00A83FB0` | `FUN_00a83fb0` | `__thiscall` | `AI_MANAGER::evaluate_substitutions` | `match_ai.cpp` |
+| `0x00AB60D0` | `FUN_00ab60d0` | `__thiscall` | `MATCH_PLAYER::evaluate_pass_options` | `match_ai.cpp` |
+| `0x00B55D50` | `FUN_00b55d50` | `__thiscall` | `CLUB::get_reputation()` | Called by `dllmain.cpp` |
+| `0x00B582C0` | `FUN_00b582c0` | `__fastcall` | `CLUB::get_youth_setup_rating()` (`1..100`) | Called by `match_ai.cpp` |
+| `0x00B58370` | `FUN_00b58370` | `__thiscall` | `CLUB::get_youth_intake_ca_range` | Reference |
+| `0x00B73DE0` | `FUN_00b73de0` | `__thiscall` | `ACTUAL_PLAYER::roll_potential_ability` | `match_ai.cpp` |
+| `0x00B742D0` | `FUN_00b742d0` | `__thiscall` | `ACTUAL_PLAYER::roll_initial_current_ability` | Reference |
+| `0x00B74620` | `FUN_00b74620` | `__thiscall` | `PERSON::roll_regen_age_and_birthdate` | Reference |
+| `0x00B76AD0` | `FUN_00b76ad0` | `__thiscall` | `ACTUAL_PLAYER::generate_newgen_profile` | Reference |
+| `0x00B7D6A0` | `FUN_00b7d6a0` | `__cdecl` | `ResolveNegativePA(int16_t* pa)` (`-10..-1`) | Reference |
+| `0x00BD0AD0` | `FUN_00bd0ad0` | `__cdecl` | `PERSON::assign_second_nationality_and_languages` | Reference |
+| `0x00BEA790` | `FUN_00bea790` | `__thiscall` | `ACTUAL_PLAYER::roll_playing_positions` | `match_ai.cpp` |
+| `0x00C03A50` | `UndefinedFunction_00c03a50` | `__cdecl` | Player Attribute String-to-Offset Resolver (`0x19..0x4E`) | Reference |
+| `0x00DD3DE0` | `FUN_00dd3de0` | `__thiscall` | `SI_StringData::insert` (UTF-16LE prepender) | Called by `media_helper.cpp` |
+| `0x00DD5BB0` | `FUN_00dd5bb0` | `__thiscall` | `BuildLocalizedString` | `media_helper.cpp` |
+| `0x00DDBEF0` | `FUN_00ddbef0` | `__thiscall` | `StreamReadUint32` | Called by `dllmain.cpp` |
+| `0x00DDC2B0` | `FUN_00ddc2b0` | `__thiscall` | `StreamWriteUint32` | Called by `dllmain.cpp` |
+| `0x00DDFF00` | `FUN_00ddff00` | `__thiscall` | `GetUncompressedSize` | Called by `dllmain.cpp` |
+| `0x00E1B030` | `FUN_00e1b030` | `__thiscall` | `WriteCompressedStream` (Zstd replacement) | `dllmain.cpp` |
+| `0x00E1B240` | `FUN_00e1b240` | `__thiscall` | `ReadCompressedStream` (Zstd + zlib fallback) | `dllmain.cpp` |
