@@ -830,31 +830,42 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
         SetUnhandledExceptionFilter(Fm07CrashHandler);
 
         if (MH_Initialize() == MH_OK) {
-            StartupProfiler::Init();
-            MH_CreateHook(
-                reinterpret_cast<LPVOID>(ADDR_WRITE_COMPRESSED),
-                reinterpret_cast<LPVOID>(&Hooked_WriteCompressed),
-                reinterpret_cast<LPVOID*>(&Original_WriteCompressed)
-            );
-            MH_CreateHook(
-                reinterpret_cast<LPVOID>(ADDR_READ_COMPRESSED),
-                reinterpret_cast<LPVOID>(&Hooked_ReadCompressed),
-                reinterpret_cast<LPVOID*>(&Original_ReadCompressed)
-            );
-            MH_CreateHook(
-                reinterpret_cast<LPVOID>(ADDR_FINANCE_TICK),
-                reinterpret_cast<LPVOID>(&Hooked_FinanceTick),
-                reinterpret_cast<LPVOID*>(&Original_FinanceTick)
-            );
-            MH_CreateHook(
-                reinterpret_cast<LPVOID>(ADDR_PROCESS_PAYMENT),
-                reinterpret_cast<LPVOID>(&Hooked_ProcessPayment),
-                reinterpret_cast<LPVOID*>(&Original_ProcessPayment)
-            );
-            InitMediaHelperHooks();
-            InitMatchHelperHooks();
-            InitBoardHelperHooks();
             LoadFM07Config();
+            StartupProfiler::Init();
+
+            if (g_Config.UseZstdCompression) {
+                MH_CreateHook(
+                    reinterpret_cast<LPVOID>(ADDR_WRITE_COMPRESSED),
+                    reinterpret_cast<LPVOID>(&Hooked_WriteCompressed),
+                    reinterpret_cast<LPVOID*>(&Original_WriteCompressed)
+                );
+                MH_CreateHook(
+                    reinterpret_cast<LPVOID>(ADDR_READ_COMPRESSED),
+                    reinterpret_cast<LPVOID>(&Hooked_ReadCompressed),
+                    reinterpret_cast<LPVOID*>(&Original_ReadCompressed)
+                );
+            }
+
+            if (g_Config.DynamicLeagueRep) {
+                MH_CreateHook(
+                    reinterpret_cast<LPVOID>(ADDR_FINANCE_TICK),
+                    reinterpret_cast<LPVOID>(&Hooked_FinanceTick),
+                    reinterpret_cast<LPVOID*>(&Original_FinanceTick)
+                );
+            }
+
+            if (g_Config.DynamicTVMoney) {
+                MH_CreateHook(
+                    reinterpret_cast<LPVOID>(ADDR_PROCESS_PAYMENT),
+                    reinterpret_cast<LPVOID>(&Hooked_ProcessPayment),
+                    reinterpret_cast<LPVOID*>(&Original_ProcessPayment)
+                );
+            }
+
+            if (g_Config.MediaHelper)       InitMediaHelperHooks();
+            if (g_Config.AutoSplitViewPlay) InitMatchHelperHooks();
+            if (g_Config.PromotedBoardFix)  InitBoardHelperHooks();
+
             MatchAI::InstallHooks();
             MH_EnableHook(MH_ALL_HOOKS);
         }
