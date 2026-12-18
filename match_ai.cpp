@@ -14,6 +14,46 @@ constexpr uintptr_t ADDR_UPDATE_TACTICS       = 0x00A71F70; // __fastcall, 0 sta
 constexpr uintptr_t ADDR_EVAL_SUBS            = 0x00A83FB0; // __thiscall, 1 stack arg (RET 4)
 constexpr uintptr_t ADDR_EVAL_PASS_OPTIONS    = 0x00AB60D0; // __thiscall, 2 stack args (RET 8)
 constexpr uintptr_t ADDR_CONSTRUCT_NON_PLAYER = 0x00823990; // __fastcall, 0 stack args
+constexpr uintptr_t ADDR_PLAYER_GET_PROPERTY  = 0x009C5BF0; // __thiscall, 2 stack args (RET 8)
+constexpr uintptr_t ADDR_STR_HEIGHT_CM        = 0x012BDBBC; // "<%number#1> cm[COMMENT..."
+constexpr uintptr_t ADDR_STR_WEIGHT_KG        = 0x012C3FE4; // "<%number#1> kg[COMMENT..."
+
+using PlayerGetProperty_t = bool(__thiscall*)(int* playerPropObj, uint32_t fourCC, void* outVariant);
+static PlayerGetProperty_t Original_PlayerGetProperty = nullptr;
+
+static void StripHeightAndWeightUnitStrings() {
+    auto patchString = [](uintptr_t addr, const char* replacement) {
+        size_t len = std::strlen(replacement) + 1;
+        DWORD oldProtect = 0;
+        if (VirtualProtect((LPVOID)addr, len, PAGE_READWRITE, &oldProtect)) {
+            std::memcpy((void*)addr, replacement, len);
+            VirtualProtect((LPVOID)addr, len, oldProtect, &oldProtect);
+        }
+    };
+
+    patchString(ADDR_STR_HEIGHT_CM, "<%number#1>[COMMENT - height of a player in centimetres]");
+    patchString(ADDR_STR_WEIGHT_KG, "<%number#1>[COMMENT - weight of a player in kgs]");
+}
+
+static bool __fastcall Hooked_PlayerGetProperty(int* playerPropObj, void* /*edx*/, uint32_t fourCC, void* outVariant) {
+    bool ok = Original_PlayerGetProperty(playerPropObj, fourCC, outVariant);
+
+    if (ok && g_Config.ShowCAAndPAInProfile && fourCC == 0x50686569 && playerPropObj && outVariant) {
+        // playerPropObj[-1] is the PERSON* vtable; vtable[0] returns Current Ability (CA, 1..200)
+        int* personObj = playerPropObj - 1;
+        uintptr_t vtable = (uintptr_t)(*personObj);
+        if (vtable > 0x00400000 && vtable < 0x01600000) {
+            using GetCA_t = int16_t(__thiscall*)(void*);
+            GetCA_t getCA = (GetCA_t)(*(uintptr_t*)vtable);
+            int16_t ca = getCA(personObj);
+            if (ca > 0 && ca <= 200) {
+                *(int16_t*)((uintptr_t)outVariant + 4) = ca;
+            }
+        }
+    }
+
+    return ok;
+}
 
 // ----------------------------------------------------------------------------
 // Lightweight Per-Match Telemetry (flushed once per match when DebugLogging=1)
