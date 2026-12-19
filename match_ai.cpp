@@ -154,21 +154,6 @@ static void __fastcall Hooked_EvalSubs(void* aiManager, void* /*edx*/, uint8_t f
 }
 
 // ----------------------------------------------------------------------------
-// 2. AdaptiveAIMentality & Anti-Rubberband Dampener (0x00A71F70)
-//    Vanilla FUN_00a71f70 escalates AI Pressing quadratically ((2-GD)^2) and
-//    Direct Passing cubically (-GD^3) when trailing. We snapshot pre-call
-//    sliders and cap single-tick spikes so AI adjustments stay realistic.
-// ----------------------------------------------------------------------------
-using UpdateTactics_t = void(__fastcall*)(void* team);
-static UpdateTactics_t Original_UpdateTactics = nullptr;
-
-static inline int8_t ClampSlider(int val, int lo, int hi) {
-    if (val < lo) return (int8_t)lo;
-    if (val > hi) return (int8_t)hi;
-    return (int8_t)val;
-}
-
-// ----------------------------------------------------------------------------
 // 2. Freeze AI Tactical Sliders to Base Pre-Match Values (0x00A71F70)
 // ----------------------------------------------------------------------------
 using UpdateTactics_t = void(__fastcall*)(void* team);
