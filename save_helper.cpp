@@ -22,8 +22,8 @@ constexpr uintptr_t ADDR_READ_UINT32       = 0x00DDBEF0; // FUN_00ddbef0
 
 // Zstandard frame magic number (little-endian: 28 B5 2F FD)
 constexpr uint32_t ZSTD_MAGIC              = 0xFD2FB528;
-constexpr int      ZSTD_COMPRESSION_LEVEL  = 10;
-constexpr int      ZSTD_WORKER_THREADS     = 4;
+constexpr int      ZSTD_COMPRESSION_LEVEL  = 6;
+constexpr int      ZSTD_WORKER_THREADS     = 0;
 
 // ============================================================================
 // Sports Interactive Stream & Compressor Structs
