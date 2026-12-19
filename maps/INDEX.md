@@ -10,7 +10,7 @@
 
 | Map File | Scope | Key Classes Covered |
 | :--- | :--- | :--- |
-| [`SAVE_MAP.md`](SAVE_MAP.md) | Save / Load Stream Compression | `SAVE`, `LOAD`, `COMPRESSION` |
+| [`SAVE_MAP.md`](SAVE_MAP.md) | Save / Load Stream Compression & Bloat Reduction | `SAVE`, `LOAD`, `COMPRESSION`, `GAME` |
 | [`MATCH_ENGINE_MAP.md`](MATCH_ENGINE_MAP.md) | Live match simulation, tactics, substitutions, open-play passing/crossing/shooting, replay scrubber | `MATCH`, `MATCH_TEAM`, `AI_MANAGER`, `MATCH_PLAYER` |
 | [`REGEN_DATABASE_MAP.md`](REGEN_DATABASE_MAP.md) | Newgen player & staff generation, PA/CA rolling, position weights, attributes, club/nation structs | `REGENERATION_MANAGER`, `PERSON`, `ACTUAL_PLAYER`, `ACTUAL_NON_PLAYER`, `CLUB`, `NATION` |
 | [`ECONOMY_FINANCE_MAP.md`](ECONOMY_FINANCE_MAP.md) | Save/load compression streams, annual June 25 finance tick, TV/prize scaling, calendar globals | `SI_CompressorContext`, `FINANCE_MANAGER`, `REAL_COMP`, `COMP` |
@@ -23,6 +23,8 @@
 | Address | Ghidra Symbol | Calling Convention | Class / Role | Active Hook |
 | :--- | :--- | :--- | :--- | :--- |
 | `0x00440000` | `FUN_00440000` | `__thiscall` | `CLUB_CONFIDENCE::calc_season_expectations` | `board_helper.cpp` |
+| `0x0046D610` | `FUN_0046d610` | `__thiscall` | `GAME::load_game` (extracts `.msa` replay archives to `%TEMP%`) | Reference |
+| `0x0046ED40` | `FUN_0046ed40` | `__thiscall` | `GAME::save_game` (38-stage save state machine, `DAT_01623ab4`) | Reference |
 | `0x004EF160` | `FUN_004ef160` | `__cdecl` | `GetHumanManager()` | `media_helper.cpp` |
 | `0x006E0330` | `FUN_006e0330` | `__thiscall` | `MATCH_SCREEN::receive_message` (`'slpv'` = `0x736C7076`) | Reference |
 | `0x006E10B0` | `FUN_006e10b0` | `__thiscall` (4 args) | `HumanMatchScreen::ctor` | `match_helper.cpp` |
@@ -30,6 +32,7 @@
 | `0x00727110` | `FUN_00727110` | `__thiscall` | `INBOX::get_news_item(int index)` | Called by `media_helper.cpp` |
 | `0x0076AD70` | `FUN_0076ad70` | `__thiscall` | `FINANCE_MANAGER::ProcessScheduledPayment` | `dllmain.cpp` |
 | `0x0076B520` | `FUN_0076b520` | `__thiscall` | `FINANCE_MANAGER::receive_message` (June 25 rollover) | `dllmain.cpp` |
+| `0x007F4FD0` | `FUN_007f4fd0` | `__thiscall` | `INBOX::save_news_items` (stage `0x05`, capped at 75 items/inbox) | Reference |
 | `0x00819D60` | `FUN_00819d60` | `__thiscall` | Replay / highlight scrubber (`match + 0x5F254`) | Reference |
 | `0x0081E990` | `FUN_0081e990` | `__cdecl` | `PERSON::assign_second_nationality(PERSON*)` | Reference |
 | `0x0081FD30` | `FUN_0081fd30` | `__cdecl` | `PickCityOfBirth(NATION*, CLUB*)` | Reference |
@@ -65,8 +68,9 @@
 | `0x00C03A50` | `UndefinedFunction_00c03a50` | `__cdecl` | Player Attribute String-to-Offset Resolver (`0x19..0x4E`) | Reference |
 | `0x00DD3DE0` | `FUN_00dd3de0` | `__thiscall` | `SI_StringData::insert` (UTF-16LE prepender) | Called by `media_helper.cpp` |
 | `0x00DD5BB0` | `FUN_00dd5bb0` | `__thiscall` | `BuildLocalizedString` | `media_helper.cpp` |
-| `0x00DDBEF0` | `FUN_00ddbef0` | `__thiscall` | `StreamReadUint32` | Called by `dllmain.cpp` |
-| `0x00DDC2B0` | `FUN_00ddc2b0` | `__thiscall` | `StreamWriteUint32` | Called by `dllmain.cpp` |
-| `0x00DDFF00` | `FUN_00ddff00` | `__thiscall` | `GetUncompressedSize` | Called by `dllmain.cpp` |
-| `0x00E1B030` | `FUN_00e1b030` | `__thiscall` | `WriteCompressedStream` (Zstd replacement) | `dllmain.cpp` |
-| `0x00E1B240` | `FUN_00e1b240` | `__thiscall` | `ReadCompressedStream` (Zstd + zlib fallback) | `dllmain.cpp` |
+| `0x00DDBEF0` | `FUN_00ddbef0` | `__thiscall` | `StreamReadUint32` | Called by `save_helper.cpp` |
+| `0x00DDC2B0` | `FUN_00ddc2b0` | `__thiscall` | `StreamWriteUint32` | Called by `save_helper.cpp` |
+| `0x00DDFF00` | `FUN_00ddff00` | `__thiscall` | `GetUncompressedSize` | Called by `save_helper.cpp` |
+| `0x00DE4FB0` | `FUN_00de4fb0` | `__thiscall` (6 args) | `CollectFilesByExtension` (skips `.msa` replays at `0x0046FF67`) | `save_helper.cpp` |
+| `0x00E1B030` | `FUN_00e1b030` | `__thiscall` | `WriteCompressedStream` (Zstd replacement) | `save_helper.cpp` |
+| `0x00E1B240` | `FUN_00e1b240` | `__thiscall` | `ReadCompressedStream` (Zstd + zlib fallback) | `save_helper.cpp` |
