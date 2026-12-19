@@ -144,22 +144,25 @@ static MatchCounters& GetMatchCountersLocked(int matchPtr) {
 // ----------------------------------------------------------------------------
 // 1. SmartSubstitutions (0x00A83FB0)
 // ----------------------------------------------------------------------------
-using EvalSubs_t = void(__thiscall*)(void* aiManager, uint8_t flags);
+using EvalSubs_t = void(__thiscall*)(void* matchClub, uint8_t flags);
 static EvalSubs_t Original_EvalSubs = nullptr;
 
-static void __fastcall Hooked_EvalSubs(void* aiManager, void* /*edx*/, uint8_t flags) {
-    if (g_Config.SmartSubstitutions && aiManager && flags == 0) {
-        uintptr_t t = (uintptr_t)aiManager;
+static void __fastcall Hooked_EvalSubs(void* matchClub, void* /*edx*/, uint8_t flags) {
+    if (g_Config.SmartSubstitutions && matchClub && flags == 0) {
+        uintptr_t clubPtr = (uintptr_t)matchClub;
+        uintptr_t teamPtr = *(uintptr_t*)(clubPtr + 0x530);
+        uintptr_t matchPtr = *(uintptr_t*)(clubPtr + 0x7E8);
 
-        if (((*(uint8_t*)(t + 0x970)) & 1) == 0) {
-            int8_t subsLeft = *(int8_t*)(t + 0xF8C);
-            int matchPtr    = *(int*)(t + 0x64);
-            int clubPtr     = *(int*)(t + 0x68);
+        if (teamPtr && matchPtr && ((*(uint8_t*)(teamPtr + 0x970)) & 3) == 0) {
+            int8_t subsLeft  = *(int8_t*)(teamPtr + 0xF8C);
+            int deadBall     = *(int*)(matchPtr + 0x653A0);
+            int matchPhase   = *(int*)(matchPtr + 0x653A4);
+            int minute       = (*(int*)(matchPtr + 0x5F254)) / 240;
 
-            if (subsLeft > 0 && matchPtr && clubPtr) {
-                int minute = (*(int*)((uintptr_t)matchPtr + 0x5F254)) / 240;
-                int8_t squadCount = *(int8_t*)((uintptr_t)clubPtr + 0x701);
-                int* squadPlayers = (int*)((uintptr_t)clubPtr + 0x53C);
+            // Only nudge cooldown during regular open play (46'..88') when no dead-ball/whistle event is active
+            if (subsLeft > 0 && deadBall == 0 && matchPhase == 0 && minute >= 46 && minute <= 88) {
+                int8_t squadCount = *(int8_t*)(clubPtr + 0x701);
+                int* squadPlayers = (int*)(clubPtr + 0x53C);
 
                 bool hasTiredOutfielder = false;
                 for (int i = 0; i < squadCount && i < 18; ++i) {
@@ -178,18 +181,18 @@ static void __fastcall Hooked_EvalSubs(void* aiManager, void* /*edx*/, uint8_t f
                 }
 
                 if (hasTiredOutfielder) {
-                    int* lastSubClock = (int*)(t + 0xA08);
+                    int* lastSubClock = (int*)(teamPtr + 0xA08);
                     if (*lastSubClock > 1200) {
                         *lastSubClock -= 1200;
                         ScopedLock lock;
-                        GetMatchCountersLocked(matchPtr).subCooldownNudges++;
+                        GetMatchCountersLocked((int)matchPtr).subCooldownNudges++;
                     }
                 }
             }
         }
     }
 
-    Original_EvalSubs(aiManager, flags);
+    Original_EvalSubs(matchClub, flags);
 }
 
 // ----------------------------------------------------------------------------
@@ -272,7 +275,9 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
     if (*(int8_t*)(p + 0xADD) != 0) return foundPass;          // skip set-piece taker lock
 
     int matchPtr = *(int*)(p + 0x64);
-    if (!matchPtr || *(int*)((uintptr_t)matchPtr + 0x653A0) != 0) {
+    if (!matchPtr ||
+        *(int*)((uintptr_t)matchPtr + 0x653A0) != 0 ||
+        *(int*)((uintptr_t)matchPtr + 0x653A4) != 0) {
         return foundPass;
     }
 
