@@ -1,5 +1,4 @@
 #pragma once
 
-namespace ContractHelper {
-    void Install();
-}
+void InitContractHelperHooks();
+void RemoveContractHelperHooks();
