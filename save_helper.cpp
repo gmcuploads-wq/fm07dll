@@ -10,22 +10,21 @@
 #include <cstring>
 
 // ============================================================================
-// FM 2007 Serialization & Save Addresses (Base 0x00400000)
+// FM 2007 Serialization & Compression Addresses (Base 0x00400000)
 // ============================================================================
-constexpr uintptr_t ADDR_WRITE_COMPRESSED = 0x00E1B030; // FUN_00e1b030
-constexpr uintptr_t ADDR_READ_COMPRESSED  = 0x00E1B240; // FUN_00e1b240
-constexpr uintptr_t ADDR_GAME_SAVE        = 0x0046ED40; // FUN_0046ed40 (GAME::save_game)
-constexpr uintptr_t ADDR_SAVE_STAGE       = 0x01623AB4; // DAT_01623ab4 (save state machine stage)
-constexpr uintptr_t ADDR_EXT_MSA          = 0x01840EB0; // DAT_01840eb0 (SI_String ".msa")
+constexpr uintptr_t ADDR_WRITE_COMPRESSED     = 0x00E1B030; // FUN_00e1b030
+constexpr uintptr_t ADDR_READ_COMPRESSED      = 0x00E1B240; // FUN_00e1b240
+constexpr uintptr_t ADDR_SAVE_MATCH_STATS_CFG = 0x00C6D6A0; // FUN_00c6d6a0
+constexpr uintptr_t ADDR_EXT_MSA              = 0x01840EB0; // DAT_01840eb0 (SI_String ".msa")
 
-constexpr uintptr_t ADDR_GET_UNCOMP_SIZE  = 0x00DDFF00; // FUN_00ddff00
-constexpr uintptr_t ADDR_WRITE_UINT32     = 0x00DDC2B0; // FUN_00ddc2b0
-constexpr uintptr_t ADDR_READ_UINT32      = 0x00DDBEF0; // FUN_00ddbef0
+constexpr uintptr_t ADDR_GET_UNCOMP_SIZE      = 0x00DDFF00; // FUN_00ddff00
+constexpr uintptr_t ADDR_WRITE_UINT32         = 0x00DDC2B0; // FUN_00ddc2b0
+constexpr uintptr_t ADDR_READ_UINT32          = 0x00DDBEF0; // FUN_00ddbef0
 
 // Zstandard frame magic number (little-endian: 28 B5 2F FD)
-constexpr uint32_t ZSTD_MAGIC             = 0xFD2FB528;
-constexpr int ZSTD_COMPRESSION_LEVEL = 3;
-constexpr int ZSTD_WORKER_THREADS    = 0;
+constexpr uint32_t ZSTD_MAGIC                 = 0xFD2FB528;
+constexpr int      ZSTD_COMPRESSION_LEVEL     = 3;
+constexpr int      ZSTD_WORKER_THREADS        = 0;
 
 // ============================================================================
 // Sports Interactive Stream, String & Compressor Structs
@@ -55,13 +54,17 @@ struct SI_SaveString {
 };
 #pragma pack(pop)
 
-using WriteCompressed_t = uint32_t(__thiscall*)(SI_CompressorContext*, SI_Stream*, SI_Stream*);
-using ReadCompressed_t  = bool(__thiscall*)(SI_CompressorContext*, SI_Stream*, SI_Stream*);
-using GameSave_t        = uint32_t(__thiscall*)(uintptr_t thisPtr, int p2, int p3, char p4, char p5, uint8_t* p6);
+using WriteCompressed_t   = uint32_t(__thiscall*)(SI_CompressorContext*, SI_Stream*, SI_Stream*);
+using ReadCompressed_t    = bool(__thiscall*)(SI_CompressorContext*, SI_Stream*, SI_Stream*);
+using SaveMatchStatsCfg_t = uint32_t(__thiscall*)(uintptr_t thisPtr, void* archivePtr);
 
-static WriteCompressed_t Original_WriteCompressed = nullptr;
-static ReadCompressed_t  Original_ReadCompressed  = nullptr;
-static GameSave_t        Original_GameSave        = nullptr;
+static WriteCompressed_t   Original_WriteCompressed   = nullptr;
+static ReadCompressed_t    Original_ReadCompressed    = nullptr;
+static SaveMatchStatsCfg_t Original_SaveMatchStatsCfg = nullptr;
+
+static const wchar_t* g_OrigMsaData   = nullptr;
+static int32_t        g_OrigMsaLength = 0;
+static bool           g_MsaSwapped    = false;
 
 // ============================================================================
 // Stream & Native Call Helpers
@@ -138,43 +141,35 @@ static bool Call_ReadUint32(SI_Stream* srcStream, uint32_t* outValue) {
 }
 
 // ============================================================================
-// Hook 1: FUN_0046ed40 -> Built-In News Strip & Skip Packing .msa Replays
+// Hook 1: FUN_00c6d6a0 -> Skip Packing .msa Match Replays During Save
 // ============================================================================
-static uint32_t __fastcall Hooked_GameSave(
+static void RestoreMsaExtension() {
+    if (g_MsaSwapped) {
+        auto* extStr = reinterpret_cast<SI_SaveString*>(ADDR_EXT_MSA);
+        extStr->data   = g_OrigMsaData;
+        extStr->length = g_OrigMsaLength;
+        g_MsaSwapped   = false;
+    }
+}
+
+static uint32_t __fastcall Hooked_SaveMatchStatsCfg(
     uintptr_t thisPtr,
     void* /*edx*/,
-    int param_2,
-    int param_3,
-    char param_4,
-    char param_5,
-    uint8_t* param_6)
+    void* archivePtr)
 {
-    uint8_t saveStage = *reinterpret_cast<uint8_t*>(ADDR_SAVE_STAGE);
+    uint32_t res = Original_SaveMatchStatsCfg(thisPtr, archivePtr);
 
-    // Enable Sports Interactive's native fm_strip_news flag (+0x3143) before stage 5
-    if (saveStage <= 5) {
-        *reinterpret_cast<uint8_t*>(thisPtr + 0x3143) = 1;
-    }
-
-    // At stage '%' (0x25), temporarily point DAT_01840eb0 (".msa") to a dummy extension
-    // so FUN_00de4fb0 finds 0 .msa files in %TEMP% and skips packing replays into the save.
-    if (saveStage == '%') {
-        auto* extStr = reinterpret_cast<SI_SaveString*>(ADDR_EXT_MSA);
-        const wchar_t* origData = extStr->data;
-        int32_t origLen         = extStr->length;
+    if (!g_MsaSwapped) {
+        auto* extStr    = reinterpret_cast<SI_SaveString*>(ADDR_EXT_MSA);
+        g_OrigMsaData   = extStr->data;
+        g_OrigMsaLength = extStr->length;
 
         static const wchar_t kSkipExt[] = L".skip_msa";
         extStr->data   = kSkipExt;
         extStr->length = 9;
-
-        uint32_t res = Original_GameSave(thisPtr, param_2, param_3, param_4, param_5, param_6);
-
-        extStr->data   = origData;
-        extStr->length = origLen;
-        return res;
+        g_MsaSwapped   = true;
     }
-
-    return Original_GameSave(thisPtr, param_2, param_3, param_4, param_5, param_6);
+    return res;
 }
 
 // ============================================================================
@@ -186,6 +181,8 @@ static uint32_t __fastcall Hooked_WriteCompressed(
     SI_Stream* dstStream,
     SI_Stream* srcStream)
 {
+    RestoreMsaExtension();
+
     if (thisPtr->isCompressed == 0) {
         return Original_WriteCompressed(thisPtr, dstStream, srcStream);
     }
@@ -266,7 +263,6 @@ static uint32_t __fastcall Hooked_WriteCompressed(
 
     return 1;
 }
-
 // ============================================================================
 // Hook 3: FUN_00e1b240 -> Zstandard Stream Decompression (with Zlib Fallback)
 // ============================================================================
@@ -315,6 +311,7 @@ static bool __fastcall Hooked_ReadCompressed(
     }
 
     uint32_t remaining = compressedSize;
+    int chunkCounter = 0;
     bool success = true;
 
     while (remaining > 0) {
@@ -344,6 +341,10 @@ static bool __fastcall Hooked_ReadCompressed(
             }
         }
         if (!success) break;
+
+        if (thisPtr->progressCallback && ((++chunkCounter & 15) == 0 || remaining == 0)) {
+            thisPtr->progressCallback();
+        }
     }
 
     ZSTD_freeDCtx(dctx);
@@ -355,6 +356,11 @@ static bool __fastcall Hooked_ReadCompressed(
 // ============================================================================
 void InitSaveHelperHooks() {
     MH_CreateHook(
+        reinterpret_cast<LPVOID>(ADDR_SAVE_MATCH_STATS_CFG),
+        reinterpret_cast<LPVOID>(&Hooked_SaveMatchStatsCfg),
+        reinterpret_cast<LPVOID*>(&Original_SaveMatchStatsCfg)
+    );
+    MH_CreateHook(
         reinterpret_cast<LPVOID>(ADDR_WRITE_COMPRESSED),
         reinterpret_cast<LPVOID>(&Hooked_WriteCompressed),
         reinterpret_cast<LPVOID*>(&Original_WriteCompressed)
@@ -365,8 +371,9 @@ void InitSaveHelperHooks() {
         reinterpret_cast<LPVOID*>(&Original_ReadCompressed)
     );
 }
+
 void RemoveSaveHelperHooks() {
-    MH_DisableHook(reinterpret_cast<LPVOID>(ADDR_GAME_SAVE));
+    MH_DisableHook(reinterpret_cast<LPVOID>(ADDR_SAVE_MATCH_STATS_CFG));
     MH_DisableHook(reinterpret_cast<LPVOID>(ADDR_WRITE_COMPRESSED));
     MH_DisableHook(reinterpret_cast<LPVOID>(ADDR_READ_COMPRESSED));
 }
