@@ -168,9 +168,29 @@ static inline int8_t ClampSlider(int val, int lo, int hi) {
     return (int8_t)val;
 }
 
+// ----------------------------------------------------------------------------
+// 2. Freeze AI Tactical Sliders to Base Pre-Match Values (0x00A71F70)
+//    Completely eliminates all vanilla dynamic slider rubberbanding by locking
+//    AI teams to their initial pre-match sliders (matching human static sliders).
+// ----------------------------------------------------------------------------
+using UpdateTactics_t = void(__fastcall*)(void* team);
+static UpdateTactics_t Original_UpdateTactics = nullptr;
+
+struct BaseSliders {
+    int8_t mentality;
+    int8_t directness;
+    int8_t width;
+    int8_t tempo;
+    int8_t creative;
+    int8_t timeWasting;
+    int8_t pressing;
+    bool   captured = false;
+};
+
+static std::unordered_map<uintptr_t, BaseSliders> s_BaseSliders;
+
 static void __fastcall Hooked_UpdateTactics(void* team) {
     if (!team) return;
-
     uintptr_t t = (uintptr_t)team;
 
     // Human-controlled / assisted teams: let vanilla copy UI sliders untouched
@@ -179,90 +199,37 @@ static void __fastcall Hooked_UpdateTactics(void* team) {
         return;
     }
 
-    // Snapshot AI sliders BEFORE vanilla runs its quadratic/cubic comeback formulas
-    int8_t prevMent   = *(int8_t*)(t + 0x986);
-    int8_t prevDirect = *(int8_t*)(t + 0x987);
-    int8_t prevTempo  = *(int8_t*)(t + 0x989);
-    int8_t prevPress  = *(int8_t*)(t + 0x98C);
+    int matchPtr = *(int*)(t + 0x64);
+    int tick     = matchPtr ? *(int*)((uintptr_t)matchPtr + 0x5F254) : 0;
 
+    // Let vanilla initialize the manager's base tactical preferences on kick-off (tick 0)
     Original_UpdateTactics(team);
 
-    int matchPtr = *(int*)(t + 0x64);
-    if (!matchPtr) return;
-
-    int minute   = (*(int*)((uintptr_t)matchPtr + 0x5F254)) / 240;
-    int goalDiff = *(int32_t*)(t + 0x9E8); // Verified int32_t at +0x9E8
-
-    int8_t* mentality   = (int8_t*)(t + 0x986);
-    int8_t* mentalityBk = (int8_t*)(t + 0xEB7);
-    int8_t* directness  = (int8_t*)(t + 0x987);
-    int8_t* directBk    = (int8_t*)(t + 0xEB9);
-    int8_t* tempo       = (int8_t*)(t + 0x989);
-    int8_t* tempoBk     = (int8_t*)(t + 0xEB8);
-    int8_t* pressing    = (int8_t*)(t + 0x98C);
-    int8_t* pressingBk  = (int8_t*)(t + 0xEB6);
-
-    // Flatten vanilla's quadratic Pressing & cubic Direct Passing rubberbanding when behind
-    if (goalDiff < 0 && prevMent > 0 && prevPress > 0) {
-        bool capped = false;
-        int maxAllowed = (minute >= 75) ? 18 : 16;
-
-        if (*pressing > prevPress + 1) {
-            *pressing   = ClampSlider((int)prevPress + 1, 1, maxAllowed);
-            *pressingBk = *pressing;
-            capped = true;
-        }
-        if (*directness > prevDirect + 1) {
-            *directness = ClampSlider((int)prevDirect + 1, 1, maxAllowed);
-            *directBk   = *directness;
-            capped = true;
-        }
-        if (*mentality > prevMent + 1) {
-            *mentality   = ClampSlider((int)prevMent + 1, 1, maxAllowed);
-            *mentalityBk = *mentality;
-            capped = true;
-        }
-        if (*tempo > prevTempo + 1) {
-            *tempo   = ClampSlider((int)prevTempo + 1, 1, maxAllowed);
-            *tempoBk = *tempo;
-            capped = true;
-        }
-
-        if (capped) {
-            GetMatchCounters(matchPtr).rubberbandCapped++;
-        }
+    BaseSliders& base = s_BaseSliders[t];
+    if (!base.captured || tick == 0) {
+        base.mentality   = *(int8_t*)(t + 0x986);
+        base.directness  = *(int8_t*)(t + 0x987);
+        base.width       = *(int8_t*)(t + 0x988);
+        base.tempo       = *(int8_t*)(t + 0x989);
+        base.creative    = *(int8_t*)(t + 0x98A);
+        base.timeWasting = *(int8_t*)(t + 0x98B);
+        base.pressing    = *(int8_t*)(t + 0x98C);
+        base.captured    = true;
+        return;
     }
 
-    if (!g_Config.AdaptiveAIMentality || minute < 70) return;
+    // Restore frozen pre-match sliders & keep backup shadow bytes synced
+    bool restored = false;
+    if (*(int8_t*)(t + 0x986) != base.mentality)   { *(int8_t*)(t + 0x986) = base.mentality;   *(int8_t*)(t + 0xEB7) = base.mentality;   restored = true; }
+    if (*(int8_t*)(t + 0x987) != base.directness)  { *(int8_t*)(t + 0x987) = base.directness;  *(int8_t*)(t + 0xEB9) = base.directness;  restored = true; }
+    if (*(int8_t*)(t + 0x988) != base.width)       { *(int8_t*)(t + 0x988) = base.width;       *(int8_t*)(t + 0xEB4) = base.width;       restored = true; }
+    if (*(int8_t*)(t + 0x989) != base.tempo)       { *(int8_t*)(t + 0x989) = base.tempo;       *(int8_t*)(t + 0xEB8) = base.tempo;       restored = true; }
+    if (*(int8_t*)(t + 0x98A) != base.creative)    { *(int8_t*)(t + 0x98A) = base.creative;    *(int8_t*)(t + 0xEBA) = base.creative;    restored = true; }
+    if (*(int8_t*)(t + 0x98B) != base.timeWasting) { *(int8_t*)(t + 0x98B) = base.timeWasting; *(int8_t*)(t + 0xEBB) = base.timeWasting; restored = true; }
+    if (*(int8_t*)(t + 0x98C) != base.pressing)    { *(int8_t*)(t + 0x98C) = base.pressing;    *(int8_t*)(t + 0xEB6) = base.pressing;    restored = true; }
 
-    int myClub  = *(int*)(t + 0x68);
-    int oppClub = *(int*)(t + 0x6C);
-    int repDiff = 0;
-    if (myClub && oppClub) {
-        int16_t myRep  = *(int16_t*)((uintptr_t)myClub + 0xEC);
-        int16_t oppRep = *(int16_t*)((uintptr_t)oppClub + 0xEC);
-        repDiff = (int)myRep - (int)oppRep;
-    }
-
-    // Controlled late-game push when down by 1 (without stacking onto a vanilla surge)
-    if (goalDiff == -1 && minute >= 70 && repDiff >= -3500) {
-        int8_t targetMent  = ClampSlider((int)prevMent  + 2, 1, 18);
-        int8_t targetPress = ClampSlider((int)prevPress + 2, 1, 18);
-
-        bool changed = false;
-        if (targetMent  > *mentality) { *mentality = targetMent;   *mentalityBk = targetMent;  changed = true; }
-        if (targetPress > *pressing)  { *pressing  = targetPress;  *pressingBk  = targetPress; changed = true; }
-        if (changed) GetMatchCounters(matchPtr).mentalityChasing++;
-    }
-    // Controlled game-management wind-down when leading by 1 late
-    else if (goalDiff == 1 && minute >= 80) {
-        int8_t targetMent  = ClampSlider((int)(*mentality) - 2, 9, 20);
-        int8_t targetTempo = ClampSlider((int)(*tempo)     - 2, 8, 20);
-
-        bool changed = false;
-        if (targetMent  < *mentality) { *mentality = targetMent;   *mentalityBk = targetMent;  changed = true; }
-        if (targetTempo < *tempo)     { *tempo     = targetTempo;  *tempoBk     = targetTempo; changed = true; }
-        if (changed) GetMatchCounters(matchPtr).mentalityHolding++;
+    if (restored && matchPtr) {
+        GetMatchCounters(matchPtr).rubberbandCapped++;
     }
 }
 
