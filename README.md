@@ -7,12 +7,12 @@ An x86 DLL proxy (`dsound.dll`) for **Football Manager 2007 (v7.0.2, `fm_patched
 ## Installation
 
 1. Build the project in **Release | Win32 (x86)** to produce `dsound.dll`.
-2. Copy `dsound.dll` and `fm07_zstd.ini` into your Football Manager 2007 root directory (next to `fm_patched.exe`).
-3. Launch `fm_patched.exe` normally. All features are toggled via `fm07_zstd.ini` without modifying the executable on disk.
+2. Copy `dsound.dll` and `fm07_fixes.ini` into your Football Manager 2007 root directory (next to `fm_patched.exe`).
+3. Launch `fm_patched.exe` normally. All features are toggled via `fm07_fixes.ini` without modifying the executable on disk.
 
 ---
 
-## Configuration (`fm07_zstd.ini`)
+## Configuration (`fm07_fixes.ini`)
 
 ```ini
 [Compression]
