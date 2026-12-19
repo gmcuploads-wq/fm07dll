@@ -104,6 +104,9 @@ void LoadFM07Config() {
     g_Config.YouthAcademyScaling   = GetPrivateProfileIntA("Newgens",     "YouthAcademyScaling",   1, p) != 0;
 
     g_Config.RegenStaffAttributes  = GetPrivateProfileIntA("BugFixes",    "RegenStaffAttributes",  1, p) != 0;
-    g_Config.DebugLogging          = GetPrivateProfileIntA("Diagnostics", "DebugLogging",          0, p) != 0;
 
+    g_Config.ForceContractExpiryRelease = GetPrivateProfileIntA("Contracts", "ForceContractExpiryRelease", 1, iniPath.c_str()) != 0;
+    g_Config.ApplyContractExpiryToHuman = GetPrivateProfileIntA("Contracts", "ApplyToHuman", 1, iniPath.c_str()) != 0;
+
+    g_Config.DebugLogging          = GetPrivateProfileIntA("Diagnostics", "DebugLogging",          0, p) != 0;
 }
