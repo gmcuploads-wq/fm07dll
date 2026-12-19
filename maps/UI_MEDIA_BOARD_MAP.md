@@ -13,6 +13,8 @@ Image Base `0x00400000`
 | `0x004EF160` | `void* __cdecl FUN_004ef160()` | `GetHumanManager()` — returns `g_HumanManager` (`+0x10` = `Must Respond` continue-lock byte). |
 | `0x00727100` | `int __thiscall FUN_00727100(void* inbox)` | `INBOX::get_news_count()` |
 | `0x00727110` | `void* __thiscall FUN_00727110(void* inbox, int index)` | `INBOX::get_news_item(int index)` |
+| `0x008D09B0` | `uint32_t __fastcall FUN_008d09b0(uintptr_t pNews)` | `NEWS_ITEM::build_media_packet` — serializes fourCC UI properties (`'comp'`, `'pcyr'`, `'pvwt'`, `'pmsi'`, `'pssi'`). Hooked in `media_helper.cpp` to sanitize `pNews + 0x94` to `0` whenever it holds a non-pointer flag (`< 0x10000`, e.g., `1` on national-team news items), preventing an access violation (`READ at 0x00000011` at `0x008D09ED`). |
+
 
 ### `NEWS_ITEM` Layout & Media Vtables
 
