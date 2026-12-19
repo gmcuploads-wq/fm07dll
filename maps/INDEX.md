@@ -30,6 +30,7 @@
 | `0x006E10B0` | `FUN_006e10b0` | `__thiscall` (4 args) | `HumanMatchScreen::ctor` | `match_helper.cpp` |
 | `0x00727100` | `FUN_00727100` | `__thiscall` | `INBOX::get_news_count()` | Called by `media_helper.cpp` |
 | `0x00727110` | `FUN_00727110` | `__thiscall` | `INBOX::get_news_item(int index)` | Called by `media_helper.cpp` |
+| `0x008D09B0` | `FUN_008d09b0` | `__fastcall` | `NEWS_ITEM::build_media_packet` (`+0x94` national-team null-ptr guard) | `media_helper.cpp` |
 | `0x0076AD70` | `FUN_0076ad70` | `__thiscall` | `FINANCE_MANAGER::ProcessScheduledPayment` | `dllmain.cpp` |
 | `0x0076B520` | `FUN_0076b520` | `__thiscall` | `FINANCE_MANAGER::receive_message` (June 25 rollover) | `dllmain.cpp` |
 | `0x007F4FD0` | `FUN_007f4fd0` | `__thiscall` | `INBOX::save_news_items` (stage `0x05`, capped at 75 items/inbox) | Reference |
