@@ -33,6 +33,10 @@ RegenStaffAttributes=1
 [UI]
 ShowCAAndPAInProfile=1
 
+[Contracts]
+ForceContractExpiryRelease=1
+ApplyToHuman=1
+
 [Logging]
 DebugLogging=0
 ```
@@ -62,3 +66,8 @@ DebugLogging=0
 
 ### 5. Per-Match Telemetry (`[Logging]`)
 * **`DebugLogging`**: When set to `1`, writes one deduplicated summary line per completed full-detail match to `fm07_match_ai.log`. Keep at `0` during normal play for zero disk I/O overhead.
+
+### 6. Hard Contract Expiry (`contract_helper.cpp`)
+
+- **ForceContractExpiryRelease**: Intercepts `CONTRACT_MANAGER::ProcessPersonContract` (`0x00755FB0`) during the daily `12:00` (`0x4B0`) date tick so fixed-term staff and manager contracts (`PLAYER == nullptr`) end on their expiry date instead of rolling over forever. Expired deals (`ExpiryDate <= CurrentDate`, excluding `1900` / `0x076C` rolling deals) call `ReleaseExpiredContract` (`0x0074E320`), freeing the staff member, creating a club vacancy, and sending standard expiry news.
+- **ApplyToHuman**: When set to `1`, applies hard contract expiry to the human manager (`PERSON::IsHuman` at vtable `+0x60`), transitioning your profile cleanly to Unemployed if all renewal offers are rejected. Set to `0` to enforce hard expiry on AI staff and managers only.
