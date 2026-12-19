@@ -19,6 +19,7 @@
 #include "startup_profiler.h"
 #include "match_ai.h"
 #include "ui_helper.h"
+#include "contract_helper.h"
 #include "config.h"
 
 // ============================================================================
@@ -572,6 +573,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
             if (g_Config.AutoSplitViewPlay)    InitMatchHelperHooks();
             if (g_Config.PromotedBoardFix)     InitBoardHelperHooks();
             if (g_Config.ShowCAAndPAInProfile) InitUIHelperHooks();
+            if (g_Config.ForceContractExpiryRelease) InitContractHelperHooks();
 
             MatchAI::InstallHooks();
             MH_EnableHook(MH_ALL_HOOKS);
@@ -581,6 +583,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
         if (g_Config.UseZstdCompression) {
             RemoveSaveHelperHooks();
         }
+        if (g_Config.ForceContractExpiryRelease) RemoveContractHelperHooks();
         RemoveUIHelperHooks();
         MatchAI::RemoveHooks();
         StartupProfiler::Shutdown();
