@@ -312,9 +312,7 @@ static bool __fastcall Hooked_ReadCompressed(
     SI_Stream* dstStream)
 {
     if (thisPtr->isCompressed == 0) {
-        uint32_t res = Original_WriteCompressed(thisPtr, dstStream, srcStream);
-        LogSaveChunk(srcStream, totalUncompressed, static_cast<uint32_t>(totalUncompressed), headerPreview, previewLen, false);
-        return res;
+        return Original_ReadCompressed(thisPtr, srcStream, dstStream);
     }
 
     uint32_t startPos = Stream_Tell(srcStream);
