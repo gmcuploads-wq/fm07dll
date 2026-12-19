@@ -18,7 +18,18 @@ constexpr uintptr_t ADDR_EVAL_PASS_OPTIONS    = 0x00AB60D0; // __thiscall, 2 sta
 constexpr uintptr_t ADDR_CONSTRUCT_NON_PLAYER = 0x00823990; // __fastcall, 0 stack args
 
 // ----------------------------------------------------------------------------
-// Per-Match Telemetry (deduplicated: 1 clean summary line per completed match)
+// Thread Synchronization (protects maps/deques across background sim & UI threads)
+// ----------------------------------------------------------------------------
+static CRITICAL_SECTION s_Lock;
+static bool s_LockInit = false;
+
+struct ScopedLock {
+    ScopedLock()  { if (s_LockInit) EnterCriticalSection(&s_Lock); }
+    ~ScopedLock() { if (s_LockInit) LeaveCriticalSection(&s_Lock); }
+};
+
+// ----------------------------------------------------------------------------
+// Per-Match Telemetry & Frozen Base Sliders
 // ----------------------------------------------------------------------------
 struct MatchCounters {
     uint32_t subCooldownNudges = 0;
@@ -37,8 +48,20 @@ struct MatchCounters {
     }
 };
 
+struct BaseSliders {
+    int8_t mentality   = 0;
+    int8_t directness  = 0;
+    int8_t width       = 0;
+    int8_t tempo       = 0;
+    int8_t creative    = 0;
+    int8_t timeWasting = 0;
+    int8_t pressing    = 0;
+    bool   captured    = false;
+};
+
 static std::unordered_map<int, MatchCounters> s_MatchTable;
 static std::deque<int> s_MatchOrder;
+static std::unordered_map<uint64_t, BaseSliders> s_BaseSliders;
 static uint32_t s_RegenStaffSeeded = 0;
 static uint32_t s_RngState = 0x5F3759DF;
 
@@ -47,6 +70,11 @@ static inline uint32_t NextRand() {
     s_RngState ^= s_RngState >> 17;
     s_RngState ^= s_RngState << 5;
     return s_RngState;
+}
+
+static inline uint64_t MakeTeamKey(int matchPtr, uintptr_t teamPtr) {
+    return (static_cast<uint64_t>(static_cast<uint32_t>(matchPtr)) << 32) |
+           static_cast<uint64_t>(static_cast<uint32_t>(teamPtr));
 }
 
 static std::string GetLogPath() {
@@ -83,7 +111,8 @@ static void WriteMatchLine(int matchPtr, const MatchCounters& c) {
     }
 }
 
-static MatchCounters& GetMatchCounters(int matchPtr) {
+// Caller must hold s_Lock
+static MatchCounters& GetMatchCountersLocked(int matchPtr) {
     auto it = s_MatchTable.find(matchPtr);
     if (it != s_MatchTable.end()) {
         return it->second;
@@ -96,6 +125,15 @@ static MatchCounters& GetMatchCounters(int matchPtr) {
         if (oldIt != s_MatchTable.end()) {
             WriteMatchLine(oldestPtr, oldIt->second);
             s_MatchTable.erase(oldIt);
+        }
+
+        uint32_t oldHi = static_cast<uint32_t>(oldestPtr);
+        for (auto bIt = s_BaseSliders.begin(); bIt != s_BaseSliders.end(); ) {
+            if (static_cast<uint32_t>(bIt->first >> 32) == oldHi) {
+                bIt = s_BaseSliders.erase(bIt);
+            } else {
+                ++bIt;
+            }
         }
     }
 
@@ -143,7 +181,8 @@ static void __fastcall Hooked_EvalSubs(void* aiManager, void* /*edx*/, uint8_t f
                     int* lastSubClock = (int*)(t + 0xA08);
                     if (*lastSubClock > 1200) {
                         *lastSubClock -= 1200;
-                        GetMatchCounters(matchPtr).subCooldownNudges++;
+                        ScopedLock lock;
+                        GetMatchCountersLocked(matchPtr).subCooldownNudges++;
                     }
                 }
             }
@@ -159,19 +198,6 @@ static void __fastcall Hooked_EvalSubs(void* aiManager, void* /*edx*/, uint8_t f
 using UpdateTactics_t = void(__fastcall*)(void* team);
 static UpdateTactics_t Original_UpdateTactics = nullptr;
 
-struct BaseSliders {
-    int8_t mentality;
-    int8_t directness;
-    int8_t width;
-    int8_t tempo;
-    int8_t creative;
-    int8_t timeWasting;
-    int8_t pressing;
-    bool   captured = false;
-};
-
-static std::unordered_map<uintptr_t, BaseSliders> s_BaseSliders;
-
 static void __fastcall Hooked_UpdateTactics(void* team) {
     if (!team) return;
     uintptr_t t = (uintptr_t)team;
@@ -186,7 +212,10 @@ static void __fastcall Hooked_UpdateTactics(void* team) {
 
     Original_UpdateTactics(team);
 
-    BaseSliders& base = s_BaseSliders[t];
+    if (!matchPtr) return;
+
+    ScopedLock lock;
+    BaseSliders& base = s_BaseSliders[MakeTeamKey(matchPtr, t)];
     if (!base.captured || tick == 0) {
         base.mentality   = *(int8_t*)(t + 0x986);
         base.directness  = *(int8_t*)(t + 0x987);
@@ -208,11 +237,10 @@ static void __fastcall Hooked_UpdateTactics(void* team) {
     if (*(int8_t*)(t + 0x98B) != base.timeWasting) { *(int8_t*)(t + 0x98B) = base.timeWasting; *(int8_t*)(t + 0xEBB) = base.timeWasting; restored = true; }
     if (*(int8_t*)(t + 0x98C) != base.pressing)    { *(int8_t*)(t + 0x98C) = base.pressing;    *(int8_t*)(t + 0xEB6) = base.pressing;    restored = true; }
 
-    if (restored && matchPtr) {
-        GetMatchCounters(matchPtr).rubberbandCapped++;
+    if (restored) {
+        GetMatchCountersLocked(matchPtr).rubberbandCapped++;
     }
 }
-
 // ----------------------------------------------------------------------------
 // 3. Open-Play Pass, Cross, Long-Shot Discipline & Through-Ball Vision (0x00AB60D0)
 //    Verified pitch coordinates: X in [0..760], Y in [0..1139] (~10.85 units/m)
@@ -268,10 +296,12 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
     int targetDistToGoalLine = std::abs(targetY - goalY);
     int targetLateralOffset  = std::abs(targetX - goalCenterX);
 
-    MatchCounters& stats = GetMatchCounters(matchPtr);
+    uint32_t addSquare   = 0;
+    uint32_t addLongShot = 0;
+    uint32_t addThruBall = 0;
+    uint32_t addCross    = 0;
 
     // A. SquarePassPriority (cutback from byline/wide box to central teammate)
-    //    Attributes at +0xF7C/+0xF64 are 0..100 (~50..90), so * 2 yields +200..+360
     if (g_Config.SquarePassPriority && distToGoalLine < 180 && lateralOffset > 125) {
         if (targetDistToGoalLine < 200 &&
             targetLateralOffset < 140 &&
@@ -281,7 +311,7 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
             int bonus = 240 + (teamwork + decisions) * 2;
             passScore += bonus;
             outBestPass[0x0C] = passScore;
-            stats.squarePassBoosts++;
+            addSquare++;
         }
     }
 
@@ -296,12 +326,11 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
             int bonus = 120 + decisions * 2;
             passScore += bonus;
             outBestPass[0x0C] = passScore;
-            stats.longShotPasses++;
+            addLongShot++;
         }
     }
 
     // C. ThroughBallVision (actionId 0x68 = open-play through ball)
-    //    Attributes are 0..100 each (sum 0..300; 195 = avg 13/20, 270 = avg 18/20)
     if (g_Config.ThroughBallVision && actionId == 0x68) {
         int creativity = *(int*)(p + 0xF60); // 0..100
         int passing    = *(int*)(p + 0xF58); // 0..100
@@ -311,7 +340,7 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
             int bonus = 100 + (visionSum - 195) * 3; // +100..+325 max
             passScore += bonus;
             outBestPass[0x0C] = passScore;
-            stats.throughBallBoosts++;
+            addThruBall++;
         }
     }
 
@@ -345,11 +374,20 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
                         outBestPass[0x0C] = passScore;
                         targetPlayer = tm;
                         currentAerial = tmAerial;
-                        stats.crossRedirects++;
+                        addCross++;
                     }
                 }
             }
         }
+    }
+
+    if ((addSquare + addLongShot + addThruBall + addCross) > 0) {
+        ScopedLock lock;
+        MatchCounters& stats = GetMatchCountersLocked(matchPtr);
+        stats.squarePassBoosts  += addSquare;
+        stats.longShotPasses    += addLongShot;
+        stats.throughBallBoosts += addThruBall;
+        stats.crossRedirects    += addCross;
     }
 
     return foundPass;
@@ -365,6 +403,7 @@ static void* __fastcall Hooked_ConstructNonPlayer(void* nonPlayer) {
     void* res = Original_ConstructNonPlayer(nonPlayer);
     if (g_Config.RegenStaffAttributes && res) {
         uintptr_t np = (uintptr_t)res;
+        ScopedLock lock;
         for (int offset = 0x1C; offset <= 0x23; ++offset) {
             *(uint8_t*)(np + offset) = (uint8_t)(6 + (NextRand() % 8));
         }
@@ -377,6 +416,11 @@ static void* __fastcall Hooked_ConstructNonPlayer(void* nonPlayer) {
 // Hook Registration
 // ----------------------------------------------------------------------------
 void InstallHooks() {
+    if (!s_LockInit) {
+        InitializeCriticalSection(&s_Lock);
+        s_LockInit = true;
+    }
+
     MH_CreateHook(
         (LPVOID)ADDR_UPDATE_TACTICS,
         (LPVOID)&Hooked_UpdateTactics,
@@ -400,19 +444,26 @@ void InstallHooks() {
 }
 
 void RemoveHooks() {
-    for (int matchPtr : s_MatchOrder) {
-        auto it = s_MatchTable.find(matchPtr);
-        if (it != s_MatchTable.end()) {
-            WriteMatchLine(matchPtr, it->second);
-        }
-    }
-    s_MatchTable.clear();
-    s_MatchOrder.clear();
-
     MH_RemoveHook((LPVOID)ADDR_UPDATE_TACTICS);
     MH_RemoveHook((LPVOID)ADDR_EVAL_SUBS);
     MH_RemoveHook((LPVOID)ADDR_EVAL_PASS_OPTIONS);
     MH_RemoveHook((LPVOID)ADDR_CONSTRUCT_NON_PLAYER);
+
+    if (s_LockInit) {
+        EnterCriticalSection(&s_Lock);
+        for (int matchPtr : s_MatchOrder) {
+            auto it = s_MatchTable.find(matchPtr);
+            if (it != s_MatchTable.end()) {
+                WriteMatchLine(matchPtr, it->second);
+            }
+        }
+        s_MatchTable.clear();
+        s_MatchOrder.clear();
+        s_BaseSliders.clear();
+        LeaveCriticalSection(&s_Lock);
+        DeleteCriticalSection(&s_Lock);
+        s_LockInit = false;
+    }
 }
 
 } // namespace MatchAI
