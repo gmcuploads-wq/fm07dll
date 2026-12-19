@@ -145,6 +145,9 @@ static bool Call_ReadUint32(SI_Stream* srcStream, uint32_t* outValue) {
 // ============================================================================
 // Save Stream Profiler (Logs chunk sizes & headers when DebugLogging=1)
 // ============================================================================
+// ============================================================================
+// Binary & String Inspector for >= 1 MB Save Chunks
+// ============================================================================
 static void LogSaveChunk(
     SI_Stream* srcStream,
     int32_t uncompSize,
@@ -153,7 +156,7 @@ static void LogSaveChunk(
     int previewLen,
     bool usedZstd)
 {
-    if (uncompSize < 1000000) return; // Only blocks >= 1 MB
+    if (uncompSize < 1000000) return;
 
     static std::string logPath = GetSaveLogPath("fm07_save_profile.log");
     FILE* f = nullptr;
@@ -162,17 +165,29 @@ static void LogSaveChunk(
 
     char tag[5] = { 0 };
     if (previewLen >= 6) {
-        memcpy(tag, preview + 2, 4); // e.g. "tad.", "tmc.", "asm."
+        memcpy(tag, preview + 2, 4);
     }
 
-    fprintf(f, "[%s] Tag: '%s' | Uncomp: %9d B (%6.2f MB) | Comp: %8u B (%5.2f MB) | Samples: ",
+    fprintf(f, "[%s] Tag: '%s' | Uncomp: %9d B (%6.2f MB) | Comp: %8u B (%5.2f MB)\n",
             usedZstd ? "ZSTD" : "ZLIB",
             tag,
             uncompSize, uncompSize / (1024.0 * 1024.0),
             compSize, compSize / (1024.0 * 1024.0));
 
-    // Scan first 256 KB of srcStream for readable UTF-16LE strings (length >= 6)
+    // Read first 256 bytes for hex & struct layout inspection
     uint32_t savedPos = Stream_Tell(srcStream);
+    int hexLimit = (uncompSize < 256) ? uncompSize : 256;
+    std::vector<uint8_t> hexBuf(hexLimit);
+    Stream_Seek(srcStream, 0);
+    Stream_Read(srcStream, hexBuf.data(), hexLimit);
+
+    fprintf(f, "  Hex[0..255]: ");
+    for (int i = 0; i < hexLimit; ++i) {
+        fprintf(f, "%02X ", hexBuf[i]);
+    }
+    fprintf(f, "\n");
+
+    // Also scan first 256 KB for any UTF-16LE strings
     int scanLimit = (uncompSize < 262144) ? uncompSize : 262144;
     std::vector<uint8_t> buf(scanLimit);
     Stream_Seek(srcStream, 0);
@@ -181,7 +196,8 @@ static void LogSaveChunk(
 
     int foundStrings = 0;
     std::string curStr;
-    for (int i = 0; i + 1 < scanLimit && foundStrings < 8; i += 2) {
+    fprintf(f, "  Strings: ");
+    for (int i = 0; i + 1 < scanLimit && foundStrings < 6; i += 2) {
         uint16_t ch = buf[i] | (buf[i + 1] << 8);
         if (ch >= 32 && ch <= 126) {
             curStr.push_back(static_cast<char>(ch));
@@ -193,10 +209,9 @@ static void LogSaveChunk(
             curStr.clear();
         }
     }
-    fprintf(f, "\n");
+    fprintf(f, "\n\n");
     fclose(f);
 }
-
 
 // ============================================================================
 // Hook 1: FUN_00e1b030 -> Zstandard Stream Compression + Profiler
@@ -217,6 +232,28 @@ static uint32_t __fastcall Hooked_WriteCompressed(
         uint32_t savedPos = Stream_Tell(srcStream);
         Stream_Read(srcStream, headerPreview, previewLen);
         Stream_Seek(srcStream, savedPos);
+    }
+
+    // Strip large 'asm.' match replay archives (> 500 KB) down to a 0-count stub
+    if (thisPtr->isCompressed != 0 &&
+        previewLen >= 11 &&
+        totalUncompressed > 500000 &&
+        memcmp(headerPreview + 2, "asm.", 4) == 0)
+    {
+        uint8_t emptyAsm[11] = {
+            0x02, 0x01, 'a', 's', 'm', '.',
+            headerPreview[6], headerPreview[7], headerPreview[8],
+            0x00, 0x00 // 0 items in archive
+        };
+
+        size_t maxDst = ZSTD_compressBound(sizeof(emptyAsm));
+        std::vector<uint8_t> compStub(maxDst);
+        size_t cSize = ZSTD_compress(compStub.data(), maxDst, emptyAsm, sizeof(emptyAsm), ZSTD_COMPRESSION_LEVEL);
+        if (!ZSTD_isError(cSize)) {
+            if (!Call_WriteUint32(dstStream, static_cast<uint32_t>(cSize))) return 0;
+            if (!Stream_Write(dstStream, compStub.data(), static_cast<int32_t>(cSize))) return 0;
+            return 1;
+        }
     }
 
     if (thisPtr->isCompressed == 0) {
