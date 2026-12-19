@@ -10,6 +10,7 @@
 
 | Map File | Scope | Key Classes Covered |
 | :--- | :--- | :--- |
+| [`SAVE_MAP.md`](SAVE_MAP.md) | Save / Load Stream Compression | `SAVE`, `LOAD`, `COMPRESSION` |
 | [`MATCH_ENGINE_MAP.md`](MATCH_ENGINE_MAP.md) | Live match simulation, tactics, substitutions, open-play passing/crossing/shooting, replay scrubber | `MATCH`, `MATCH_TEAM`, `AI_MANAGER`, `MATCH_PLAYER` |
 | [`REGEN_DATABASE_MAP.md`](REGEN_DATABASE_MAP.md) | Newgen player & staff generation, PA/CA rolling, position weights, attributes, club/nation structs | `REGENERATION_MANAGER`, `PERSON`, `ACTUAL_PLAYER`, `ACTUAL_NON_PLAYER`, `CLUB`, `NATION` |
 | [`ECONOMY_FINANCE_MAP.md`](ECONOMY_FINANCE_MAP.md) | Save/load compression streams, annual June 25 finance tick, TV/prize scaling, calendar globals | `SI_CompressorContext`, `FINANCE_MANAGER`, `REAL_COMP`, `COMP` |
