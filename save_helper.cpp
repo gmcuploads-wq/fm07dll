@@ -62,9 +62,7 @@ static WriteCompressed_t   Original_WriteCompressed   = nullptr;
 static ReadCompressed_t    Original_ReadCompressed    = nullptr;
 static SaveMatchStatsCfg_t Original_SaveMatchStatsCfg = nullptr;
 
-static const wchar_t* g_OrigMsaData   = nullptr;
-static int32_t        g_OrigMsaLength = 0;
-static bool           g_MsaSwapped    = false;
+static bool g_MsaSwapped = false;
 
 // ============================================================================
 // Stream & Native Call Helpers
@@ -146,9 +144,10 @@ static bool Call_ReadUint32(SI_Stream* srcStream, uint32_t* outValue) {
 static void RestoreMsaExtension() {
     if (g_MsaSwapped) {
         auto* extStr = reinterpret_cast<SI_SaveString*>(ADDR_EXT_MSA);
-        extStr->data   = g_OrigMsaData;
-        extStr->length = g_OrigMsaLength;
-        g_MsaSwapped   = false;
+        if (extStr->data && extStr->length >= 4) {
+            const_cast<wchar_t*>(extStr->data)[1] = L'm'; // restore ".msa"
+        }
+        g_MsaSwapped = false;
     }
 }
 
@@ -160,14 +159,11 @@ static uint32_t __fastcall Hooked_SaveMatchStatsCfg(
     uint32_t res = Original_SaveMatchStatsCfg(thisPtr, archivePtr);
 
     if (!g_MsaSwapped) {
-        auto* extStr    = reinterpret_cast<SI_SaveString*>(ADDR_EXT_MSA);
-        g_OrigMsaData   = extStr->data;
-        g_OrigMsaLength = extStr->length;
-
-        static const wchar_t kSkipExt[] = L".skip_msa";
-        extStr->data   = kSkipExt;
-        extStr->length = 9;
-        g_MsaSwapped   = true;
+        auto* extStr = reinterpret_cast<SI_SaveString*>(ADDR_EXT_MSA);
+        if (extStr->data && extStr->length >= 4 && extStr->data[1] == L'm') {
+            const_cast<wchar_t*>(extStr->data)[1] = L'x'; // ".msa" -> ".xsa" in place
+            g_MsaSwapped = true;
+        }
     }
     return res;
 }
