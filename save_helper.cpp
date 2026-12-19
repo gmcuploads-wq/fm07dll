@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <vector>
 #include <intrin.h>
 
 #pragma intrinsic(_ReturnAddress)
@@ -206,33 +207,27 @@ static uint32_t __fastcall Hooked_WriteCompressed(
     SI_Stream* dstStream,
     SI_Stream* srcStream)
 {
-    uintptr_t caller = reinterpret_cast<uintptr_t>(_ReturnAddress());
-
-    if (thisPtr->isCompressed == 0) {
-        return Original_WriteCompressed(thisPtr, dstStream, srcStream);
-    }
-
     int32_t totalUncompressed = Call_GetUncompressedSize(srcStream);
 
-    // Peek at the first 64 bytes of the uncompressed stream for profiling
+    // Always peek at the first 64 bytes of the uncompressed stream for profiling
     uint8_t headerPreview[64] = { 0 };
     int previewLen = 0;
-    if (g_Config.DebugLogging && totalUncompressed > 0) {
+    if (totalUncompressed > 0) {
         previewLen = (totalUncompressed < 64) ? totalUncompressed : 64;
         uint32_t savedPos = Stream_Tell(srcStream);
         Stream_Read(srcStream, headerPreview, previewLen);
         Stream_Seek(srcStream, savedPos);
     }
 
-    // Small blocks (< 64 KB) fall back to native zlib
-    if (totalUncompressed < 65536) {
-        uint32_t startOut = Stream_Tell(dstStream);
+    if (thisPtr->isCompressed == 0) {
         uint32_t res = Original_WriteCompressed(thisPtr, dstStream, srcStream);
-        if (g_Config.DebugLogging && res != 0) {
-            uint32_t written = Stream_Tell(dstStream) - startOut;
-            LogSaveChunk(caller, totalUncompressed, written, headerPreview, previewLen, false);
-        }
+        LogSaveChunk(srcStream, totalUncompressed, static_cast<uint32_t>(totalUncompressed), headerPreview, previewLen, false);
         return res;
+    }
+
+    // Small blocks (< 64 KB) fall back to native zlib (skipped by 1 MB profiler threshold)
+    if (totalUncompressed < 65536) {
+        return Original_WriteCompressed(thisPtr, dstStream, srcStream);
     }
 
     uint32_t headerPos = Stream_Tell(dstStream);
@@ -303,10 +298,7 @@ static uint32_t __fastcall Hooked_WriteCompressed(
     Call_WriteUint32(dstStream, compressedBytes);
     Stream_Seek(dstStream, endPos);
 
-    if (g_Config.DebugLogging) {
-        LogSaveChunk(caller, totalUncompressed, compressedBytes, headerPreview, previewLen, true);
-    }
-
+    LogSaveChunk(srcStream, totalUncompressed, compressedBytes, headerPreview, previewLen, true);
     return 1;
 }
 
@@ -320,7 +312,9 @@ static bool __fastcall Hooked_ReadCompressed(
     SI_Stream* dstStream)
 {
     if (thisPtr->isCompressed == 0) {
-        return Original_ReadCompressed(thisPtr, srcStream, dstStream);
+        uint32_t res = Original_WriteCompressed(thisPtr, dstStream, srcStream);
+        LogSaveChunk(srcStream, totalUncompressed, static_cast<uint32_t>(totalUncompressed), headerPreview, previewLen, false);
+        return res;
     }
 
     uint32_t startPos = Stream_Tell(srcStream);
