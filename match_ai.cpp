@@ -144,31 +144,32 @@ static MatchCounters& GetMatchCountersLocked(int matchPtr) {
 // ----------------------------------------------------------------------------
 // 1. SmartSubstitutions (0x00A83FB0)
 // ----------------------------------------------------------------------------
-using EvalSubs_t = void(__thiscall*)(void* matchClub, uint8_t flags);
-static EvalSubs_t Original_EvalSubs = nullptr;
+static inline bool IsValidPtr(uintptr_t ptr) {
+    return ptr > 0x00010000 && ptr != static_cast<uintptr_t>(-1);
+}
 
 static void __fastcall Hooked_EvalSubs(void* matchClub, void* /*edx*/, uint8_t flags) {
     if (g_Config.SmartSubstitutions && matchClub && flags == 0) {
-        uintptr_t clubPtr = (uintptr_t)matchClub;
-        uintptr_t teamPtr = *(uintptr_t*)(clubPtr + 0x530);
+        uintptr_t clubPtr  = (uintptr_t)matchClub;
         uintptr_t matchPtr = *(uintptr_t*)(clubPtr + 0x7E8);
+        uintptr_t teamPtr  = *(uintptr_t*)(clubPtr + 0x530);
 
-        if (teamPtr && matchPtr && ((*(uint8_t*)(teamPtr + 0x970)) & 3) == 0) {
-            int8_t subsLeft  = *(int8_t*)(teamPtr + 0xF8C);
-            int deadBall     = *(int*)(matchPtr + 0x653A0);
-            int matchPhase   = *(int*)(matchPtr + 0x653A4);
-            int minute       = (*(int*)(matchPtr + 0x5F254)) / 240;
+        if (IsValidPtr(matchPtr) && IsValidPtr(teamPtr) &&
+            ((*(uint8_t*)(teamPtr + 0x970)) & 3) == 0) {
 
-            // Only nudge cooldown during regular open play (46'..88') when no dead-ball/whistle event is active
+            int8_t subsLeft = *(int8_t*)(teamPtr + 0xF8C);
+            int deadBall    = *(int*)(matchPtr + 0x653A0);
+            int matchPhase  = *(int*)(matchPtr + 0x653A4);
+            int minute      = (*(int*)(matchPtr + 0x5F254)) / 240;
+
             if (subsLeft > 0 && deadBall == 0 && matchPhase == 0 && minute >= 46 && minute <= 88) {
                 int8_t squadCount = *(int8_t*)(clubPtr + 0x701);
                 int* squadPlayers = (int*)(clubPtr + 0x53C);
 
                 bool hasTiredOutfielder = false;
                 for (int i = 0; i < squadCount && i < 18; ++i) {
-                    int p = squadPlayers[i];
-                    if (!p) continue;
-                    uintptr_t pAddr = (uintptr_t)p;
+                    uintptr_t pAddr = (uintptr_t)squadPlayers[i];
+                    if (!IsValidPtr(pAddr)) continue;
 
                     if (*(int8_t*)(pAddr + 0xAD4) != 1) continue;          // must be active on pitch
                     if (((*(uint8_t*)(pAddr + 0x982)) & 1) != 0) continue; // skip GK
