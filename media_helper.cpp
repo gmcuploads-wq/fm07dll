@@ -542,11 +542,14 @@ static void ScanAndLockMustRespond(void* pHumanMgr) {
             if (!pNews) continue;
             uintptr_t vtable = *reinterpret_cast<uintptr_t*>(pNews);
             if (vtable == 0x010A4554 || vtable == 0x012E7B4C || vtable == 0x010A45C4) {
+                uintptr_t compOrFlag = *reinterpret_cast<uintptr_t*>(reinterpret_cast<uintptr_t>(pNews) + 0x94);
+                bool hasCorruptCompPtr = (compOrFlag != 0 && compOrFlag < 0x10000);
+
                 int16_t* pState = reinterpret_cast<int16_t*>(reinterpret_cast<uintptr_t>(pNews) + 0x20);
-                if (*pState == -3 || *pState == -4) {
+                if (!hasCorruptCompPtr && (*pState == -3 || *pState == -4)) {
                     *pState = -2;
                 }
-                if (*pState == -2) {
+                if (!hasCorruptCompPtr && *pState == -2) {
                     hasUnansweredMedia = true;
                 }
             }
@@ -574,6 +577,19 @@ static void* __cdecl hkGetHumanManager(uint8_t flag) {
     return pHumanMgr;
 }
 
+typedef uint32_t(_fastcall* tBuildMediaNewsPacket)(uintptr_t pNews);
+static tBuildMediaNewsPacket oBuildMediaNewsPacket = nullptr;
+
+static uint32_t __fastcall hkBuildMediaNewsPacket(uintptr_t pNews) {
+    if (pNews > 0x10000) {
+        uintptr_t* pComp = reinterpret_cast<uintptr_t*>(pNews + 0x94);
+        if (*pComp != 0 && *pComp < 0x10000) {
+            *pComp = 0; // Prevent READ at 0x00000011 when +0x94 holds boolean/flag 1
+        }
+    }
+    return oBuildMediaNewsPacket(pNews);
+}
+
 void InitMediaHelperHooks() {
     if (MH_CreateHook((LPVOID)0x00DD5BB0, &hkBuildLocalizedString, (LPVOID*)&oBuildLocalizedString) == MH_OK) {
         MH_EnableHook((LPVOID)0x00DD5BB0);
@@ -581,4 +597,8 @@ void InitMediaHelperHooks() {
     if (MH_CreateHook((LPVOID)0x004EF160, &hkGetHumanManager, (LPVOID*)&oGetHumanManager) == MH_OK) {
         MH_EnableHook((LPVOID)0x004EF160);
     }
+    if (MH_CreateHook((LPVOID)0x008D09B0, &hkBuildMediaNewsPacket, (LPVOID*)&oBuildMediaNewsPacket) == MH_OK) {
+        MH_EnableHook((LPVOID)0x008D09B0);
+    }
 }
+
