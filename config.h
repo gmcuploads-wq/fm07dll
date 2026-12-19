@@ -32,6 +32,11 @@ struct FM07Config {
 
     // [Diagnostics]
     bool DebugLogging          = false;
+
+    // [Staff  Contracts]
+    bool ForceContractExpiryRelease = true;
+    bool ApplyContractExpiryToHuman = true;
+
 };
 
 extern FM07Config g_Config;
