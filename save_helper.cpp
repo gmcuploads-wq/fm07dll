@@ -15,7 +15,8 @@
 constexpr uintptr_t ADDR_WRITE_COMPRESSED     = 0x00E1B030; // FUN_00e1b030
 constexpr uintptr_t ADDR_READ_COMPRESSED      = 0x00E1B240; // FUN_00e1b240
 constexpr uintptr_t ADDR_SAVE_MATCH_STATS_CFG = 0x00C6D6A0; // FUN_00c6d6a0
-constexpr uintptr_t ADDR_EXT_MSA              = 0x01840EB0; // DAT_01840eb0 (SI_String ".msa")
+constexpr uintptr_t ADDR_EXT_MSA              = 0x01840EB0; // DAT_01840eb0 (SI_AnsiString ".msa")
+constexpr uintptr_t ADDR_STR_MSA_LITERAL      = 0x0137B2CC; // ".msa" in .rdata
 
 constexpr uintptr_t ADDR_GET_UNCOMP_SIZE      = 0x00DDFF00; // FUN_00ddff00
 constexpr uintptr_t ADDR_WRITE_UINT32         = 0x00DDC2B0; // FUN_00ddc2b0
@@ -46,11 +47,11 @@ struct SI_Stream {
     void**   writeVtable;   // +0x08
 };
 
-struct SI_SaveString {
-    void*          vtable;    // +0x00
-    const wchar_t* data;      // +0x04
-    int32_t        length;    // +0x08
-    int32_t        capacity;  // +0x0C
+struct SI_AnsiString {
+    void*       vtable;    // +0x00
+    const char* data;      // +0x04
+    int32_t     length;    // +0x08
+    int32_t     capacity;  // +0x0C
 };
 #pragma pack(pop)
 
@@ -143,11 +144,10 @@ static bool Call_ReadUint32(SI_Stream* srcStream, uint32_t* outValue) {
 // ============================================================================
 static void RestoreMsaExtension() {
     if (g_MsaSwapped) {
-        auto* extStr = reinterpret_cast<SI_SaveString*>(ADDR_EXT_MSA);
-        if (extStr->data && extStr->length >= 4) {
-            const_cast<wchar_t*>(extStr->data)[1] = L'm'; // restore ".msa"
-        }
-        g_MsaSwapped = false;
+        auto* extStr = reinterpret_cast<SI_AnsiString*>(ADDR_EXT_MSA);
+        extStr->data   = reinterpret_cast<const char*>(ADDR_STR_MSA_LITERAL);
+        extStr->length = 4;
+        g_MsaSwapped   = false;
     }
 }
 
@@ -159,10 +159,12 @@ static uint32_t __fastcall Hooked_SaveMatchStatsCfg(
     uint32_t res = Original_SaveMatchStatsCfg(thisPtr, archivePtr);
 
     if (!g_MsaSwapped) {
-        auto* extStr = reinterpret_cast<SI_SaveString*>(ADDR_EXT_MSA);
-        if (extStr->data && extStr->length >= 4 && extStr->data[1] == L'm') {
-            const_cast<wchar_t*>(extStr->data)[1] = L'x'; // ".msa" -> ".xsa" in place
-            g_MsaSwapped = true;
+        auto* extStr = reinterpret_cast<SI_AnsiString*>(ADDR_EXT_MSA);
+        if (extStr->data == reinterpret_cast<const char*>(ADDR_STR_MSA_LITERAL)) {
+            static const char kSkipExt[] = ".xsa";
+            extStr->data   = kSkipExt;
+            extStr->length = 4;
+            g_MsaSwapped   = true;
         }
     }
     return res;
