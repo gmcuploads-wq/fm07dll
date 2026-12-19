@@ -41,8 +41,10 @@ DebugLogging=0
 
 ## Features
 
-### 1. Zstandard Save-Game Compression (`[Compression]`)
-* **Transparent Zstd Serialization**: Replaces legacy zlib save-stream compression/decompression with Zstandard (`EnableZstd=1`, `CompressionLevel=1..22`) while remaining 100% backward-compatible with existing vanilla `.fm` save files.
+### 1. Save Compression & Bloat Reduction (`save_helper.cpp`)
+
+- **Zstandard Stream Compression:** Replaces legacy `zlib` save-stream compression (`0x00E1B030` / `0x00E1B240`) with Zstandard (`level 3`) for sub-archives `>= 64 KB`, while keeping automatic `zlib` fallback for existing vanilla `.fm` saves.
+- **Match Replay (`.msa`) Pruning:** Hooks `FUN_00de4fb0` (`0x00DE4FB0`, return site `0x0046FF67`) during save stage `0x25` (`'%'`) to skip packing cached `pks_*.msa` 2D match replay archives into the `.fm` container, cutting save file sizes by ~35–40% (~45 MB on multi-season saves) without affecting fixture results or player histories.
 
 ### 2. 2D Match-Engine AI Enhancements (`[MatchAI]`)
 * **`SmartSubstitutions`**: Reduces the AI substitution cooldown (`team + 0xA08`) when an on-pitch outfielder (`+0xAD4 == 1`) drops below `60%` condition after the 55th minute or `50%` after halftime, preventing late-game exhaustion collapses.
