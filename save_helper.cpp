@@ -152,9 +152,11 @@ static void LogSaveChunk(
     int previewLen,
     bool usedZstd)
 {
+    if (uncompSize < 500000) return;
+
     static std::string logPath = GetSaveLogPath("fm07_save_profile.log");
     FILE* f = nullptr;
-    fopen_s(&f, logPath.c_str(), "a");
+    fopen_s(&f, logPath.c_str(), "w");
     if (!f) return;
 
     fprintf(f, "[%s] Caller: 0x%08X | Uncompressed: %9d B | Compressed: %8u B | Hex: ",
@@ -170,6 +172,13 @@ static void LogSaveChunk(
     for (int i = 0; i < previewLen; ++i) {
         char c = (preview[i] >= 32 && preview[i] <= 126) ? static_cast<char>(preview[i]) : '.';
         fputc(c, f);
+    }
+
+    void* stack[8] = { 0 };
+    USHORT frames = CaptureStackBackTrace(1, 8, stack, nullptr);
+    fprintf(f, " | Stack:");
+    for (USHORT i = 0; i < frames; ++i) {
+        fprintf(f, " %08X", static_cast<unsigned int>(reinterpret_cast<uintptr_t>(stack[i])));
     }
     fprintf(f, "\n");
     fclose(f);
