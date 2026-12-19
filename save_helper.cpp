@@ -64,6 +64,7 @@ static ReadCompressed_t    Original_ReadCompressed    = nullptr;
 static SaveMatchStatsCfg_t Original_SaveMatchStatsCfg = nullptr;
 
 static bool g_MsaSwapped = false;
+static bool g_MsaIsWide  = false;
 
 // ============================================================================
 // Stream & Native Call Helpers
@@ -145,9 +146,14 @@ static bool Call_ReadUint32(SI_Stream* srcStream, uint32_t* outValue) {
 static void RestoreMsaExtension() {
     if (g_MsaSwapped) {
         auto* extStr = reinterpret_cast<SI_AnsiString*>(ADDR_EXT_MSA);
-        extStr->data   = reinterpret_cast<const char*>(ADDR_STR_MSA_LITERAL);
-        extStr->length = 4;
-        g_MsaSwapped   = false;
+        if (extStr->data && extStr->length == 4) {
+            if (g_MsaIsWide) {
+                reinterpret_cast<wchar_t*>(const_cast<char*>(extStr->data))[1] = L'm';
+            } else {
+                const_cast<char*>(extStr->data)[1] = 'm';
+            }
+        }
+        g_MsaSwapped = false;
     }
 }
 
@@ -160,16 +166,20 @@ static uint32_t __fastcall Hooked_SaveMatchStatsCfg(
 
     if (!g_MsaSwapped) {
         auto* extStr = reinterpret_cast<SI_AnsiString*>(ADDR_EXT_MSA);
-        if (extStr->data == reinterpret_cast<const char*>(ADDR_STR_MSA_LITERAL)) {
-            static const char kSkipExt[] = ".xsa";
-            extStr->data   = kSkipExt;
-            extStr->length = 4;
-            g_MsaSwapped   = true;
+        if (extStr->data && extStr->length == 4) {
+            if (memcmp(extStr->data, ".msa", 4) == 0) {
+                const_cast<char*>(extStr->data)[1] = 'x'; // ".msa" -> ".xsa"
+                g_MsaIsWide  = false;
+                g_MsaSwapped = true;
+            } else if (memcmp(extStr->data, L".msa", 8) == 0) {
+                reinterpret_cast<wchar_t*>(const_cast<char*>(extStr->data))[1] = L'x';
+                g_MsaIsWide  = true;
+                g_MsaSwapped = true;
+            }
         }
     }
     return res;
 }
-
 // ============================================================================
 // Hook 2: FUN_00e1b030 -> Zstandard Stream Compression
 // ============================================================================
