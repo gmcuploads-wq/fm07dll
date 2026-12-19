@@ -170,8 +170,6 @@ static inline int8_t ClampSlider(int val, int lo, int hi) {
 
 // ----------------------------------------------------------------------------
 // 2. Freeze AI Tactical Sliders to Base Pre-Match Values (0x00A71F70)
-//    Completely eliminates all vanilla dynamic slider rubberbanding by locking
-//    AI teams to their initial pre-match sliders (matching human static sliders).
 // ----------------------------------------------------------------------------
 using UpdateTactics_t = void(__fastcall*)(void* team);
 static UpdateTactics_t Original_UpdateTactics = nullptr;
@@ -193,7 +191,6 @@ static void __fastcall Hooked_UpdateTactics(void* team) {
     if (!team) return;
     uintptr_t t = (uintptr_t)team;
 
-    // Human-controlled / assisted teams: let vanilla copy UI sliders untouched
     if (((*(uint8_t*)(t + 0x970)) & 3) != 0) {
         Original_UpdateTactics(team);
         return;
@@ -202,7 +199,6 @@ static void __fastcall Hooked_UpdateTactics(void* team) {
     int matchPtr = *(int*)(t + 0x64);
     int tick     = matchPtr ? *(int*)((uintptr_t)matchPtr + 0x5F254) : 0;
 
-    // Let vanilla initialize the manager's base tactical preferences on kick-off (tick 0)
     Original_UpdateTactics(team);
 
     BaseSliders& base = s_BaseSliders[t];
@@ -218,7 +214,6 @@ static void __fastcall Hooked_UpdateTactics(void* team) {
         return;
     }
 
-    // Restore frozen pre-match sliders & keep backup shadow bytes synced
     bool restored = false;
     if (*(int8_t*)(t + 0x986) != base.mentality)   { *(int8_t*)(t + 0x986) = base.mentality;   *(int8_t*)(t + 0xEB7) = base.mentality;   restored = true; }
     if (*(int8_t*)(t + 0x987) != base.directness)  { *(int8_t*)(t + 0x987) = base.directness;  *(int8_t*)(t + 0xEB9) = base.directness;  restored = true; }
