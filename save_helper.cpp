@@ -355,11 +355,6 @@ static bool __fastcall Hooked_ReadCompressed(
 // ============================================================================
 void InitSaveHelperHooks() {
     MH_CreateHook(
-        reinterpret_cast<LPVOID>(ADDR_GAME_SAVE),
-        reinterpret_cast<LPVOID>(&Hooked_GameSave),
-        reinterpret_cast<LPVOID*>(&Original_GameSave)
-    );
-    MH_CreateHook(
         reinterpret_cast<LPVOID>(ADDR_WRITE_COMPRESSED),
         reinterpret_cast<LPVOID>(&Hooked_WriteCompressed),
         reinterpret_cast<LPVOID*>(&Original_WriteCompressed)
@@ -370,7 +365,6 @@ void InitSaveHelperHooks() {
         reinterpret_cast<LPVOID*>(&Original_ReadCompressed)
     );
 }
-
 void RemoveSaveHelperHooks() {
     MH_DisableHook(reinterpret_cast<LPVOID>(ADDR_GAME_SAVE));
     MH_DisableHook(reinterpret_cast<LPVOID>(ADDR_WRITE_COMPRESSED));
