@@ -18,8 +18,12 @@ constexpr uintptr_t ADDR_EVAL_PASS_OPTIONS    = 0x00AB60D0; // __thiscall, 2 sta
 constexpr uintptr_t ADDR_CONSTRUCT_NON_PLAYER = 0x00823990; // __fastcall, 0 stack args
 
 // ----------------------------------------------------------------------------
-// Thread Synchronization (protects maps/deques across background sim & UI threads)
+// Pointer Validation & Thread Synchronization
 // ----------------------------------------------------------------------------
+static inline bool IsValidPtr(uintptr_t ptr) {
+    return ptr > 0x00010000 && ptr != static_cast<uintptr_t>(-1);
+}
+
 static CRITICAL_SECTION s_Lock;
 static bool s_LockInit = false;
 
@@ -142,14 +146,13 @@ static MatchCounters& GetMatchCountersLocked(int matchPtr) {
 }
 
 // ----------------------------------------------------------------------------
-// 1. SmartSubstitutions (0x00A83FB0)
+// 1. SmartSubstitutions (0x00A83FB0 - __thiscall on MATCH_CLUB*)
 // ----------------------------------------------------------------------------
-static inline bool IsValidPtr(uintptr_t ptr) {
-    return ptr > 0x00010000 && ptr != static_cast<uintptr_t>(-1);
-}
+using EvalSubs_t = void(__thiscall*)(void* matchClub, uint8_t flags);
+static EvalSubs_t Original_EvalSubs = nullptr;
 
 static void __fastcall Hooked_EvalSubs(void* matchClub, void* /*edx*/, uint8_t flags) {
-    if (g_Config.SmartSubstitutions && matchClub && flags == 0) {
+    if (g_Config.SmartSubstitutions && IsValidPtr((uintptr_t)matchClub) && flags == 0) {
         uintptr_t clubPtr  = (uintptr_t)matchClub;
         uintptr_t matchPtr = *(uintptr_t*)(clubPtr + 0x7E8);
         uintptr_t teamPtr  = *(uintptr_t*)(clubPtr + 0x530);
@@ -203,7 +206,7 @@ using UpdateTactics_t = void(__fastcall*)(void* team);
 static UpdateTactics_t Original_UpdateTactics = nullptr;
 
 static void __fastcall Hooked_UpdateTactics(void* team) {
-    if (!team) return;
+    if (!IsValidPtr((uintptr_t)team)) return;
     uintptr_t t = (uintptr_t)team;
 
     if (((*(uint8_t*)(t + 0x970)) & 3) != 0) {
@@ -211,15 +214,15 @@ static void __fastcall Hooked_UpdateTactics(void* team) {
         return;
     }
 
-    int matchPtr = *(int*)(t + 0x64);
-    int tick     = matchPtr ? *(int*)((uintptr_t)matchPtr + 0x5F254) : 0;
+    uintptr_t matchPtr = *(uintptr_t*)(t + 0x64);
+    int tick = IsValidPtr(matchPtr) ? *(int*)(matchPtr + 0x5F254) : 0;
 
     Original_UpdateTactics(team);
 
-    if (!matchPtr) return;
+    if (!IsValidPtr(matchPtr)) return;
 
     ScopedLock lock;
-    BaseSliders& base = s_BaseSliders[MakeTeamKey(matchPtr, t)];
+    BaseSliders& base = s_BaseSliders[MakeTeamKey((int)matchPtr, t)];
     if (!base.captured || tick == 0) {
         base.mentality   = *(int8_t*)(t + 0x986);
         base.directness  = *(int8_t*)(t + 0x987);
@@ -242,7 +245,7 @@ static void __fastcall Hooked_UpdateTactics(void* team) {
     if (*(int8_t*)(t + 0x98C) != base.pressing)    { *(int8_t*)(t + 0x98C) = base.pressing;    *(int8_t*)(t + 0xEB6) = base.pressing;    restored = true; }
 
     if (restored) {
-        GetMatchCountersLocked(matchPtr).rubberbandCapped++;
+        GetMatchCountersLocked((int)matchPtr).rubberbandCapped++;
     }
 }
 // ----------------------------------------------------------------------------
@@ -265,7 +268,7 @@ static inline int GetAerialScore(uintptr_t p) {
 static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* outBestPass, uint8_t flags) {
     bool foundPass = Original_EvalPassOptions(player, outBestPass, flags);
 
-    if (!foundPass || !player || !outBestPass) {
+    if (!foundPass || !IsValidPtr((uintptr_t)player) || !IsValidPtr((uintptr_t)outBestPass)) {
         return foundPass;
     }
 
@@ -275,17 +278,17 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
     if (((*(uint8_t*)(p + 0x982)) & 1) != 0) return foundPass; // skip GK
     if (*(int8_t*)(p + 0xADD) != 0) return foundPass;          // skip set-piece taker lock
 
-    int matchPtr = *(int*)(p + 0x64);
-    if (!matchPtr ||
-        *(int*)((uintptr_t)matchPtr + 0x653A0) != 0 ||
-        *(int*)((uintptr_t)matchPtr + 0x653A4) != 0) {
+    uintptr_t matchPtr = *(uintptr_t*)(p + 0x64);
+    if (!IsValidPtr(matchPtr) ||
+        *(int*)(matchPtr + 0x653A0) != 0 ||
+        *(int*)(matchPtr + 0x653A4) != 0) {
         return foundPass;
     }
 
-    int actionId     = outBestPass[0x00];
-    int passScore    = outBestPass[0x0C];
-    int targetPlayer = outBestPass[0x0E];
-    if (passScore <= 0 || !targetPlayer) return foundPass;
+    int actionId        = outBestPass[0x00];
+    int passScore       = outBestPass[0x0C];
+    uintptr_t targetPtr = static_cast<uintptr_t>(outBestPass[0x0E]);
+    if (passScore <= 0 || !IsValidPtr(targetPtr)) return foundPass;
 
     int px = *(int*)(p + 0x44);
     int py = *(int*)(p + 0x48);
@@ -352,16 +355,15 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
 
     // D. BetterCrossTargeting (actionId 0x69 = open-play cross)
     if (g_Config.BetterCrossTargeting && actionId == 0x69) {
-        int clubPtr = *(int*)(p + 0x68);
-        if (clubPtr) {
-            int currentAerial = GetAerialScore((uintptr_t)targetPlayer);
-            int8_t squadCount = *(int8_t*)((uintptr_t)clubPtr + 0x701);
-            int* squadPlayers = (int*)((uintptr_t)clubPtr + 0x53C);
+        uintptr_t clubPtr = *(uintptr_t*)(p + 0x68);
+        if (IsValidPtr(clubPtr)) {
+            int currentAerial = GetAerialScore(targetPtr);
+            int8_t squadCount = *(int8_t*)(clubPtr + 0x701);
+            int* squadPlayers = (int*)(clubPtr + 0x53C);
 
             for (int i = 0; i < squadCount && i < 18; ++i) {
-                int tm = squadPlayers[i];
-                if (!tm || (uintptr_t)tm == p || tm == targetPlayer) continue;
-                uintptr_t tmAddr = (uintptr_t)tm;
+                uintptr_t tmAddr = static_cast<uintptr_t>(squadPlayers[i]);
+                if (!IsValidPtr(tmAddr) || tmAddr == p || tmAddr == targetPtr) continue;
                 if (*(int8_t*)(tmAddr + 0xAD4) != 1) continue;          // must be active on pitch
                 if (((*(uint8_t*)(tmAddr + 0x982)) & 1) != 0) continue; // skip GK
                 if (*(int8_t*)(tmAddr + 0xADD) != 0) continue;          // skip set-piece taker lock
@@ -375,10 +377,10 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
                     if (tmAerial > currentAerial + 80) {
                         outBestPass[0x01] = tx;
                         outBestPass[0x02] = ty;
-                        outBestPass[0x0E] = tm;
+                        outBestPass[0x0E] = static_cast<int>(tmAddr);
                         passScore += 140;
                         outBestPass[0x0C] = passScore;
-                        targetPlayer = tm;
+                        targetPtr = tmAddr;
                         currentAerial = tmAerial;
                         addCross++;
                     }
@@ -389,7 +391,7 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
 
     if ((addSquare + addLongShot + addThruBall + addCross) > 0) {
         ScopedLock lock;
-        MatchCounters& stats = GetMatchCountersLocked(matchPtr);
+        MatchCounters& stats = GetMatchCountersLocked(static_cast<int>(matchPtr));
         stats.squarePassBoosts  += addSquare;
         stats.longShotPasses    += addLongShot;
         stats.throughBallBoosts += addThruBall;
@@ -407,7 +409,7 @@ static ConstructNonPlayer_t Original_ConstructNonPlayer = nullptr;
 
 static void* __fastcall Hooked_ConstructNonPlayer(void* nonPlayer) {
     void* res = Original_ConstructNonPlayer(nonPlayer);
-    if (g_Config.RegenStaffAttributes && res) {
+    if (g_Config.RegenStaffAttributes && IsValidPtr((uintptr_t)res)) {
         uintptr_t np = (uintptr_t)res;
         ScopedLock lock;
         for (int offset = 0x1C; offset <= 0x23; ++offset) {
