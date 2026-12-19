@@ -145,44 +145,57 @@ static bool Call_ReadUint32(SI_Stream* srcStream, uint32_t* outValue) {
 // Save Stream Profiler (Logs chunk sizes & headers when DebugLogging=1)
 // ============================================================================
 static void LogSaveChunk(
-    uintptr_t callerAddr,
+    SI_Stream* srcStream,
     int32_t uncompSize,
     uint32_t compSize,
     const uint8_t* preview,
     int previewLen,
     bool usedZstd)
 {
-    if (uncompSize < 500000) return;
+    if (uncompSize < 1000000) return; // Only blocks >= 1 MB
 
     static std::string logPath = GetSaveLogPath("fm07_save_profile.log");
     FILE* f = nullptr;
-    fopen_s(&f, logPath.c_str(), "w");
+    fopen_s(&f, logPath.c_str(), "a");
     if (!f) return;
 
-    fprintf(f, "[%s] Caller: 0x%08X | Uncompressed: %9d B | Compressed: %8u B | Hex: ",
+    char tag[5] = { 0 };
+    if (previewLen >= 6) {
+        memcpy(tag, preview + 2, 4); // e.g. "tad.", "tmc.", "asm."
+    }
+
+    fprintf(f, "[%s] Tag: '%s' | Uncomp: %9d B (%6.2f MB) | Comp: %8u B (%5.2f MB) | Samples: ",
             usedZstd ? "ZSTD" : "ZLIB",
-            static_cast<unsigned int>(callerAddr),
-            uncompSize,
-            compSize);
+            tag,
+            uncompSize, uncompSize / (1024.0 * 1024.0),
+            compSize, compSize / (1024.0 * 1024.0));
 
-    for (int i = 0; i < previewLen; ++i) {
-        fprintf(f, "%02X ", preview[i]);
-    }
-    fprintf(f, "| ASCII: ");
-    for (int i = 0; i < previewLen; ++i) {
-        char c = (preview[i] >= 32 && preview[i] <= 126) ? static_cast<char>(preview[i]) : '.';
-        fputc(c, f);
-    }
+    // Scan first 256 KB of srcStream for readable UTF-16LE strings (length >= 6)
+    uint32_t savedPos = Stream_Tell(srcStream);
+    int scanLimit = (uncompSize < 262144) ? uncompSize : 262144;
+    std::vector<uint8_t> buf(scanLimit);
+    Stream_Seek(srcStream, 0);
+    Stream_Read(srcStream, buf.data(), scanLimit);
+    Stream_Seek(srcStream, savedPos);
 
-    void* stack[8] = { 0 };
-    USHORT frames = CaptureStackBackTrace(1, 8, stack, nullptr);
-    fprintf(f, " | Stack:");
-    for (USHORT i = 0; i < frames; ++i) {
-        fprintf(f, " %08X", static_cast<unsigned int>(reinterpret_cast<uintptr_t>(stack[i])));
+    int foundStrings = 0;
+    std::string curStr;
+    for (int i = 0; i + 1 < scanLimit && foundStrings < 8; i += 2) {
+        uint16_t ch = buf[i] | (buf[i + 1] << 8);
+        if (ch >= 32 && ch <= 126) {
+            curStr.push_back(static_cast<char>(ch));
+        } else {
+            if (curStr.size() >= 6) {
+                fprintf(f, "\"%s\" ", curStr.c_str());
+                ++foundStrings;
+            }
+            curStr.clear();
+        }
     }
     fprintf(f, "\n");
     fclose(f);
 }
+
 
 // ============================================================================
 // Hook 1: FUN_00e1b030 -> Zstandard Stream Compression + Profiler
