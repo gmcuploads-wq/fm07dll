@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdarg>
 #include <cmath>
+#include <string>
 #include "MinHook.h"
 
 #pragma comment(lib, "user32.lib")
