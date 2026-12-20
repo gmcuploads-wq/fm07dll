@@ -1,3 +1,4 @@
 #pragma once
 
-void InitTrainingHelper();
+void InitTrainingHelperHooks();
+void RemoveTrainingHelperHooks();
