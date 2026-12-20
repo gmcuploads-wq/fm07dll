@@ -620,10 +620,18 @@ static uint32_t __fastcall hkBuildMediaNewsPacket(uintptr_t pNews, uintptr_t edx
 }
 
 void InitMediaCrashGuard() {
-    if (MH_CreateHook((LPVOID)0x008D09B0, &hkBuildMediaNewsPacket, (LPVOID*)&oBuildMediaNewsPacket) == MH_OK) {
-        MH_EnableHook((LPVOID)0x008D09B0);
+    MH_STATUS st = MH_CreateHook((LPVOID)0x008D09B0, &hkBuildMediaNewsPacket, (LPVOID*)&oBuildMediaNewsPacket);
+    if (st == MH_OK) {
+        st = MH_EnableHook((LPVOID)0x008D09B0);
+    }
+    FILE* f = nullptr;
+    fopen_s(&f, "fm07_media_guard.log", "w");
+    if (f) {
+        fprintf(f, "InitMediaCrashGuard MH_STATUS = %d\n", (int)st);
+        fclose(f);
     }
 }
+
 
 void InitMediaHelperHooks() {
     if (MH_CreateHook((LPVOID)0x00DD5BB0, &hkBuildLocalizedString, (LPVOID*)&oBuildLocalizedString) == MH_OK) {
