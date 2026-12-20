@@ -495,3 +495,143 @@ static void __fastcall Hooked_FinanceTick(void* thisPtr, void* edx, void* msgArg
 
 // ============================================================================
 // Vectored Crash Logger & DLL Entry Point
+// ============================================================================
+static char g_CrashLogPath[MAX_PATH] = { 0 };
+
+static LONG CALLBACK Fm07VectoredCrashHandler(EXCEPTION_POINTERS* ep) {
+    if (!ep || !ep->ExceptionRecord || !ep->ContextRecord) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+
+    DWORD code = ep->ExceptionRecord->ExceptionCode;
+
+    // Ignore benign first-chance MSVC C++ exceptions (0xE06D7363) & thread-naming (0x406D1388)
+    if (code != EXCEPTION_ACCESS_VIOLATION &&
+        code != EXCEPTION_STACK_OVERFLOW &&
+        code != EXCEPTION_INT_DIVIDE_BY_ZERO &&
+        code != EXCEPTION_ILLEGAL_INSTRUCTION &&
+        code != EXCEPTION_PRIV_INSTRUCTION)
+    {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+
+    const char* path = (g_CrashLogPath[0] != '\0') ? g_CrashLogPath : "fm07_crash.log";
+    FILE* f = nullptr;
+    fopen_s(&f, path, "w");
+    if (f) {
+        uintptr_t eip     = static_cast<uintptr_t>(ep->ContextRecord->Eip);
+        uintptr_t dllBase = reinterpret_cast<uintptr_t>(g_SelfModule);
+
+        fprintf(f, "Exception Code : 0x%08lX\n", code);
+        fprintf(f, "Crash EIP      : 0x%08lX\n", static_cast<unsigned long>(eip));
+        fprintf(f, "dsound.dll Base: 0x%08lX\n", static_cast<unsigned long>(dllBase));
+        if (dllBase != 0 && eip >= dllBase && eip < dllBase + 0x02000000) {
+            fprintf(f, "dsound.dll RVA : 0x%08lX\n", static_cast<unsigned long>(eip - dllBase));
+        }
+
+        fprintf(f, "Registers      : EAX=0x%08lX EBX=0x%08lX ECX=0x%08lX EDX=0x%08lX\n",
+                ep->ContextRecord->Eax, ep->ContextRecord->Ebx,
+                ep->ContextRecord->Ecx, ep->ContextRecord->Edx);
+        fprintf(f, "Index/Stack    : ESI=0x%08lX EDI=0x%08lX ESP=0x%08lX EBP=0x%08lX\n",
+                ep->ContextRecord->Esi, ep->ContextRecord->Edi,
+                ep->ContextRecord->Esp, ep->ContextRecord->Ebp);
+        fprintf(f, "Last Hook Stage: %s\n", g_LastHookStage ? g_LastHookStage : "Unknown");
+
+        if (code == EXCEPTION_ACCESS_VIOLATION && ep->ExceptionRecord->NumberParameters >= 2) {
+            fprintf(f, "Access Type    : %s at 0x%08lX\n",
+                    ep->ExceptionRecord->ExceptionInformation[0] == 1 ? "WRITE" : "READ",
+                    static_cast<unsigned long>(ep->ExceptionRecord->ExceptionInformation[1]));
+        }
+
+        fprintf(f, "\nStack Dump:\n");
+        uintptr_t esp = ep->ContextRecord->Esp;
+        if (IsReadablePtr(reinterpret_cast<void*>(esp), 48)) {
+            const uint32_t* stack = reinterpret_cast<const uint32_t*>(esp);
+            for (int i = 0; i < 12; ++i) {
+                fprintf(f, "  [ESP+0x%02X] = 0x%08X\n", i * 4, stack[i]);
+            }
+        }
+
+        fflush(f);
+        fclose(f);
+    }
+
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+extern "C" __declspec(dllexport) HRESULT WINAPI DirectSoundCreate(
+    const void* pcGuidDevice,
+    void** ppDS,
+    void* pUnkOuter)
+{
+    static HMODULE realDsound = LoadLibraryW(LR"(C:\Windows\System32\dsound.dll)");
+    using DirectSoundCreate_t = HRESULT(WINAPI*)(const void*, void**, void*);
+    static auto realFn = realDsound
+        ? reinterpret_cast<DirectSoundCreate_t>(GetProcAddress(realDsound, "DirectSoundCreate"))
+        : nullptr;
+    return realFn ? realFn(pcGuidDevice, ppDS, pUnkOuter) : E_FAIL;
+}
+
+BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
+    (void)reserved;
+    if (reason == DLL_PROCESS_ATTACH) {
+        g_SelfModule = hModule;
+        DisableThreadLibraryCalls(hModule);
+
+        std::string path = GetGameFolderPath("fm07_crash.log");
+        strncpy_s(g_CrashLogPath, path.c_str(), _TRUNCATE);
+        g_VehHandle = AddVectoredExceptionHandler(1, Fm07VectoredCrashHandler);
+
+        if (MH_Initialize() == MH_OK) {
+            LoadFM07Config();
+            StartupProfiler::Init();
+
+            if (g_Config.UseZstdCompression) {
+                InitSaveHelperHooks();
+            }
+
+            if (g_Config.DynamicLeagueRep) {
+                MH_CreateHook(
+                    reinterpret_cast<LPVOID>(ADDR_FINANCE_TICK),
+                    reinterpret_cast<LPVOID>(&Hooked_FinanceTick),
+                    reinterpret_cast<LPVOID*>(&Original_FinanceTick)
+                );
+            }
+
+            if (g_Config.DynamicTVMoney) {
+                MH_CreateHook(
+                    reinterpret_cast<LPVOID>(ADDR_PROCESS_PAYMENT),
+                    reinterpret_cast<LPVOID>(&Hooked_ProcessPayment),
+                    reinterpret_cast<LPVOID*>(&Original_ProcessPayment)
+                );
+            }
+
+            InitMediaCrashGuard();
+            if (g_Config.MediaHelper)                    InitMediaHelperHooks();
+            if (g_Config.AutoSplitViewPlay)              InitMatchHelperHooks();
+            if (g_Config.PromotedBoardFix)               InitBoardHelperHooks();
+            if (g_Config.ShowCAAndPAInProfile)           InitUIHelperHooks();
+            if (g_Config.ForceContractExpiryRelease)     InitContractHelperHooks();
+            if (g_Config.DisableNegativeTrainingEffects) InitTrainingHelperHooks();
+            MatchAI::InstallHooks();
+            MH_EnableHook(MH_ALL_HOOKS);
+        }
+    } else if (reason == DLL_PROCESS_DETACH) {
+        MH_DisableHook(MH_ALL_HOOKS);
+        if (g_Config.UseZstdCompression) {
+            RemoveSaveHelperHooks();
+        }
+        if (g_Config.ForceContractExpiryRelease)     RemoveContractHelperHooks();
+        if (g_Config.DisableNegativeTrainingEffects) RemoveTrainingHelperHooks();
+        RemoveUIHelperHooks();
+        MatchAI::RemoveHooks();
+        StartupProfiler::Shutdown();
+        MH_Uninitialize();
+
+        if (g_VehHandle != nullptr) {
+            RemoveVectoredExceptionHandler(g_VehHandle);
+            g_VehHandle = nullptr;
+        }
+    }
+    return TRUE;
+}
