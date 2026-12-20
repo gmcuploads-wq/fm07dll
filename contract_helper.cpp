@@ -116,27 +116,48 @@ inline bool IsDateExpired(const FMDate& expiry) {
     return expiry.dayOfYear <= curDay;
 }
 
+static void LogContractStep(const char* msg) {
+    HANDLE h = CreateFileA("fm07_contract_debug.log", FILE_APPEND_DATA, FILE_SHARE_READ,
+                           nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, nullptr);
+    if (h != INVALID_HANDLE_VALUE) {
+        DWORD w = 0;
+        WriteFile(h, msg, static_cast<DWORD>(lstrlenA(msg)), &w, nullptr);
+        FlushFileBuffers(h);
+        CloseHandle(h);
+    }
+}
+
 void __fastcall Hook_ProcessPersonContract(void* thisPtr, void* edx, void* person, void** pContract, uint8_t* outHandled) {
     if (g_Config.ForceContractExpiryRelease &&
         IsReadableMemory(person, 8) &&
         IsReadableMemory(pContract, sizeof(void*)) &&
-        IsReadableMemory(*pContract, 0x10))
+        IsReadableMemory(*pContract, 0x18))
     {
-        void* contract = *pContract;
-        void* employer = *reinterpret_cast<void**>(reinterpret_cast<uintptr_t>(contract) + 0x08);
+        uint8_t* contractBytes = reinterpret_cast<uint8_t*>(*pContract);
+        void* employer = *reinterpret_cast<void**>(contractBytes + 0x08);
 
         if (employer != nullptr && PersonGetPlayer(person) == nullptr) {
             const bool isHuman = PersonIsHuman(person);
             if (!isHuman || g_Config.ApplyContractExpiryToHuman) {
-                FMDate expiry{};
-                if (IsReadableMemory(reinterpret_cast<void*>(ADDR_CURRENT_DATE_STRUCT), 8)) {
-                    expiry.vtable = *reinterpret_cast<const uint32_t*>(ADDR_CURRENT_DATE_STRUCT);
-                }
+                int16_t  expDay  = *reinterpret_cast<int16_t*>(contractBytes + 0x14);
+                uint16_t expYear = *reinterpret_cast<uint16_t*>(contractBytes + 0x16);
 
-                fnGetContractExpiryDate(contract, &expiry);
+                const uint16_t curYear = *reinterpret_cast<const uint16_t*>(ADDR_CURRENT_YEAR);
+                const int16_t  curDay  = *reinterpret_cast<const int16_t*>(ADDR_CURRENT_DAY_OF_YEAR);
 
-                if (IsDateExpired(expiry)) {
+                bool expired = (expYear != SENTINEL_ROLLING_YEAR && expYear >= 1901) &&
+                               (expYear < curYear || (expYear == curYear && expDay <= curDay));
+
+                if (expired) {
+                    char buf[160];
+                    wsprintfA(buf, "Releasing person=%p base=%p contract=%p exp=%d/%u cur=%d/%u\r\n",
+                              person, GetPersonBaseSubobject(person), *pContract,
+                              (int)expDay, (unsigned)expYear, (int)curDay, (unsigned)curYear);
+                    LogContractStep(buf);
+
                     fnReleaseExpiredContract(person, pContract);
+
+                    LogContractStep("ReleaseExpiredContract returned OK\r\n");
                     if (*pContract == nullptr && outHandled != nullptr) {
                         *outHandled = 1;
                         return;
