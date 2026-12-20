@@ -576,7 +576,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
             if (g_Config.ShowCAAndPAInProfile) InitUIHelperHooks();
             if (g_Config.ForceContractExpiryRelease) InitContractHelperHooks();
             if (g_Config.DisableNegativeTrainingEffects) InitTrainingHelperHooks();
-
+            if (g_Config.AutoSplitViewPlay)    InitMatchHelperHooks();
             MatchAI::InstallHooks();
             MH_EnableHook(MH_ALL_HOOKS);
         }
@@ -587,6 +587,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
         }
         if (g_Config.ForceContractExpiryRelease) RemoveContractHelperHooks();
         if (g_Config.DisableNegativeTrainingEffects) RemoveTrainingHelperHooks();
+        if (g_Config.FixPassiveOffside || g_Config.DebugLogging) InitOffsideFixHooks();
         RemoveUIHelperHooks();
         MatchAI::RemoveHooks();
         StartupProfiler::Shutdown();
