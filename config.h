@@ -23,7 +23,6 @@ struct FM07Config {
     bool SquarePassPriority    = true;
     bool LongShotDiscipline    = true;
     bool ThroughBallVision     = true;
-    bool FixPassiveOffside = true;
 
     // [Newgens]
     bool NewgenPositionBalance = true;
@@ -31,6 +30,7 @@ struct FM07Config {
 
     // [BugFixes]
     bool RegenStaffAttributes  = true;
+    bool FixPassiveOffside = true;
 
     // [Diagnostics]
     bool DebugLogging          = false;
