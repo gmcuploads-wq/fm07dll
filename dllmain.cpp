@@ -1,6 +1,9 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <cstdio>
+#include <cstdlib>
+#include <csignal>
+#include <exception>
 #include <string>
 #include <windows.h>
 #include <cstdint>
@@ -22,6 +25,20 @@
 #include "ui_helper.h"
 #include "contract_helper.h"
 #include "config.h"
+
+// ============================================================================
+// DirectSound Proxy Export Forwarding (System32\dsound.dll)
+// ============================================================================
+#pragma comment(linker, "/export:DirectSoundCreate=C:\\Windows\\System32\\dsound.DirectSoundCreate")
+#pragma comment(linker, "/export:DirectSoundEnumerateA=C:\\Windows\\System32\\dsound.DirectSoundEnumerateA")
+#pragma comment(linker, "/export:DirectSoundEnumerateW=C:\\Windows\\System32\\dsound.DirectSoundEnumerateW")
+#pragma comment(linker, "/export:DirectSoundCaptureCreate=C:\\Windows\\System32\\dsound.DirectSoundCaptureCreate")
+#pragma comment(linker, "/export:DirectSoundCaptureEnumerateA=C:\\Windows\\System32\\dsound.DirectSoundCaptureEnumerateA")
+#pragma comment(linker, "/export:DirectSoundCaptureEnumerateW=C:\\Windows\\System32\\dsound.DirectSoundCaptureEnumerateW")
+#pragma comment(linker, "/export:DirectSoundCreate8=C:\\Windows\\System32\\dsound.DirectSoundCreate8")
+#pragma comment(linker, "/export:DirectSoundCaptureCreate8=C:\\Windows\\System32\\dsound.DirectSoundCaptureCreate8")
+#pragma comment(linker, "/export:DirectSoundFullDuplexCreate=C:\\Windows\\System32\\dsound.DirectSoundFullDuplexCreate")
+#pragma comment(linker, "/export:GetDeviceID=C:\\Windows\\System32\\dsound.GetDeviceID")
 
 // ============================================================================
 // FM 2007 Address Table (Base address 0x00400000)
@@ -99,8 +116,128 @@ static int16_t              g_LastProcessedYear = -1;
 static DWORD                g_StartupTick       = GetTickCount();
 static HMODULE              g_SelfModule        = nullptr;
 static PVOID                g_VehHandle         = nullptr;
+static char                 g_CrashLogPath[MAX_PATH] = { 0 };
 
 static std::unordered_map<COMP*, int> g_BaselineLeagueRep;
+
+// ============================================================================
+// Crash & CRT Abort Logging Helpers
+// ============================================================================
+static void WriteCrashText(const char* msg) {
+    const char* path = (g_CrashLogPath[0] != '\0') ? g_CrashLogPath : "fm07_crash.log";
+    HANDLE hFile = CreateFileA(path, FILE_APPEND_DATA, FILE_SHARE_READ, nullptr,
+                               OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, nullptr);
+    if (hFile != INVALID_HANDLE_VALUE) {
+        DWORD written = 0;
+        WriteFile(hFile, msg, static_cast<DWORD>(strlen(msg)), &written, nullptr);
+        FlushFileBuffers(hFile);
+        CloseHandle(hFile);
+    }
+}
+
+static void OnAbortSignal(int) {
+    char buf[256];
+    wsprintfA(buf, "=== FATAL: SIGABRT / CRT abort() | Last Hook Stage: %s ===\r\n",
+              g_LastHookStage ? g_LastHookStage : "Unknown");
+    WriteCrashText(buf);
+}
+
+static void OnTerminate() {
+    char buf[256];
+    wsprintfA(buf, "=== FATAL: std::terminate() | Last Hook Stage: %s ===\r\n",
+              g_LastHookStage ? g_LastHookStage : "Unknown");
+    WriteCrashText(buf);
+    std::abort();
+}
+
+static void OnInvalidParam(const wchar_t*, const wchar_t*, const wchar_t*, unsigned int, uintptr_t) {
+    char buf[256];
+    wsprintfA(buf, "=== FATAL: CRT invalid parameter | Last Hook Stage: %s ===\r\n",
+              g_LastHookStage ? g_LastHookStage : "Unknown");
+    WriteCrashText(buf);
+}
+
+static LONG CALLBACK Fm07VectoredCrashHandler(EXCEPTION_POINTERS* ep) {
+    if (!ep || !ep->ExceptionRecord || !ep->ContextRecord) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+
+    DWORD code = ep->ExceptionRecord->ExceptionCode;
+
+    // Ignore benign Windows/MSVC runtime exceptions
+    if (code == 0x406D1388 ||              // Thread name
+        code == 0x40010006 ||              // OutputDebugStringA
+        code == 0xE06D7363 ||              // MSVC C++ exception (try/catch)
+        code == EXCEPTION_BREAKPOINT ||
+        code == EXCEPTION_SINGLE_STEP) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+
+    // Prevent recursive re-entry if the handler itself faults
+    static volatile LONG inHandler = 0;
+    if (InterlockedCompareExchange(&inHandler, 1, 0) != 0) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+
+    const char* path = (g_CrashLogPath[0] != '\0') ? g_CrashLogPath : "fm07_crash.log";
+    HANDLE hFile = CreateFileA(path, FILE_APPEND_DATA, FILE_SHARE_READ, nullptr,
+                               OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, nullptr);
+    if (hFile != INVALID_HANDLE_VALUE) {
+        char buf[1024];
+        uintptr_t eip     = static_cast<uintptr_t>(ep->ContextRecord->Eip);
+        uintptr_t dllBase = reinterpret_cast<uintptr_t>(g_SelfModule);
+
+        int len = wsprintfA(buf,
+            "=== CRASH ===\r\n"
+            "Exception Code : 0x%08lX\r\n"
+            "Crash EIP      : 0x%08lX (DLL RVA: 0x%08lX)\r\n"
+            "dsound.dll Base: 0x%08lX\r\n"
+            "Registers      : EAX=0x%08lX EBX=0x%08lX ECX=0x%08lX EDX=0x%08lX\r\n"
+            "Index/Stack    : ESI=0x%08lX EDI=0x%08lX ESP=0x%08lX EBP=0x%08lX\r\n"
+            "Last Hook Stage: %s\r\n",
+            code,
+            static_cast<unsigned long>(eip),
+            (eip >= dllBase) ? static_cast<unsigned long>(eip - dllBase) : 0UL,
+            static_cast<unsigned long>(dllBase),
+            ep->ContextRecord->Eax, ep->ContextRecord->Ebx,
+            ep->ContextRecord->Ecx, ep->ContextRecord->Edx,
+            ep->ContextRecord->Esi, ep->ContextRecord->Edi,
+            ep->ContextRecord->Esp, ep->ContextRecord->Ebp,
+            g_LastHookStage ? g_LastHookStage : "Unknown"
+        );
+        DWORD written = 0;
+        WriteFile(hFile, buf, static_cast<DWORD>(len), &written, nullptr);
+
+        if (code == EXCEPTION_ACCESS_VIOLATION && ep->ExceptionRecord->NumberParameters >= 2) {
+            len = wsprintfA(buf, "Access Type    : %s at 0x%08lX\r\n",
+                ep->ExceptionRecord->ExceptionInformation[0] == 1 ? "WRITE" : "READ",
+                static_cast<unsigned long>(ep->ExceptionRecord->ExceptionInformation[1]));
+            WriteFile(hFile, buf, static_cast<DWORD>(len), &written, nullptr);
+        }
+
+        __try {
+            const uint32_t* stack = reinterpret_cast<const uint32_t*>(ep->ContextRecord->Esp);
+            for (int i = 0; i < 12; ++i) {
+                len = wsprintfA(buf, "  [ESP+0x%02X] = 0x%08X\r\n", i * 4, stack[i]);
+                WriteFile(hFile, buf, static_cast<DWORD>(len), &written, nullptr);
+        __try {
+            const uint32_t* stack = reinterpret_cast<const uint32_t*>(ep->ContextRecord->Esp);
+            for (int i = 0; i < 12; ++i) {
+                len = wsprintfA(buf, "  [ESP+0x%02X] = 0x%08X\r\n", i * 4, stack[i]);
+                WriteFile(hFile, buf, static_cast<DWORD>(len), &written, nullptr);
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            len = wsprintfA(buf, "  [ESP unreadable]\r\n");
+            WriteFile(hFile, buf, static_cast<DWORD>(len), &written, nullptr);
+        }
+
+        FlushFileBuffers(hFile);
+        CloseHandle(hFile);
+    }
+
+    InterlockedExchange(&inHandler, 0);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
 
 // ============================================================================
 // Database Memory & Inspection Helpers
@@ -494,101 +631,8 @@ static void __fastcall Hooked_FinanceTick(void* thisPtr, void* edx, void* msgArg
 }
 
 // ============================================================================
-// Vectored Crash Logger & DLL Entry Point
+// DLL Entry Point
 // ============================================================================
-static char g_CrashLogPath[MAX_PATH] = { 0 };
-
-static LONG CALLBACK Fm07VectoredCrashHandler(EXCEPTION_POINTERS* ep) {
-    if (!ep || !ep->ExceptionRecord || !ep->ContextRecord) {
-        return EXCEPTION_CONTINUE_SEARCH;
-    }
-
-    DWORD code = ep->ExceptionRecord->ExceptionCode;
-
-    // Ignore benign Windows/MSVC runtime exceptions
-    if (code == 0x406D1388 ||              // Thread name
-        code == 0x40010006 ||              // OutputDebugStringA
-        code == 0xE06D7363 ||              // MSVC C++ exception (try/catch)
-        code == EXCEPTION_BREAKPOINT ||
-        code == EXCEPTION_SINGLE_STEP) {
-        return EXCEPTION_CONTINUE_SEARCH;
-    }
-
-    // Prevent infinite recursion if the handler itself faults
-    static volatile LONG inHandler = 0;
-    if (InterlockedCompareExchange(&inHandler, 1, 0) != 0) {
-        return EXCEPTION_CONTINUE_SEARCH;
-    }
-
-    const char* path = (g_CrashLogPath[0] != '\0') ? g_CrashLogPath : "fm07_crash.log";
-    HANDLE hFile = CreateFileA(path, FILE_APPEND_DATA, FILE_SHARE_READ, nullptr,
-                               OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, nullptr);
-    if (hFile != INVALID_HANDLE_VALUE) {
-        char buf[1024];
-        uintptr_t eip     = static_cast<uintptr_t>(ep->ContextRecord->Eip);
-        uintptr_t dllBase = reinterpret_cast<uintptr_t>(g_SelfModule);
-
-        int len = wsprintfA(buf,
-            "=== CRASH ===\r\n"
-            "Exception Code : 0x%08lX\r\n"
-            "Crash EIP      : 0x%08lX (DLL RVA: 0x%08lX)\r\n"
-            "dsound.dll Base: 0x%08lX\r\n"
-            "Registers      : EAX=0x%08lX EBX=0x%08lX ECX=0x%08lX EDX=0x%08lX\r\n"
-            "Index/Stack    : ESI=0x%08lX EDI=0x%08lX ESP=0x%08lX EBP=0x%08lX\r\n"
-            "Last Hook Stage: %s\r\n",
-            code,
-            static_cast<unsigned long>(eip),
-            (eip >= dllBase) ? static_cast<unsigned long>(eip - dllBase) : 0UL,
-            static_cast<unsigned long>(dllBase),
-            ep->ContextRecord->Eax, ep->ContextRecord->Ebx,
-            ep->ContextRecord->Ecx, ep->ContextRecord->Edx,
-            ep->ContextRecord->Esi, ep->ContextRecord->Edi,
-            ep->ContextRecord->Esp, ep->ContextRecord->Ebp,
-            g_LastHookStage ? g_LastHookStage : "Unknown"
-        );
-        DWORD written = 0;
-        WriteFile(hFile, buf, static_cast<DWORD>(len), &written, nullptr);
-
-        if (code == EXCEPTION_ACCESS_VIOLATION && ep->ExceptionRecord->NumberParameters >= 2) {
-            len = wsprintfA(buf, "Access Type    : %s at 0x%08lX\r\n",
-                ep->ExceptionRecord->ExceptionInformation[0] == 1 ? "WRITE" : "READ",
-                static_cast<unsigned long>(ep->ExceptionRecord->ExceptionInformation[1]));
-            WriteFile(hFile, buf, static_cast<DWORD>(len), &written, nullptr);
-        }
-
-        // Safely read stack without calling VirtualQuery during a crash
-        __try {
-            const uint32_t* stack = reinterpret_cast<const uint32_t*>(ep->ContextRecord->Esp);
-            for (int i = 0; i < 12; ++i) {
-                len = wsprintfA(buf, "  [ESP+0x%02X] = 0x%08X\r\n", i * 4, stack[i]);
-                WriteFile(hFile, buf, static_cast<DWORD>(len), &written, nullptr);
-            }
-        } __except (EXCEPTION_EXECUTE_HANDLER) {
-            len = wsprintfA(buf, "  [ESP unreadable]\r\n");
-            WriteFile(hFile, buf, static_cast<DWORD>(len), &written, nullptr);
-        }
-
-        FlushFileBuffers(hFile);
-        CloseHandle(hFile);
-    }
-
-    InterlockedExchange(&inHandler, 0);
-    return EXCEPTION_CONTINUE_SEARCH;
-}
-
-extern "C" __declspec(dllexport) HRESULT WINAPI DirectSoundCreate(
-    const void* pcGuidDevice,
-    void** ppDS,
-    void* pUnkOuter)
-{
-    static HMODULE realDsound = LoadLibraryW(LR"(C:\Windows\System32\dsound.dll)");
-    using DirectSoundCreate_t = HRESULT(WINAPI*)(const void*, void**, void*);
-    static auto realFn = realDsound
-        ? reinterpret_cast<DirectSoundCreate_t>(GetProcAddress(realDsound, "DirectSoundCreate"))
-        : nullptr;
-    return realFn ? realFn(pcGuidDevice, ppDS, pUnkOuter) : E_FAIL;
-}
-
 BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
     (void)reserved;
     if (reason == DLL_PROCESS_ATTACH) {
@@ -597,6 +641,10 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
 
         std::string path = GetGameFolderPath("fm07_crash.log");
         strncpy_s(g_CrashLogPath, path.c_str(), _TRUNCATE);
+
+        signal(SIGABRT, OnAbortSignal);
+        std::set_terminate(OnTerminate);
+        _set_invalid_parameter_handler(OnInvalidParam);
         g_VehHandle = AddVectoredExceptionHandler(1, Fm07VectoredCrashHandler);
 
         if (MH_Initialize() == MH_OK) {
