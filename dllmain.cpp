@@ -97,6 +97,8 @@ static ProcessPayment_t Original_ProcessPayment = nullptr;
 static volatile const char* g_LastHookStage     = "None";
 static int16_t              g_LastProcessedYear = -1;
 static DWORD                g_StartupTick       = GetTickCount();
+static HMODULE              g_SelfModule        = nullptr;
+static PVOID                g_VehHandle         = nullptr;
 
 static std::unordered_map<COMP*, int> g_BaselineLeagueRep;
 
@@ -187,7 +189,7 @@ static void* Native_GetClubDivision(void* outerClub) {
 
 static int16_t Native_GetClubReputation(void* outerClub) {
     if (!IsReadablePtr(outerClub, 0x70)) return 1500;
-    using GetRepFn = int16_t(__fastcall*)(void*);
+    using GetRepFn = int16_t(__thiscall*)(void*);
     auto fn = reinterpret_cast<GetRepFn>(ADDR_CLUB_GET_REP);
     return fn(outerClub);
 }
@@ -259,8 +261,8 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
 
     uintptr_t clubArray = *reinterpret_cast<uintptr_t*>(clubTable + 0x04);
     if (!IsReadablePtr(reinterpret_cast<void*>(clubArray), 12)) return;
-        void** rawClubs = *reinterpret_cast<void***>(clubArray + 0x04);
-        int    clubCnt  = *reinterpret_cast<int*>(clubArray + 0x08);
+    void** rawClubs = *reinterpret_cast<void***>(clubArray + 0x04);
+    int    clubCnt  = *reinterpret_cast<int*>(clubArray + 0x08);
     if (clubCnt <= 0 || clubCnt > 100000) return;
     if (!IsReadablePtr(rawClubs, static_cast<size_t>(clubCnt) * sizeof(void*))) return;
 
@@ -492,106 +494,4 @@ static void __fastcall Hooked_FinanceTick(void* thisPtr, void* edx, void* msgArg
 }
 
 // ============================================================================
-// Crash Logger & DLL Entry Point
-// ============================================================================
-static char g_CrashLogPath[MAX_PATH] = { 0 };
-
-static LONG WINAPI Fm07CrashHandler(EXCEPTION_POINTERS* ep) {
-    if (ep && ep->ExceptionRecord) {
-        DWORD code = ep->ExceptionRecord->ExceptionCode;
-        if (code == EXCEPTION_ACCESS_VIOLATION ||
-            code == EXCEPTION_STACK_OVERFLOW ||
-            code == EXCEPTION_INT_DIVIDE_BY_ZERO)
-        {
-            const char* path = (g_CrashLogPath[0] != '\0') ? g_CrashLogPath : "fm07_crash.log";
-            FILE* f = nullptr;
-            fopen_s(&f, path, "w");
-            if (f) {
-                fprintf(f, "Exception Code : 0x%08lX\n", code);
-                fprintf(f, "Crash EIP      : 0x%08lX\n",
-                        static_cast<unsigned long>(reinterpret_cast<uintptr_t>(ep->ExceptionRecord->ExceptionAddress)));
-                fprintf(f, "Last Hook Stage: %s\n", g_LastHookStage ? g_LastHookStage : "Unknown");
-                if (code == EXCEPTION_ACCESS_VIOLATION && ep->ExceptionRecord->NumberParameters >= 2) {
-                    fprintf(f, "Access Type    : %s at 0x%08lX\n",
-                            ep->ExceptionRecord->ExceptionInformation[0] == 1 ? "WRITE" : "READ",
-                            static_cast<unsigned long>(ep->ExceptionRecord->ExceptionInformation[1]));
-                }
-                fflush(f);
-                fclose(f);
-            }
-        }
-    }
-    return EXCEPTION_CONTINUE_SEARCH;
-}
-
-extern "C" __declspec(dllexport) HRESULT WINAPI DirectSoundCreate(
-    const void* pcGuidDevice,
-    void** ppDS,
-    void* pUnkOuter)
-{
-    static HMODULE realDsound = LoadLibraryW(LR"(C:\Windows\System32\dsound.dll)");
-    using DirectSoundCreate_t = HRESULT(WINAPI*)(const void*, void**, void*);
-    static auto realFn = realDsound
-        ? reinterpret_cast<DirectSoundCreate_t>(GetProcAddress(realDsound, "DirectSoundCreate"))
-        : nullptr;
-    return realFn ? realFn(pcGuidDevice, ppDS, pUnkOuter) : E_FAIL;
-}
-
-BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
-    (void)reserved;
-    if (reason == DLL_PROCESS_ATTACH) {
-        DisableThreadLibraryCalls(hModule);
-
-        std::string path = GetGameFolderPath("fm07_crash.log");
-        strncpy_s(g_CrashLogPath, path.c_str(), _TRUNCATE);
-        SetUnhandledExceptionFilter(Fm07CrashHandler);
-
-        if (MH_Initialize() == MH_OK) {
-            LoadFM07Config();
-            StartupProfiler::Init();
-
-            if (g_Config.UseZstdCompression) {
-                InitSaveHelperHooks();
-            }
-
-            if (g_Config.DynamicLeagueRep) {
-                MH_CreateHook(
-                    reinterpret_cast<LPVOID>(ADDR_FINANCE_TICK),
-                    reinterpret_cast<LPVOID>(&Hooked_FinanceTick),
-                    reinterpret_cast<LPVOID*>(&Original_FinanceTick)
-                );
-            }
-
-            if (g_Config.DynamicTVMoney) {
-                MH_CreateHook(
-                    reinterpret_cast<LPVOID>(ADDR_PROCESS_PAYMENT),
-                    reinterpret_cast<LPVOID>(&Hooked_ProcessPayment),
-                    reinterpret_cast<LPVOID*>(&Original_ProcessPayment)
-                );
-            }
-
-            InitMediaCrashGuard();
-            if (g_Config.MediaHelper)          InitMediaHelperHooks();
-            if (g_Config.AutoSplitViewPlay)    InitMatchHelperHooks();
-            if (g_Config.PromotedBoardFix)     InitBoardHelperHooks();
-            if (g_Config.ShowCAAndPAInProfile) InitUIHelperHooks();
-            if (g_Config.ForceContractExpiryRelease) InitContractHelperHooks();
-            if (g_Config.DisableNegativeTrainingEffects) InitTrainingHelperHooks();
-            MatchAI::InstallHooks();
-            MH_EnableHook(MH_ALL_HOOKS);
-        }
-    } else if (reason == DLL_PROCESS_DETACH) {
-        MH_DisableHook(MH_ALL_HOOKS);
-        if (g_Config.UseZstdCompression) {
-            RemoveSaveHelperHooks();
-        }
-        if (g_Config.ForceContractExpiryRelease) RemoveContractHelperHooks();
-        if (g_Config.DisableNegativeTrainingEffects) RemoveTrainingHelperHooks();
-        RemoveUIHelperHooks();
-        MatchAI::RemoveHooks();
-        StartupProfiler::Shutdown();
-        MH_Uninitialize();
-    }
-    return TRUE;
-}
-
+// Vectored Crash Logger & DLL Entry Point
