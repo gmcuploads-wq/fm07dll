@@ -26,7 +26,7 @@ struct FMDate {
 #pragma pack(pop)
 
 using ProcessPersonContract_t  = void(__fastcall*)(void* thisPtr, void* edx, void* person, void** pContract, uint8_t* outHandled);
-using ReleaseExpiredContract_t = void(__fastcall*)(void* thisPtr, void* edx, void* person, void** pContract);
+using ReleaseExpiredContract_t = void(__stdcall*)(void* person, void** pContract);
 using GetContractExpiryDate_t  = void(__thiscall*)(void* contract, FMDate* outDate);
 
 ProcessPersonContract_t oProcessPersonContract   = nullptr;
@@ -122,7 +122,7 @@ void __fastcall Hook_ProcessPersonContract(void* thisPtr, void* edx, void* perso
                 fnGetContractExpiryDate(contract, &expiry);
 
                 if (IsDateExpired(expiry)) {
-                    fnReleaseExpiredContract(thisPtr, nullptr, person, pContract);
+                    fnReleaseExpiredContract(person, pContract);
                     if (*pContract == nullptr && outHandled != nullptr) {
                         *outHandled = 1;
                         return;
