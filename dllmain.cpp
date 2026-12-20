@@ -220,11 +220,6 @@ static LONG CALLBACK Fm07VectoredCrashHandler(EXCEPTION_POINTERS* ep) {
             for (int i = 0; i < 12; ++i) {
                 len = wsprintfA(buf, "  [ESP+0x%02X] = 0x%08X\r\n", i * 4, stack[i]);
                 WriteFile(hFile, buf, static_cast<DWORD>(len), &written, nullptr);
-        __try {
-            const uint32_t* stack = reinterpret_cast<const uint32_t*>(ep->ContextRecord->Esp);
-            for (int i = 0; i < 12; ++i) {
-                len = wsprintfA(buf, "  [ESP+0x%02X] = 0x%08X\r\n", i * 4, stack[i]);
-                WriteFile(hFile, buf, static_cast<DWORD>(len), &written, nullptr);
             }
         } __except (EXCEPTION_EXECUTE_HANDLER) {
             len = wsprintfA(buf, "  [ESP unreadable]\r\n");
