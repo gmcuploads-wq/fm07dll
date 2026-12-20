@@ -16,6 +16,7 @@
 #include "media_helper.h"
 #include "match_helper.h"
 #include "board_helper.h"
+#include "training_helper.h"
 #include "startup_profiler.h"
 #include "match_ai.h"
 #include "ui_helper.h"
@@ -574,6 +575,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
             if (g_Config.PromotedBoardFix)     InitBoardHelperHooks();
             if (g_Config.ShowCAAndPAInProfile) InitUIHelperHooks();
             if (g_Config.ForceContractExpiryRelease) InitContractHelperHooks();
+            if (g_Config.DisableNegativeTrainingEffects) InitTrainingHelperHooks();
 
             MatchAI::InstallHooks();
             MH_EnableHook(MH_ALL_HOOKS);
@@ -584,6 +586,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
             RemoveSaveHelperHooks();
         }
         if (g_Config.ForceContractExpiryRelease) RemoveContractHelperHooks();
+        if (g_Config.DisableNegativeTrainingEffects) RemoveTrainingHelperHooks();
         RemoveUIHelperHooks();
         MatchAI::RemoveHooks();
         StartupProfiler::Shutdown();
