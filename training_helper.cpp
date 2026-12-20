@@ -9,8 +9,8 @@ static constexpr uintptr_t ADDR_GET_PLAYER_HAPPINESS_ENTRY  = 0x00B7F520;
 
 // FUN_0086bc80: __stdcall uint32_t evaluate_training_happiness(int player, int training_info)
 // Confirmed RET 0x8 at 0x0086bfdf (callee cleans 8 bytes of stack arguments; ECX is unused).
-typedef uint32_t (__stdcall* EvaluateTrainingHappiness_t)(int player, int training_info);
-static EvaluateTrainingHappiness_t OrigEvaluateTrainingHappiness = nullptr;
+typedef uint32_t (__fastcall* EvaluateTrainingHappiness_t)(void* thisPtr, void* edx, int player, int training_info);
+static uint32_t __fastcall Hooked_EvaluateTrainingHappiness(void* thisPtr, void* edx, int player, int training_info)
 
 // FUN_00b7f520: __thiscall int* PERSON::GetHappinessEntry(uint8_t type, int target_id)
 typedef uintptr_t (__thiscall* GetPlayerHappinessEntry_t)(uintptr_t person_base, uint8_t type, int target_id);
