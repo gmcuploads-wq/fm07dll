@@ -505,28 +505,40 @@ static LONG CALLBACK Fm07VectoredCrashHandler(EXCEPTION_POINTERS* ep) {
 
     DWORD code = ep->ExceptionRecord->ExceptionCode;
 
-    // Ignore only thread-naming (0x406D1388) and breakpoint/single-step
-    if (code == 0x406D1388 || code == EXCEPTION_BREAKPOINT || code == EXCEPTION_SINGLE_STEP) {
+    // Ignore benign Windows/MSVC runtime exceptions
+    if (code == 0x406D1388 ||              // Thread name
+        code == 0x40010006 ||              // OutputDebugStringA
+        code == 0xE06D7363 ||              // MSVC C++ exception (try/catch)
+        code == EXCEPTION_BREAKPOINT ||
+        code == EXCEPTION_SINGLE_STEP) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+
+    // Prevent infinite recursion if the handler itself faults
+    static volatile LONG inHandler = 0;
+    if (InterlockedCompareExchange(&inHandler, 1, 0) != 0) {
         return EXCEPTION_CONTINUE_SEARCH;
     }
 
     const char* path = (g_CrashLogPath[0] != '\0') ? g_CrashLogPath : "fm07_crash.log";
-    HANDLE hFile = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, nullptr,
-                               CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, nullptr);
+    HANDLE hFile = CreateFileA(path, FILE_APPEND_DATA, FILE_SHARE_READ, nullptr,
+                               OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, nullptr);
     if (hFile != INVALID_HANDLE_VALUE) {
         char buf[1024];
         uintptr_t eip     = static_cast<uintptr_t>(ep->ContextRecord->Eip);
         uintptr_t dllBase = reinterpret_cast<uintptr_t>(g_SelfModule);
 
         int len = wsprintfA(buf,
+            "=== CRASH ===\r\n"
             "Exception Code : 0x%08lX\r\n"
-            "Crash EIP      : 0x%08lX\r\n"
+            "Crash EIP      : 0x%08lX (DLL RVA: 0x%08lX)\r\n"
             "dsound.dll Base: 0x%08lX\r\n"
             "Registers      : EAX=0x%08lX EBX=0x%08lX ECX=0x%08lX EDX=0x%08lX\r\n"
             "Index/Stack    : ESI=0x%08lX EDI=0x%08lX ESP=0x%08lX EBP=0x%08lX\r\n"
             "Last Hook Stage: %s\r\n",
             code,
             static_cast<unsigned long>(eip),
+            (eip >= dllBase) ? static_cast<unsigned long>(eip - dllBase) : 0UL,
             static_cast<unsigned long>(dllBase),
             ep->ContextRecord->Eax, ep->ContextRecord->Ebx,
             ep->ContextRecord->Ecx, ep->ContextRecord->Edx,
@@ -544,20 +556,25 @@ static LONG CALLBACK Fm07VectoredCrashHandler(EXCEPTION_POINTERS* ep) {
             WriteFile(hFile, buf, static_cast<DWORD>(len), &written, nullptr);
         }
 
-        uintptr_t esp = ep->ContextRecord->Esp;
-        if (IsReadablePtr(reinterpret_cast<void*>(esp), 48)) {
-            const uint32_t* stack = reinterpret_cast<const uint32_t*>(esp);
+        // Safely read stack without calling VirtualQuery during a crash
+        __try {
+            const uint32_t* stack = reinterpret_cast<const uint32_t*>(ep->ContextRecord->Esp);
             for (int i = 0; i < 12; ++i) {
                 len = wsprintfA(buf, "  [ESP+0x%02X] = 0x%08X\r\n", i * 4, stack[i]);
                 WriteFile(hFile, buf, static_cast<DWORD>(len), &written, nullptr);
             }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            len = wsprintfA(buf, "  [ESP unreadable]\r\n");
+            WriteFile(hFile, buf, static_cast<DWORD>(len), &written, nullptr);
         }
+
+        FlushFileBuffers(hFile);
         CloseHandle(hFile);
     }
 
+    InterlockedExchange(&inHandler, 0);
     return EXCEPTION_CONTINUE_SEARCH;
 }
-
 
 extern "C" __declspec(dllexport) HRESULT WINAPI DirectSoundCreate(
     const void* pcGuidDevice,
