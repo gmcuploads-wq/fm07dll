@@ -15,6 +15,7 @@
 | [`REGEN_DATABASE_MAP.md`](REGEN_DATABASE_MAP.md) | Newgen player & staff generation, PA/CA rolling, position weights, attributes, club/nation structs | `REGENERATION_MANAGER`, `PERSON`, `ACTUAL_PLAYER`, `ACTUAL_NON_PLAYER`, `CLUB`, `NATION` |
 | [`ECONOMY_FINANCE_MAP.md`](ECONOMY_FINANCE_MAP.md) | Save/load compression streams, annual June 25 finance tick, TV/prize scaling, calendar globals | `SI_CompressorContext`, `FINANCE_MANAGER`, `REAL_COMP`, `COMP` |
 | [`UI_MEDIA_BOARD_MAP.md`](UI_MEDIA_BOARD_MAP.md) | Match screen UI automation, journalist media responses, inbox locking, season board expectations | `HumanMatchScreen`, `SI_StringData`, `NEWS_ITEM`, `CLUB_CONFIDENCE`, `TRAINING_MANAGER` |
+| [`TRAINING_MAP.md`](TRAINING_MAP.md) | `TRAINING_MANAGER` update tick (`0x0086D2B0`), happiness evaluation (`0x0086BC80`), `PERSON::GetHappinessEntry` (`0x00B7F520`), and concern enum table (`0x00868820`). |
 
 ---
 
