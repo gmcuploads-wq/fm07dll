@@ -577,18 +577,34 @@ static void* __cdecl hkGetHumanManager(uint8_t flag) {
     return pHumanMgr;
 }
 
-typedef uint32_t(_fastcall* tBuildMediaNewsPacket)(uintptr_t pNews);
-static tBuildMediaNewsPacket oBuildMediaNewsPacket = nullptr;
+static bool IsValidCompObject(uintptr_t ptr) {
+    if (ptr < 0x10000 || (ptr & 0x3) != 0) {
+        return false;
+    }
+    __try {
+        uintptr_t vtable = *reinterpret_cast<uintptr_t*>(ptr);
+        // Valid fmpatched.exe .rdata vtable range (~0x01000000 - 0x01400000)
+        if (vtable < 0x01000000 || vtable > 0x01400000 || (vtable & 0x3) != 0) {
+            return false;
+        }
+        uintptr_t fnGetId = *reinterpret_cast<uintptr_t*>(vtable + 0x10);
+        // Valid fmpatched.exe .text code range (~0x00401000 - 0x01000000)
+        return (fnGetId >= 0x00401000 && fnGetId < 0x01000000);
+    } __except (1) {
+        return false;
+    }
+}
 
-static uint32_t __fastcall hkBuildMediaNewsPacket(uintptr_t pNews) {
+static uint32_t __fastcall hkBuildMediaNewsPacket(uintptr_t pNews, uintptr_t edx) {
     if (pNews > 0x10000) {
         uintptr_t* pComp = reinterpret_cast<uintptr_t*>(pNews + 0x94);
-        if (*pComp != 0 && *pComp < 0x10000) {
-            *pComp = 0; // Prevent READ at 0x00000011 when +0x94 holds boolean/flag 1
+        if (*pComp != 0 && !IsValidCompObject(*pComp)) {
+            *pComp = 0; // Forces FUN_008d09b0 to take the safe uVar1 = 0xffffffff branch
         }
     }
-    return oBuildMediaNewsPacket(pNews);
+    return oBuildMediaNewsPacket(pNews, edx);
 }
+
 
 void InitMediaHelperHooks() {
     if (MH_CreateHook((LPVOID)0x00DD5BB0, &hkBuildLocalizedString, (LPVOID*)&oBuildLocalizedString) == MH_OK) {
