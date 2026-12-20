@@ -505,59 +505,59 @@ static LONG CALLBACK Fm07VectoredCrashHandler(EXCEPTION_POINTERS* ep) {
 
     DWORD code = ep->ExceptionRecord->ExceptionCode;
 
-    // Ignore benign first-chance MSVC C++ exceptions (0xE06D7363) & thread-naming (0x406D1388)
-    if (code != EXCEPTION_ACCESS_VIOLATION &&
-        code != EXCEPTION_STACK_OVERFLOW &&
-        code != EXCEPTION_INT_DIVIDE_BY_ZERO &&
-        code != EXCEPTION_ILLEGAL_INSTRUCTION &&
-        code != EXCEPTION_PRIV_INSTRUCTION)
-    {
+    // Ignore only thread-naming (0x406D1388) and breakpoint/single-step
+    if (code == 0x406D1388 || code == EXCEPTION_BREAKPOINT || code == EXCEPTION_SINGLE_STEP) {
         return EXCEPTION_CONTINUE_SEARCH;
     }
 
     const char* path = (g_CrashLogPath[0] != '\0') ? g_CrashLogPath : "fm07_crash.log";
-    FILE* f = nullptr;
-    fopen_s(&f, path, "w");
-    if (f) {
+    HANDLE hFile = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, nullptr,
+                               CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, nullptr);
+    if (hFile != INVALID_HANDLE_VALUE) {
+        char buf[1024];
         uintptr_t eip     = static_cast<uintptr_t>(ep->ContextRecord->Eip);
         uintptr_t dllBase = reinterpret_cast<uintptr_t>(g_SelfModule);
 
-        fprintf(f, "Exception Code : 0x%08lX\n", code);
-        fprintf(f, "Crash EIP      : 0x%08lX\n", static_cast<unsigned long>(eip));
-        fprintf(f, "dsound.dll Base: 0x%08lX\n", static_cast<unsigned long>(dllBase));
-        if (dllBase != 0 && eip >= dllBase && eip < dllBase + 0x02000000) {
-            fprintf(f, "dsound.dll RVA : 0x%08lX\n", static_cast<unsigned long>(eip - dllBase));
-        }
-
-        fprintf(f, "Registers      : EAX=0x%08lX EBX=0x%08lX ECX=0x%08lX EDX=0x%08lX\n",
-                ep->ContextRecord->Eax, ep->ContextRecord->Ebx,
-                ep->ContextRecord->Ecx, ep->ContextRecord->Edx);
-        fprintf(f, "Index/Stack    : ESI=0x%08lX EDI=0x%08lX ESP=0x%08lX EBP=0x%08lX\n",
-                ep->ContextRecord->Esi, ep->ContextRecord->Edi,
-                ep->ContextRecord->Esp, ep->ContextRecord->Ebp);
-        fprintf(f, "Last Hook Stage: %s\n", g_LastHookStage ? g_LastHookStage : "Unknown");
+        int len = wsprintfA(buf,
+            "Exception Code : 0x%08lX\r\n"
+            "Crash EIP      : 0x%08lX\r\n"
+            "dsound.dll Base: 0x%08lX\r\n"
+            "Registers      : EAX=0x%08lX EBX=0x%08lX ECX=0x%08lX EDX=0x%08lX\r\n"
+            "Index/Stack    : ESI=0x%08lX EDI=0x%08lX ESP=0x%08lX EBP=0x%08lX\r\n"
+            "Last Hook Stage: %s\r\n",
+            code,
+            static_cast<unsigned long>(eip),
+            static_cast<unsigned long>(dllBase),
+            ep->ContextRecord->Eax, ep->ContextRecord->Ebx,
+            ep->ContextRecord->Ecx, ep->ContextRecord->Edx,
+            ep->ContextRecord->Esi, ep->ContextRecord->Edi,
+            ep->ContextRecord->Esp, ep->ContextRecord->Ebp,
+            g_LastHookStage ? g_LastHookStage : "Unknown"
+        );
+        DWORD written = 0;
+        WriteFile(hFile, buf, static_cast<DWORD>(len), &written, nullptr);
 
         if (code == EXCEPTION_ACCESS_VIOLATION && ep->ExceptionRecord->NumberParameters >= 2) {
-            fprintf(f, "Access Type    : %s at 0x%08lX\n",
-                    ep->ExceptionRecord->ExceptionInformation[0] == 1 ? "WRITE" : "READ",
-                    static_cast<unsigned long>(ep->ExceptionRecord->ExceptionInformation[1]));
+            len = wsprintfA(buf, "Access Type    : %s at 0x%08lX\r\n",
+                ep->ExceptionRecord->ExceptionInformation[0] == 1 ? "WRITE" : "READ",
+                static_cast<unsigned long>(ep->ExceptionRecord->ExceptionInformation[1]));
+            WriteFile(hFile, buf, static_cast<DWORD>(len), &written, nullptr);
         }
 
-        fprintf(f, "\nStack Dump:\n");
         uintptr_t esp = ep->ContextRecord->Esp;
         if (IsReadablePtr(reinterpret_cast<void*>(esp), 48)) {
             const uint32_t* stack = reinterpret_cast<const uint32_t*>(esp);
             for (int i = 0; i < 12; ++i) {
-                fprintf(f, "  [ESP+0x%02X] = 0x%08X\n", i * 4, stack[i]);
+                len = wsprintfA(buf, "  [ESP+0x%02X] = 0x%08X\r\n", i * 4, stack[i]);
+                WriteFile(hFile, buf, static_cast<DWORD>(len), &written, nullptr);
             }
         }
-
-        fflush(f);
-        fclose(f);
+        CloseHandle(hFile);
     }
 
     return EXCEPTION_CONTINUE_SEARCH;
 }
+
 
 extern "C" __declspec(dllexport) HRESULT WINAPI DirectSoundCreate(
     const void* pcGuidDevice,
