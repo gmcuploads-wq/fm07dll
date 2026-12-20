@@ -640,7 +640,10 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
         signal(SIGABRT, OnAbortSignal);
         std::set_terminate(OnTerminate);
         _set_invalid_parameter_handler(OnInvalidParam);
+        ULONG stackSize = 16384;
+        SetThreadStackGuarantee(&stackSize);
         g_VehHandle = AddVectoredExceptionHandler(1, Fm07VectoredCrashHandler);
+
 
         if (MH_Initialize() == MH_OK) {
             LoadFM07Config();
