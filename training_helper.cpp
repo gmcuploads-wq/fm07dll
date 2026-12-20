@@ -7,8 +7,9 @@
 static constexpr uintptr_t ADDR_EVALUATE_TRAINING_HAPPINESS = 0x0086BC80;
 static constexpr uintptr_t ADDR_GET_PLAYER_HAPPINESS_ENTRY  = 0x00B7F520;
 
-// FUN_0086bc80: __cdecl uint32_t evaluate_training_happiness(int player, int training_info)
-typedef uint32_t (__cdecl* EvaluateTrainingHappiness_t)(int player, int training_info);
+// FUN_0086bc80: __stdcall uint32_t evaluate_training_happiness(int player, int training_info)
+// Confirmed RET 0x8 at 0x0086bfdf (callee cleans 8 bytes of stack arguments; ECX is unused).
+typedef uint32_t (__stdcall* EvaluateTrainingHappiness_t)(int player, int training_info);
 static EvaluateTrainingHappiness_t OrigEvaluateTrainingHappiness = nullptr;
 
 // FUN_00b7f520: __thiscall int* PERSON::GetHappinessEntry(uint8_t type, int target_id)
@@ -26,11 +27,12 @@ static inline uintptr_t ResolvePersonBase(uintptr_t player)
     if (player == 0) return 0;
     uintptr_t vbptr = *reinterpret_cast<uintptr_t*>(player + 4);
     if (vbptr == 0) return 0;
-    int32_t vb_offset = *reinterpret_cast<int32_t*>(vbptr + 4);
+    // Exact instruction at 0x0086bf7f: MOV EDX, [ECX + 0x8]; LEA ECX, [EDX + ESI + 0x4]
+    int32_t vb_offset = *reinterpret_cast<int32_t*>(vbptr + 8);
     return player + 4 + static_cast<uintptr_t>(vb_offset);
 }
 
-static uint32_t __cdecl Hooked_EvaluateTrainingHappiness(int player, int training_info)
+static uint32_t __stdcall Hooked_EvaluateTrainingHappiness(int player, int training_info)
 {
     uint32_t ret = OrigEvaluateTrainingHappiness(player, training_info);
 
@@ -38,11 +40,15 @@ static uint32_t __cdecl Hooked_EvaluateTrainingHappiness(int player, int trainin
         return ret;
     }
 
+    // 1. Clamp negative return score in AL so TRAINING_MANAGER::update_player (0x0086d2b0)
+    //    never applies the negative training progression multiplier penalty.
     int8_t level = static_cast<int8_t>(ret & 0xFF);
     if (level < 0) {
         ret &= 0xFFFFFF00u;
     }
 
+    // 2. Sanitize the player's stored Training Happiness record (type 0x47) so neither
+    //    the negative happiness level nor any negative concern string (0x01..0x28) persists.
     uintptr_t person_base = ResolvePersonBase(static_cast<uintptr_t>(player));
     if (person_base != 0) {
         uintptr_t entry = GetPlayerHappinessEntry(person_base, 0x47, 0);
