@@ -617,5 +617,3 @@ void InitMediaHelperHooks() {
         MH_EnableHook((LPVOID)0x008D09B0);
     }
 }
-
-
