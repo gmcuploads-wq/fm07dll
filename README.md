@@ -27,6 +27,9 @@ BetterCrossTargeting=1
 LongShotDiscipline=1
 ThroughBallVision=1
 
+[Training]
+DisableNegativeTrainingEffects=1
+
 [Regen]
 RegenStaffAttributes=1
 
@@ -71,3 +74,7 @@ DebugLogging=0
 
 - **ForceContractExpiryRelease**: Intercepts `CONTRACT_MANAGER::ProcessPersonContract` (`0x00755FB0`) during the daily `12:00` (`0x4B0`) date tick so fixed-term staff and manager contracts (`PLAYER == nullptr`) end on their expiry date instead of rolling over forever. Expired deals (`ExpiryDate <= CurrentDate`, excluding `1900` / `0x076C` rolling deals) call `ReleaseExpiredContract` (`0x0074E320`), freeing the staff member, creating a club vacancy, and sending standard expiry news.
 - **ApplyToHuman**: When set to `1`, applies hard contract expiry to the human manager (`PERSON::IsHuman` at vtable `+0x60`), transitioning your profile cleanly to Unemployed if all renewal offers are rejected. Set to `0` to enforce hard expiry on AI staff and managers only.
+
+### 7. Training Happiness & Morale Protection ( `training_helper.cpp` )
+
+- **DisableNegativeTrainingEffects**: Hooks `TRAINING_MANAGER::evaluate_training_happiness` (`0x0086BC80`, `__stdcall`) to prevent negative training happiness scores (`< 0` in `AL`) and suppress negative training concern enums (`0x01`–`0x28`, such as *"Unhappy with the level of training he is getting"* or *"Unhappy with the high training workload"*). Positive statuses (`0x00` happy with schedule, `0x04` dedicated goalkeeping coach, `0x0D` dedicated fitness coach) are preserved, while stored player happiness entries (`type == 0x47`, retrieved via `PERSON::GetHappinessEntry` at `0x00B7F520`) are clamped to neutral (`0`) so `TRAINING_MANAGER::update_player` (`0x0086D2B0`) applies zero progression penalties.
