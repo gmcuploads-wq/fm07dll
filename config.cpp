@@ -102,6 +102,8 @@ void LoadFM07Config() {
 
     g_Config.NewgenPositionBalance = GetPrivateProfileIntA("Newgens",     "NewgenPositionBalance", 1, p) != 0;
     g_Config.YouthAcademyScaling   = GetPrivateProfileIntA("Newgens",     "YouthAcademyScaling",   1, p) != 0;
+    
+    g_Config.DisableNegativeTrainingEffects = GetPrivateProfileIntA("Training", "DisableNegativeTrainingEffects", 1, iniPath) != 0;
 
     g_Config.RegenStaffAttributes  = GetPrivateProfileIntA("BugFixes",    "RegenStaffAttributes",  1, p) != 0;
 
