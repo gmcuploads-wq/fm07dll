@@ -532,20 +532,33 @@ static const tGetNewsItem fnGetNewsItem = reinterpret_cast<tGetNewsItem>(0x00727
 
 static bool g_ForcedMustRespond = false;
 
-static bool IsValidCompObject(uintptr_t ptr) {
-    if (ptr < 0x10000 || (ptr & 0x3) != 0) {
+static bool IsSafePtr(uintptr_t addr, size_t size) {
+    if (addr < 0x10000 || addr > 0x7FFEFFFF || size == 0 || addr > UINTPTR_MAX - size) {
         return false;
     }
-    __try {
-        uintptr_t vtable = *reinterpret_cast<uintptr_t*>(ptr);
-        if (vtable < 0x01000000 || vtable > 0x01400000 || (vtable & 0x3) != 0) {
-            return false;
-        }
-        uintptr_t fnGetId = *reinterpret_cast<uintptr_t*>(vtable + 0x10);
-        return (fnGetId >= 0x00401000 && fnGetId < 0x01000000);
-    } __except (1) {
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (VirtualQuery(reinterpret_cast<LPCVOID>(addr), &mbi, sizeof(mbi)) == 0) {
         return false;
     }
+    if (mbi.State != MEM_COMMIT) {
+        return false;
+    }
+    DWORD prot = mbi.Protect & 0xFF;
+    return (prot == PAGE_READONLY || prot == PAGE_READWRITE ||
+            prot == PAGE_WRITECOPY || prot == PAGE_EXECUTE_READ ||
+            prot == PAGE_EXECUTE_READWRITE || prot == PAGE_EXECUTE_WRITECOPY);
+}
+
+static bool IsValidCompObject(uintptr_t compPtr) {
+    if (!IsSafePtr(compPtr, 4) || (compPtr & 0x3) != 0) {
+        return false;
+    }
+    uintptr_t vtable = *reinterpret_cast<uintptr_t*>(compPtr);
+    if (!IsSafePtr(vtable, 0x14) || (vtable & 0x3) != 0) {
+        return false;
+    }
+    uintptr_t fnPtr = *reinterpret_cast<uintptr_t*>(vtable + 0x10);
+    return IsSafePtr(fnPtr, 4);
 }
 
 static void ScanAndLockMustRespond(void* pHumanMgr) {
@@ -597,13 +610,19 @@ typedef uint32_t(__fastcall* tBuildMediaNewsPacket)(uintptr_t pNews, uintptr_t e
 static tBuildMediaNewsPacket oBuildMediaNewsPacket = nullptr;
 
 static uint32_t __fastcall hkBuildMediaNewsPacket(uintptr_t pNews, uintptr_t edx) {
-    if (pNews > 0x10000) {
+    if (IsSafePtr(pNews, 0x98)) {
         uintptr_t* pComp = reinterpret_cast<uintptr_t*>(pNews + 0x94);
         if (*pComp != 0 && !IsValidCompObject(*pComp)) {
-            *pComp = 0; // Safe fallback: FUN_008d09b0 sets uVar1 = 0xffffffff when +0x94 == 0
+            *pComp = 0; // Forces 0x008D09E9 (JZ 0x008D09F2) -> uVar1 = 0xFFFFFFFF
         }
     }
     return oBuildMediaNewsPacket(pNews, edx);
+}
+
+void InitMediaCrashGuard() {
+    if (MH_CreateHook((LPVOID)0x008D09B0, &hkBuildMediaNewsPacket, (LPVOID*)&oBuildMediaNewsPacket) == MH_OK) {
+        MH_EnableHook((LPVOID)0x008D09B0);
+    }
 }
 
 void InitMediaHelperHooks() {
@@ -613,7 +632,5 @@ void InitMediaHelperHooks() {
     if (MH_CreateHook((LPVOID)0x004EF160, &hkGetHumanManager, (LPVOID*)&oGetHumanManager) == MH_OK) {
         MH_EnableHook((LPVOID)0x004EF160);
     }
-    if (MH_CreateHook((LPVOID)0x008D09B0, &hkBuildMediaNewsPacket, (LPVOID*)&oBuildMediaNewsPacket) == MH_OK) {
-        MH_EnableHook((LPVOID)0x008D09B0);
-    }
 }
+
