@@ -7,7 +7,7 @@
 namespace {
 
 constexpr uintptr_t ADDR_PROCESS_PERSON_CONTRACT  = 0x00755FB0; // void __thiscall(CONTRACT_MANAGER*, void* person, void** pContract, uint8_t* outHandled)
-constexpr uintptr_t ADDR_RELEASE_EXPIRED_CONTRACT = 0x0074E320; // void __thiscall(void* person, void** pContract)
+constexpr uintptr_t ADDR_RELEASE_EXPIRED_CONTRACT = 0x0074E320; // void __cdecl(void* person, void** pContract)
 constexpr uintptr_t ADDR_GET_CONTRACT_EXPIRY_DATE = 0x005C55D0; // void __thiscall(void* contract, FMDate* outDate)
 
 constexpr uintptr_t ADDR_CURRENT_DATE_STRUCT      = 0x0183FFD4; // Global live FMDate instance (vtable at +0x00)
@@ -26,7 +26,7 @@ struct FMDate {
 #pragma pack(pop)
 
 using ProcessPersonContract_t  = void(__fastcall*)(void* thisPtr, void* edx, void* person, void** pContract, uint8_t* outHandled);
-using ReleaseExpiredContract_t = void(__stdcall*)(void* person, void** pContract);
+using ReleaseExpiredContract_t = void(__cdecl*)(void* person, void** pContract);
 using GetContractExpiryDate_t  = void(__thiscall*)(void* contract, FMDate* outDate);
 
 ProcessPersonContract_t oProcessPersonContract   = nullptr;
@@ -39,18 +39,32 @@ bool IsReadableMemory(const void* ptr, size_t size) {
         return false;
     }
 
-    MEMORY_BASIC_INFORMATION mbi{};
-    if (VirtualQuery(ptr, &mbi, sizeof(mbi)) == 0) {
-        return false;
-    }
-    if (mbi.State != MEM_COMMIT) {
-        return false;
-    }
+    uintptr_t cur = addr;
+    uintptr_t end = addr + size;
+    while (cur < end) {
+        MEMORY_BASIC_INFORMATION mbi{};
+        if (VirtualQuery(reinterpret_cast<const void*>(cur), &mbi, sizeof(mbi)) == 0) {
+            return false;
+        }
+        if (mbi.State != MEM_COMMIT) {
+            return false;
+        }
 
-    DWORD prot = mbi.Protect & 0xFF;
-    return (prot == PAGE_READONLY || prot == PAGE_READWRITE ||
-            prot == PAGE_WRITECOPY || prot == PAGE_EXECUTE_READ ||
-            prot == PAGE_EXECUTE_READWRITE || prot == PAGE_EXECUTE_WRITECOPY);
+        DWORD prot = mbi.Protect & 0xFF;
+        bool readable = (prot == PAGE_READONLY || prot == PAGE_READWRITE ||
+                         prot == PAGE_WRITECOPY || prot == PAGE_EXECUTE_READ ||
+                         prot == PAGE_EXECUTE_READWRITE || prot == PAGE_EXECUTE_WRITECOPY);
+        if (!readable) {
+            return false;
+        }
+
+        uintptr_t regionEnd = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+        if (regionEnd <= cur) {
+            return false;
+        }
+        cur = regionEnd;
+    }
+    return true;
 }
 
 inline void* GetPersonBaseSubobject(void* person) {
