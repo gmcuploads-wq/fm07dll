@@ -569,6 +569,8 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
                     reinterpret_cast<LPVOID*>(&Original_ProcessPayment)
                 );
             }
+
+            InitMediaCrashGuard();
             if (g_Config.MediaHelper)          InitMediaHelperHooks();
             if (g_Config.AutoSplitViewPlay)    InitMatchHelperHooks();
             if (g_Config.PromotedBoardFix)     InitBoardHelperHooks();
@@ -592,3 +594,4 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
     }
     return TRUE;
 }
+
