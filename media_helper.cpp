@@ -532,51 +532,6 @@ static const tGetNewsItem fnGetNewsItem = reinterpret_cast<tGetNewsItem>(0x00727
 
 static bool g_ForcedMustRespond = false;
 
-static void ScanAndLockMustRespond(void* pHumanMgr) {
-    __try {
-        bool hasUnansweredMedia = false;
-        int16_t count = fnGetNewsCount(pHumanMgr);
-        int start = (count > 150) ? (count - 150) : 0;
-        for (int i = start; i < count; ++i) {
-            void* pNews = fnGetNewsItem(pHumanMgr, i);
-            if (!pNews) continue;
-            uintptr_t vtable = *reinterpret_cast<uintptr_t*>(pNews);
-            if (vtable == 0x010A4554 || vtable == 0x012E7B4C || vtable == 0x010A45C4) {
-                uintptr_t compOrFlag = *reinterpret_cast<uintptr_t*>(reinterpret_cast<uintptr_t>(pNews) + 0x94);
-                bool hasCorruptCompPtr = (compOrFlag != 0 && compOrFlag < 0x10000);
-
-                int16_t* pState = reinterpret_cast<int16_t*>(reinterpret_cast<uintptr_t>(pNews) + 0x20);
-                if (!hasCorruptCompPtr && (*pState == -3 || *pState == -4)) {
-                    *pState = -2;
-                }
-                if (!hasCorruptCompPtr && *pState == -2) {
-                    hasUnansweredMedia = true;
-                }
-            }
-        }
-
-        uint8_t* pMustRespondLock = reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(pHumanMgr) + 0x10);
-        if (hasUnansweredMedia) {
-            if (*pMustRespondLock == 0) {
-                *pMustRespondLock = 1;
-                g_ForcedMustRespond = true;
-            }
-        } else if (g_ForcedMustRespond) {
-            *pMustRespondLock = 0;
-            g_ForcedMustRespond = false;
-        }
-    } __except (1) {
-    }
-}
-
-static void* __cdecl hkGetHumanManager(uint8_t flag) {
-    void* pHumanMgr = oGetHumanManager(flag);
-    if (flag == 1 && pHumanMgr) {
-        ScanAndLockMustRespond(pHumanMgr);
-    }
-    return pHumanMgr;
-}
-
 static bool IsValidCompObject(uintptr_t ptr) {
     if (ptr < 0x10000 || (ptr & 0x3) != 0) {
         return false;
