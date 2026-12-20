@@ -15,7 +15,8 @@
 | [`REGEN_DATABASE_MAP.md`](REGEN_DATABASE_MAP.md) | Newgen player & staff generation, PA/CA rolling, position weights, attributes, club/nation structs | `REGENERATION_MANAGER`, `PERSON`, `ACTUAL_PLAYER`, `ACTUAL_NON_PLAYER`, `CLUB`, `NATION` |
 | [`ECONOMY_FINANCE_MAP.md`](ECONOMY_FINANCE_MAP.md) | Save/load compression streams, annual June 25 finance tick, TV/prize scaling, calendar globals | `SI_CompressorContext`, `FINANCE_MANAGER`, `REAL_COMP`, `COMP` |
 | [`UI_MEDIA_BOARD_MAP.md`](UI_MEDIA_BOARD_MAP.md) | Match screen UI automation, journalist media responses, inbox locking, season board expectations | `HumanMatchScreen`, `SI_StringData`, `NEWS_ITEM`, `CLUB_CONFIDENCE`, `TRAINING_MANAGER` |
-| [`TRAINING_MAP.md`](TRAINING_MAP.md) | `TRAINING_MANAGER` update tick (`0x0086D2B0`), happiness evaluation (`0x0086BC80`), `PERSON::GetHappinessEntry` (`0x00B7F520`), and concern enum table (`0x00868820`). |
+| [`CONTRACTS.md`](CONTRACTS.md) | Hard contract expiry enforcement for staff and managers | `CONTRACT_MANAGER` |
+| [`TRAINING_MAP.md`](TRAINING_MAP.md) | Training update tick, training happiness evaluation, concern enums, and UI strings | `TRAINING_MANAGER`, `PERSON`, `PlayerTrainingPanel` |
 
 ---
 
@@ -31,7 +32,8 @@
 | `0x006E10B0` | `FUN_006e10b0` | `__thiscall` (4 args) | `HumanMatchScreen::ctor` | `match_helper.cpp` |
 | `0x00727100` | `FUN_00727100` | `__thiscall` | `INBOX::get_news_count()` | Called by `media_helper.cpp` |
 | `0x00727110` | `FUN_00727110` | `__thiscall` | `INBOX::get_news_item(int index)` | Called by `media_helper.cpp` |
-| `0x008D09B0` | `FUN_008d09b0` | `__fastcall` | `NEWS_ITEM::build_media_packet` (`+0x94` national-team null-ptr guard) | `media_helper.cpp` |
+| `0x0074E320` | `FUN_0074e320` | `__thiscall` | `CONTRACT_MANAGER::ReleaseExpiredContract` | Called by `contract_helper.cpp` |
+| `0x00755FB0` | `FUN_00755fb0` | `__thiscall` | `CONTRACT_MANAGER::ProcessPersonContract` | `contract_helper.cpp` |
 | `0x0076AD70` | `FUN_0076ad70` | `__thiscall` | `FINANCE_MANAGER::ProcessScheduledPayment` | `dllmain.cpp` |
 | `0x0076B520` | `FUN_0076b520` | `__thiscall` | `FINANCE_MANAGER::receive_message` (June 25 rollover) | `dllmain.cpp` |
 | `0x007F4FD0` | `FUN_007f4fd0` | `__thiscall` | `INBOX::save_news_items` (stage `0x05`, capped at 75 items/inbox) | Reference |
@@ -46,8 +48,12 @@
 | `0x008289E0` | `FUN_008289e0` | `__cdecl` | `PERSON::assign_favoured_personnel_and_clubs` | Reference |
 | `0x00829990` | `FUN_00829990` | `__thiscall` | `REGENERATION_MANAGER::generate_person` | Reference |
 | `0x0082BE10` | `FUN_0082be10` | `__thiscall` | `REGENERATION_MANAGER::load_config_file` | Reference |
+| `0x00868820` | `FUN_00868820` | `__cdecl` | `GetTrainingHappinessString(uint8_t concern_id)` (`0x00`–`0x28`) | Reference |
 | `0x00869D00` | `FUN_00869d00` | `__cdecl` | `TRAINING_MANAGER::assign_player` | Reference |
+| `0x0086BC80` | `FUN_0086bc80` | `__stdcall` (`RET 0x8`) | `TRAINING_MANAGER::evaluate_training_happiness` | `training_helper.cpp` |
 | `0x0086D2B0` | `FUN_0086d2b0` | `__thiscall` | `TRAINING_MANAGER::update_player` | Reference |
+| `0x008D09B0` | `FUN_008d09b0` | `__fastcall` | `NEWS_ITEM::build_media_packet` (`+0x94` national-team null-ptr guard) | `media_helper.cpp` |
+| `0x0093B900` | `FUN_0093b900` | `__thiscall` | `PlayerTrainingPanel::UpdateWidgets` | Reference |
 | `0x009BF4F0` | `FUN_009bf4f0` | `__thiscall` | `NON_PLAYER` fourCC UI property resolver (`0x4E70xxxx`) | Reference |
 | `0x009DA330` | `FUN_009da330` | `__cdecl` | `ACTUAL_PLAYER::generate_attributes_from_ca_and_pos` | Reference |
 | `0x00A65B90` | `FUN_00a65b90` | `__cdecl` | `MATCH_TEAM::swap_player_positions` | Reference |
@@ -65,6 +71,7 @@
 | `0x00B74620` | `FUN_00b74620` | `__thiscall` | `PERSON::roll_regen_age_and_birthdate` | Reference |
 | `0x00B76AD0` | `FUN_00b76ad0` | `__thiscall` | `ACTUAL_PLAYER::generate_newgen_profile` | Reference |
 | `0x00B7D6A0` | `FUN_00b7d6a0` | `__cdecl` | `ResolveNegativePA(int16_t* pa)` (`-10..-1`) | Reference |
+| `0x00B7F520` | `FUN_00b7f520` | `__thiscall` (`RET 0x8`) | `PERSON::GetHappinessEntry(uint8_t type, int target_id)` | Called by `training_helper.cpp` |
 | `0x00BD0AD0` | `FUN_00bd0ad0` | `__cdecl` | `PERSON::assign_second_nationality_and_languages` | Reference |
 | `0x00BEA790` | `FUN_00bea790` | `__thiscall` | `ACTUAL_PLAYER::roll_playing_positions` | `match_ai.cpp` |
 | `0x00C03A50` | `UndefinedFunction_00c03a50` | `__cdecl` | Player Attribute String-to-Offset Resolver (`0x19..0x4E`) | Reference |
