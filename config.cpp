@@ -46,6 +46,9 @@ static void WriteDefaultIniIfMissing(const std::string& iniPath) {
         "; Replaces player Height with Current Ability (CA) and strips 'cm' / 'kg' units in profiles\n"
         "ShowCAAndPAInProfile=1\n"
         "\n"
+        "[Training]\n"
+        "; Disables negative training effects\n"
+         "\n"
         "[MatchAI]\n"
         "; Allows AI managers to react earlier when outfield players become heavily fatigued\n"
         "SmartSubstitutions=1\n"
@@ -103,7 +106,8 @@ void LoadFM07Config() {
     g_Config.NewgenPositionBalance = GetPrivateProfileIntA("Newgens",     "NewgenPositionBalance", 1, p) != 0;
     g_Config.YouthAcademyScaling   = GetPrivateProfileIntA("Newgens",     "YouthAcademyScaling",   1, p) != 0;
     
-    g_Config.DisableNegativeTrainingEffects = GetPrivateProfileIntA("Training", "DisableNegativeTrainingEffects", 1, iniPath) != 0;
+    g_Config.DisableNegativeTrainingEffects =
+    GetPrivateProfileIntA("Training", "DisableNegativeTrainingEffects", 1, iniPath.c_str()) != 0;
 
     g_Config.RegenStaffAttributes  = GetPrivateProfileIntA("BugFixes",    "RegenStaffAttributes",  1, p) != 0;
 
