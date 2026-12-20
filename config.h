@@ -14,6 +14,7 @@ struct FM07Config {
     bool AutoSplitViewPlay    = true;
     bool PromotedBoardFix     = true;
     bool ShowCAAndPAInProfile = true;
+    bool DisableNegativeTrainingEffects = true;
 
     // [MatchAI]
     bool SmartSubstitutions    = true;
