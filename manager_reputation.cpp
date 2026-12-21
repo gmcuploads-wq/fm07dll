@@ -1,22 +1,23 @@
-#include "config.h"
 #include "manager_reputation.h"
+#include "config.h"
 #include <MinHook.h>
 #include <algorithm>
 #include <cstdint>
 
 namespace {
 
-    // 0x009BD970: int __thiscall PERSON::CalculateJobSuitabilityScore(void* this, void* targetClub, uint32_t roleFlags, void* targetNation)
+    constexpr uintptr_t ADDR_CALC_JOB_SUITABILITY = 0x009BD970;
+    constexpr uintptr_t ADDR_GET_EFFECTIVE_REP    = 0x00B65990;
+    constexpr uintptr_t ADDR_IS_MANAGER_ROLE      = 0x00B635B0;
+
     using CalculateJobSuitabilityScore_t = int(__thiscall*)(void* thisPtr, void* targetClub, uint32_t roleFlags, void* targetNation);
     CalculateJobSuitabilityScore_t orig_CalculateJobSuitabilityScore = nullptr;
 
-    // 0x00B65990: int __thiscall PERSON::GetEffectiveReputation(void* personBase, void* targetNationOrClub, char param_3)
     using GetEffectiveReputation_t = int(__thiscall*)(void* personBase, void* targetNationOrClub, char param_3);
-    const auto fn_GetEffectiveReputation = reinterpret_cast<GetEffectiveReputation_t>(0x00B65990);
+    const auto fn_GetEffectiveReputation = reinterpret_cast<GetEffectiveReputation_t>(ADDR_GET_EFFECTIVE_REP);
 
-    // 0x00B635B0: char __cdecl IsManagerRole(uint32_t roleFlags)
     using IsManagerRole_t = char(__cdecl*)(uint32_t roleFlags);
-    const auto fn_IsManagerRole = reinterpret_cast<IsManagerRole_t>(0x00B635B0);
+    const auto fn_IsManagerRole = reinterpret_cast<IsManagerRole_t>(ADDR_IS_MANAGER_ROLE);
 
     int __fastcall Hook_CalculateJobSuitabilityScore(
         void* thisPtr,
@@ -30,7 +31,7 @@ namespace {
             return origScore;
         }
 
-        // Apply unified evaluation strictly to Managerial roles (leave players, coaches, scouts, physios vanilla)
+        // Apply unified evaluation strictly to Managerial roles
         if (!fn_IsManagerRole(roleFlags)) {
             return origScore;
         }
@@ -59,8 +60,6 @@ namespace {
         int16_t worldRep   = reinterpret_cast<GetRep_t>(npVtable[0x14 / 4])(nonPlayer);
         int peakRep = std::max({ static_cast<int>(homeRep), static_cast<int>(currentRep), static_cast<int>(worldRep) });
 
-        // Blend contextual reputation (65%) with peak reputation (35%) so foreign clubs still value
-        // domestic dominance without erasing all regional context
         int blendedRep = (contextRep * 65 + peakRep * 35) / 100;
 
         // 3. Career Achievements from PERSON_RECORD (vtable + 0x100(1)) — identical for AI and Human
@@ -78,7 +77,6 @@ namespace {
         int effectiveStanding = std::min(10000, blendedRep + achievementBonus);
         int gap = effectiveStanding - clubRep;
 
-        // Gentle, realistic penalty when stepping up to a bigger club; linear bonus when overqualified
         int unifiedScore = effectiveStanding + (gap < 0 ? (gap * 3) / 4 : gap / 2);
 
         return std::clamp(unifiedScore, -10000, 10000);
@@ -90,11 +88,14 @@ namespace ManagerReputation {
 
     void InstallHooks() {
         MH_CreateHook(
-            reinterpret_cast<LPVOID>(0x009BD970),
+            reinterpret_cast<LPVOID>(ADDR_CALC_JOB_SUITABILITY),
             reinterpret_cast<LPVOID>(&Hook_CalculateJobSuitabilityScore),
             reinterpret_cast<LPVOID*>(&orig_CalculateJobSuitabilityScore)
         );
-        MH_EnableHook(reinterpret_cast<LPVOID>(0x009BD970));
+    }
+
+    void RemoveHooks() {
+        MH_DisableHook(reinterpret_cast<LPVOID>(ADDR_CALC_JOB_SUITABILITY));
     }
 
 } // namespace ManagerReputation
