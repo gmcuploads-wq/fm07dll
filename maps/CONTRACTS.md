@@ -18,6 +18,10 @@ Image Base `0x00400000`
 - `0x00DCF2E0` : `FMDate* __thiscall DATE::Construct(FMDate* this, int16_t day, uint16_t year)` (`day = 1, year = 0x076C` = Month-to-Month)
 - `0x00401130` : `bool __thiscall DATE::operator==(const FMDate* this, const FMDate* other)`
 - `0x00401190` : `bool __thiscall DATE::operator<(const FMDate* this, const FMDate* other)`
+- `0x00B4DE50` : `PERSON* __thiscall CLUB::GetManager(void* this, char recursiveFallback)`
+  - Returns `*(CLUB* + 0x70)` (current manager). When vacant (`nullptr`) and `recursiveFallback != 0`, falls back via `*(CLUB* + 0x38)` (`+0x64` vtable `+0x2C(0)`), which can pass `ECX = nullptr` into a recursive call when no parent/affiliate club exists. Hooked in `contract_helper.cpp` with a null-`this` guard.
+- `0x0061AA70` : `void __thiscall NewsDialog::ctor(void* this, void* club, void* person, ...)`
+  - Builds news/inbox view context; calls `CLUB::GetManager(1)` (`0x00B4DE50`) on `club` (`param_2`) and extracts the manager's virtual base subobject into `this + 0x38`.
 
 ## Struct Offsets & Vtable Slots
 
@@ -31,6 +35,10 @@ Image Base `0x00400000`
 - `+0x3C` (`uint8_t`)  : `FULL_CONTRACT` flags bitfield
 - `+0x80` (`uint8_t`)  : `is_rolling_contract` (`1` = Rolling)
 - `+0x81` (`uint8_t`)  : Special clause (`1` = Avoid Relegation, `2` = Achieve Promotion)
+- 
+### `CLUB` (Relevant Manager / Vacancy Offsets)
+- `+0x38` (`void*`) : Club affiliations / parent-club container (`+0x64` = list ptr with vtable `+0x2C` getter; `+0x6C` = `int8_t` count)
+- `+0x70` (`PERSON*`) : Current Manager (`nullptr` when vacant after `ReleaseExpiredContract`)
 
 ### `PERSON` (Virtual Base at `person + 4 + *(int32_t*)(*(uintptr_t*)(person + 4) + 4)`)
 - `vtable + 0x60`  : `bool IsHuman()`
