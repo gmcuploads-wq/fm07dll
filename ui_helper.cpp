@@ -8,6 +8,8 @@
 
 namespace {
 
+constexpr uintptr_t ADDR_G_DATABASE             = 0x0183FE98; // Global database pointer
+constexpr uintptr_t ADDR_DB_INITIALIZED         = 0x0183FFEC; // uint8_t (1 when DB is loaded)
 constexpr uintptr_t ADDR_ACTUAL_PLAYER_GET_PROP = 0x009D4BB0; // Squad View & tables (__thiscall, RET 8)
 constexpr uintptr_t ADDR_PROFILE_DESERIALIZE    = 0x00546760; // Profile packet reader (__thiscall, RET 4)
 constexpr uintptr_t ADDR_VARIANT_SET_INT16      = 0x00DF43B0; // __thiscall, 1 stack arg (RET 4)
@@ -15,6 +17,11 @@ constexpr uintptr_t ADDR_VARIANT_ASSIGN         = 0x00DF1C80; // __thiscall, 1 s
 constexpr uintptr_t ADDR_VARIANT_DTOR           = 0x00DF1C70; // __thiscall, 0 stack args (RET)
 constexpr uintptr_t ADDR_STR_HEIGHT_CM          = 0x012BDBBC; // "<%number#1> cm[COMMENT..."
 constexpr uintptr_t ADDR_STR_WEIGHT_KG          = 0x012C3FE4; // "<%number#1> kg[COMMENT..."
+
+constexpr const char* ORIG_STR_HEIGHT_CM  = "<%number#1> cm[COMMENT - height of a player in centimetres]";
+constexpr const char* PATCH_STR_HEIGHT_CM = "<%number#1>[COMMENT - height of a player in centimetres]";
+constexpr const char* ORIG_STR_WEIGHT_KG  = "<%number#1> kg[COMMENT - weight of a player in kgs]";
+constexpr const char* PATCH_STR_WEIGHT_KG = "<%number#1>[COMMENT - weight of a player in kgs]";
 
 using GetProperty_t        = bool(__thiscall*)(int* propObj, uint32_t fourCC, void* outVariant);
 using DeserializeProfile_t = void(__thiscall*)(void* panel, int msg);
@@ -29,47 +36,198 @@ const VariantSetInt16_t VariantSetInt16 = reinterpret_cast<VariantSetInt16_t>(AD
 const VariantAssign_t   VariantAssign   = reinterpret_cast<VariantAssign_t>(ADDR_VARIANT_ASSIGN);
 const VariantDtor_t     VariantDtor     = reinterpret_cast<VariantDtor_t>(ADDR_VARIANT_DTOR);
 
-// Maps ((uint32_t)height << 16) | (uint16_t)pa -> ca
-std::unordered_map<uint32_t, int16_t> s_PlayerCACache;
+// Exact Person UID -> CA cache
+std::unordered_map<int32_t, int16_t> s_PlayerCACache;
+void** s_TrackedPersonArray = nullptr;
+int    s_TrackedPersonCount = 0;
+bool   s_PatchedHeightStr   = false;
+bool   s_PatchedWeightStr   = false;
+
+bool IsReadablePtr(const void* ptr, size_t size) {
+    uintptr_t addr = reinterpret_cast<uintptr_t>(ptr);
+    if (addr < 0x10000 || addr > 0x7FFEFFFF || size == 0 || addr > UINTPTR_MAX - size) {
+        return false;
+    }
+
+    uintptr_t cur = addr;
+    uintptr_t end = addr + size;
+    while (cur < end) {
+        MEMORY_BASIC_INFORMATION mbi{};
+        if (VirtualQuery(reinterpret_cast<const void*>(cur), &mbi, sizeof(mbi)) == 0) {
+            return false;
+        }
+        if (mbi.State != MEM_COMMIT) {
+            return false;
+        }
+
+        DWORD prot = mbi.Protect & 0xFF;
+        bool readable = (prot == PAGE_READONLY || prot == PAGE_READWRITE ||
+                         prot == PAGE_WRITECOPY || prot == PAGE_EXECUTE_READ ||
+                         prot == PAGE_EXECUTE_READWRITE || prot == PAGE_EXECUTE_WRITECOPY);
+        if (!readable) {
+            return false;
+        }
+
+        uintptr_t regionEnd = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+        if (regionEnd <= cur) {
+            return false;
+        }
+        cur = regionEnd;
+    }
+    return true;
+}
+
+bool PatchStringChecked(uintptr_t addr, const char* expectedPrefix, const char* replacement) {
+    size_t expectedLen = std::strlen(expectedPrefix);
+    size_t replaceLen  = std::strlen(replacement) + 1;
+    if (!IsReadablePtr(reinterpret_cast<const void*>(addr), expectedLen)) {
+        return false;
+    }
+    if (std::memcmp(reinterpret_cast<const void*>(addr), expectedPrefix, expectedLen) != 0) {
+        return false;
+    }
+
+    DWORD oldProtect = 0;
+    if (VirtualProtect(reinterpret_cast<LPVOID>(addr), replaceLen, PAGE_READWRITE, &oldProtect)) {
+        std::memcpy(reinterpret_cast<void*>(addr), replacement, replaceLen);
+        VirtualProtect(reinterpret_cast<LPVOID>(addr), replaceLen, oldProtect, &oldProtect);
+        return true;
+    }
+    return false;
+}
 
 void StripHeightAndWeightUnitStrings() {
-    auto patchString = [](uintptr_t addr, const char* replacement) {
-        size_t len = std::strlen(replacement) + 1;
-        DWORD oldProtect = 0;
-        if (VirtualProtect(reinterpret_cast<LPVOID>(addr), len, PAGE_READWRITE, &oldProtect)) {
-            std::memcpy(reinterpret_cast<void*>(addr), replacement, len);
-            VirtualProtect(reinterpret_cast<LPVOID>(addr), len, oldProtect, &oldProtect);
-        }
-    };
+    s_PatchedHeightStr = PatchStringChecked(ADDR_STR_HEIGHT_CM, "<%number#1> cm", PATCH_STR_HEIGHT_CM);
+    s_PatchedWeightStr = PatchStringChecked(ADDR_STR_WEIGHT_KG, "<%number#1> kg", PATCH_STR_WEIGHT_KG);
+}
 
-    patchString(ADDR_STR_HEIGHT_CM, "<%number#1>[COMMENT - height of a player in centimetres]");
-    patchString(ADDR_STR_WEIGHT_KG, "<%number#1>[COMMENT - weight of a player in kgs]");
+void RestoreHeightAndWeightUnitStrings() {
+    if (s_PatchedHeightStr) {
+        PatchStringChecked(ADDR_STR_HEIGHT_CM, "<%number#1>[COMMENT", ORIG_STR_HEIGHT_CM);
+        s_PatchedHeightStr = false;
+    }
+    if (s_PatchedWeightStr) {
+        PatchStringChecked(ADDR_STR_WEIGHT_KG, "<%number#1>[COMMENT", ORIG_STR_WEIGHT_KG);
+        s_PatchedWeightStr = false;
+    }
 }
 
 void WriteCAIntoVariant(void* outVariant, int16_t ca) {
-    uint8_t tempVariant[16] = { 0 };
+    uint8_t tempVariant[32] = { 0 };
     VariantSetInt16(tempVariant, static_cast<int>(ca));
     VariantAssign(outVariant, tempVariant);
     VariantDtor(tempVariant);
+}
+
+// Extracts CA from an ACTUAL_PLAYER subobject if valid
+bool TryReadActualPlayerCA(uintptr_t actualPlayer, int16_t* outCA, int16_t* outPA = nullptr, int16_t* outHeight = nullptr) {
+    if (!IsReadablePtr(reinterpret_cast<const void*>(actualPlayer), 0x22)) {
+        return false;
+    }
+    uintptr_t vtable = *reinterpret_cast<uintptr_t*>(actualPlayer);
+    if (vtable < 0x00400000 || vtable > 0x01800000) {
+        return false;
+    }
+
+    int16_t ca     = *reinterpret_cast<int16_t*>(actualPlayer + 0x14);
+    int16_t pa     = *reinterpret_cast<int16_t*>(actualPlayer + 0x16);
+    int16_t height = *reinterpret_cast<int16_t*>(actualPlayer + 0x1E);
+
+    if (ca <= 0 || ca > 200 || pa <= 0 || pa > 200 || height < 120 || height > 230) {
+        return false;
+    }
+
+    if (outCA)     *outCA     = ca;
+    if (outPA)     *outPA     = pa;
+    if (outHeight) *outHeight = height;
+    return true;
+}
+
+// Resolves CA directly by Person UID from the global database person table
+// so direct profile clicks (news, match reports, transfers) always find CA immediately.
+int16_t LookupCAFromDatabaseByUID(int32_t targetUid, int16_t expectedHeight, int16_t expectedPA) {
+    if (targetUid <= 0 || *reinterpret_cast<uint8_t*>(ADDR_DB_INITIALIZED) == 0) {
+        return 0;
+    }
+
+    // G_DATABASE + 0x0C holds the global PERSON table (adjacent to +0x10 CLUB table)
+    uintptr_t personTable = *reinterpret_cast<uintptr_t*>(ADDR_G_DATABASE + 0x0C);
+    if (!IsReadablePtr(reinterpret_cast<void*>(personTable), 8)) {
+        return 0;
+    }
+
+    uintptr_t personArray = *reinterpret_cast<uintptr_t*>(personTable + 0x04);
+    if (!IsReadablePtr(reinterpret_cast<void*>(personArray), 12)) {
+        return 0;
+    }
+
+    void** rawPersons = *reinterpret_cast<void***>(personArray + 0x04);
+    int    personCnt  = *reinterpret_cast<int*>(personArray + 0x08);
+    if (personCnt <= 0 || personCnt > 500000 ||
+        !IsReadablePtr(rawPersons, static_cast<size_t>(personCnt) * sizeof(void*))) {
+        return 0;
+    }
+
+    // Reset cache if a new save or database was loaded
+    if (rawPersons != s_TrackedPersonArray || personCnt != s_TrackedPersonCount) {
+        s_PlayerCACache.clear();
+        s_TrackedPersonArray = rawPersons;
+        s_TrackedPersonCount = personCnt;
+    }
+
+    auto cached = s_PlayerCACache.find(targetUid);
+    if (cached != s_PlayerCACache.end()) {
+        return cached->second;
+    }
+
+    for (int i = 0; i < personCnt; ++i) {
+        uint8_t* person = reinterpret_cast<uint8_t*>(rawPersons[i]);
+        if (!IsReadablePtr(person, 0x30)) continue;
+
+        // Check standard PERSON UID offsets (+0x18 on outer PERSON, +0x08 on base)
+        int32_t uid18 = *reinterpret_cast<int32_t*>(person + 0x18);
+        int32_t uid08 = *reinterpret_cast<int32_t*>(person + 0x08);
+        if (uid18 != targetUid && uid08 != targetUid) {
+            continue;
+        }
+
+        // Scan embedded/pointed ACTUAL_PLAYER subobject on this PERSON matching (height, pa)
+        // 1) Direct pointer fields on PERSON (+0x04..+0x98)
+        for (int off = 0x04; off <= 0x98; off += 4) {
+            if (!IsReadablePtr(person + off, 4)) break;
+            uintptr_t candPtr = *reinterpret_cast<uintptr_t*>(person + off);
+            int16_t ca = 0, pa = 0, height = 0;
+            if (TryReadActualPlayerCA(candPtr, &ca, &pa, &height) &&
+                pa == expectedPA && height == expectedHeight) {
+                s_PlayerCACache[targetUid] = ca;
+                return ca;
+            }
+        }
+
+        // 2) Inline embedded ACTUAL_PLAYER subobject inside outer PLAYER (+0x60..+0x140)
+        for (int off = 0x60; off <= 0x140; off += 4) {
+            uintptr_t candInline = reinterpret_cast<uintptr_t>(person) + off;
+            int16_t ca = 0, pa = 0, height = 0;
+            if (TryReadActualPlayerCA(candInline, &ca, &pa, &height) &&
+                pa == expectedPA && height == expectedHeight) {
+                s_PlayerCACache[targetUid] = ca;
+                return ca;
+            }
+        }
+
+        break;
+    }
+
+    return 0;
 }
 
 // 1. Squad View & Search Tables (0x009D4BB0)
 bool __fastcall Hooked_ActualPlayerGetProp(int* propObj, void* /*edx*/, uint32_t fourCC, void* outVariant) {
     if (propObj) {
         uintptr_t actualPlayer = reinterpret_cast<uintptr_t>(propObj) - 0x10;
-        uintptr_t vtable = *reinterpret_cast<uintptr_t*>(actualPlayer);
-        if (vtable > 0x00400000 && vtable < 0x01600000) {
-            int16_t ca     = *reinterpret_cast<int16_t*>(actualPlayer + 0x14);
-            int16_t pa     = *reinterpret_cast<int16_t*>(actualPlayer + 0x16);
-            int16_t height = *reinterpret_cast<int16_t*>(actualPlayer + 0x1E);
-
-            if (ca > 0 && ca <= 200 && pa > 0 && pa <= 200 && height >= 120 && height <= 230) {
-                uint32_t key = (static_cast<uint32_t>(static_cast<uint16_t>(height)) << 16) |
-                                static_cast<uint32_t>(static_cast<uint16_t>(pa));
-                s_PlayerCACache[key] = ca;
-            }
-
-            if (fourCC == 0x50686569 && outVariant && ca > 0 && ca <= 200) {
+        int16_t ca = 0;
+        if (TryReadActualPlayerCA(actualPlayer, &ca)) {
+            if (fourCC == 0x50686569 && outVariant) { // 'Phei' -> replace Height with CA
                 WriteCAIntoVariant(outVariant, ca);
                 return true;
             }
@@ -83,19 +241,24 @@ bool __fastcall Hooked_ActualPlayerGetProp(int* propObj, void* /*edx*/, uint32_t
 void __fastcall Hooked_DeserializeProfile(void* panel, void* /*edx*/, int msg) {
     Original_DeserializeProfile(panel, msg);
 
-    if (!panel) return;
+    if (!IsReadablePtr(panel, 0x143A)) return;
 
     uintptr_t p = reinterpret_cast<uintptr_t>(panel);
+
+    // param_1[0x4d9] (+0x1364) is is_player; skip non-players/staff where +0x1436 is not deserialized
+    uint8_t isPlayer = *reinterpret_cast<uint8_t*>(p + 0x1364);
+    if (isPlayer == 0) return;
+
+    // param_1[0x4a5] (+0x1294) is the verified Person UID from FUN_0052b700
+    int32_t  personUid = *reinterpret_cast<int32_t*>(p + 0x1294);
     int16_t* heightPtr = reinterpret_cast<int16_t*>(p + 0x1436);
     int16_t  height    = *heightPtr;
     int16_t  pa        = *reinterpret_cast<int16_t*>(p + 0x1438);
 
-    if (height >= 120 && height <= 230 && pa > 0 && pa <= 200) {
-        uint32_t key = (static_cast<uint32_t>(static_cast<uint16_t>(height)) << 16) |
-                        static_cast<uint32_t>(static_cast<uint16_t>(pa));
-        auto it = s_PlayerCACache.find(key);
-        if (it != s_PlayerCACache.end()) {
-            *heightPtr = it->second;
+    if (personUid > 0 && height >= 120 && height <= 230 && pa > 0 && pa <= 200) {
+        int16_t ca = LookupCAFromDatabaseByUID(personUid, height, pa);
+        if (ca > 0 && ca <= 200) {
+            *heightPtr = ca;
         }
     }
 }
@@ -129,5 +292,8 @@ void RemoveUIHelperHooks() {
         MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_PROFILE_DESERIALIZE));
         Original_DeserializeProfile = nullptr;
     }
+    RestoreHeightAndWeightUnitStrings();
     s_PlayerCACache.clear();
+    s_TrackedPersonArray = nullptr;
+    s_TrackedPersonCount = 0;
 }
