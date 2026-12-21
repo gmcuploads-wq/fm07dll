@@ -267,17 +267,19 @@ static void EnforceFrozenSliders(uintptr_t teamPtr, uintptr_t matchPtr) {
     }
 
     bool restored = false;
-    if (reinterpret_cast<int8_t>(teamPtr + 0x986) != base.mentality)   { reinterpret_cast<int8_t>(teamPtr + 0x986) = base.mentality;   reinterpret_cast<int8_t>(teamPtr + 0xEB7) = base.mentality;   restored = true; }
-    if (reinterpret_cast<int8_t>(teamPtr + 0x987) != base.directness)  { reinterpret_cast<int8_t>(teamPtr + 0x987) = base.directness;  reinterpret_cast<int8_t>(teamPtr + 0xEB9) = base.directness;  restored = true; }
-    if (reinterpret_cast<int8_t>(teamPtr + 0x988) != base.width)       { reinterpret_cast<int8_t>(teamPtr + 0x988) = base.width;       reinterpret_cast<int8_t>(teamPtr + 0xEB4) = base.width;       restored = true; }
-    if (reinterpret_cast<int8_t>(teamPtr + 0x989) != base.tempo)       { reinterpret_cast<int8_t>(teamPtr + 0x989) = base.tempo;       reinterpret_cast<int8_t>(teamPtr + 0xEB8) = base.tempo;       restored = true; }
-    if (reinterpret_cast<int8_t>(teamPtr + 0x98A) != base.creative)    { reinterpret_cast<int8_t>(teamPtr + 0x98A) = base.creative;    reinterpret_cast<int8_t>(teamPtr + 0xEBA) = base.creative;    restored = true; }
-    if (reinterpret_cast<int8_t>(teamPtr + 0x98B) != base.timeWasting) { reinterpret_cast<int8_t>(teamPtr + 0x98B) = base.timeWasting; reinterpret_cast<int8_t>(teamPtr + 0xEBB) = base.timeWasting; restored = true; }
-    if (reinterpret_cast<int8_t>(teamPtr + 0x98C) != base.pressing)    { reinterpret_cast<int8_t>(teamPtr + 0x98C) = base.pressing;    reinterpret_cast<int8_t>(teamPtr + 0xEB6) = base.pressing;    restored = true; }
+    if (*reinterpret_cast<int8_t*>(teamPtr + 0x986) != base.mentality)   { *reinterpret_cast<int8_t*>(teamPtr + 0x986) = base.mentality;   *reinterpret_cast<int8_t*>(teamPtr + 0xEB7) = base.mentality;   restored = true; }
+    if (*reinterpret_cast<int8_t*>(teamPtr + 0x987) != base.directness)  { *reinterpret_cast<int8_t*>(teamPtr + 0x987) = base.directness;  *reinterpret_cast<int8_t*>(teamPtr + 0xEB9) = base.directness;  restored = true; }
+    if (*reinterpret_cast<int8_t*>(teamPtr + 0x988) != base.width)       { *reinterpret_cast<int8_t*>(teamPtr + 0x988) = base.width;       *reinterpret_cast<int8_t*>(teamPtr + 0xEB4) = base.width;       restored = true; }
+    if (*reinterpret_cast<int8_t*>(teamPtr + 0x989) != base.tempo)       { *reinterpret_cast<int8_t*>(teamPtr + 0x989) = base.tempo;       *reinterpret_cast<int8_t*>(teamPtr + 0xEB8) = base.tempo;       restored = true; }
+    if (*reinterpret_cast<int8_t*>(teamPtr + 0x98A) != base.creative)    { *reinterpret_cast<int8_t*>(teamPtr + 0x98A) = base.creative;    *reinterpret_cast<int8_t*>(teamPtr + 0xEBA) = base.creative;    restored = true; }
+    if (*reinterpret_cast<int8_t*>(teamPtr + 0x98B) != base.timeWasting) { *reinterpret_cast<int8_t*>(teamPtr + 0x98B) = base.timeWasting; *reinterpret_cast<int8_t*>(teamPtr + 0xEBB) = base.timeWasting; restored = true; }
+    if (*reinterpret_cast<int8_t*>(teamPtr + 0x98C) != base.pressing)    { *reinterpret_cast<int8_t*>(teamPtr + 0x98C) = base.pressing;    *reinterpret_cast<int8_t*>(teamPtr + 0xEB6) = base.pressing;    restored = true; }
+
     if (restored) {
-    GetMatchCountersLocked(static_cast(matchPtr)).rubberbandCapped++;
+        GetMatchCountersLocked(static_cast<int>(matchPtr)).rubberbandCapped++;
     }
 }
+
 // ----------------------------------------------------------------------------
 // 1. SmartSubstitutions (0x00A83FB0 - __thiscall on MATCH_CLUB*)
 // ----------------------------------------------------------------------------
