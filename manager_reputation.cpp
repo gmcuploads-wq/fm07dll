@@ -128,10 +128,17 @@ namespace ManagerReputation {
             reinterpret_cast<LPVOID>(&Hook_CalculateJobSuitabilityScore),
             reinterpret_cast<LPVOID*>(&orig_CalculateJobSuitabilityScore)
         );
+        MH_CreateHook(
+            reinterpret_cast<LPVOID>(ADDR_ADD_CURRENT_REP),
+            reinterpret_cast<LPVOID>(&Hook_AddCurrentReputation),
+            reinterpret_cast<LPVOID*>(&orig_AddCurrentReputation)
+        );
     }
 
     void RemoveHooks() {
         MH_DisableHook(reinterpret_cast<LPVOID>(ADDR_CALC_JOB_SUITABILITY));
+        MH_DisableHook(reinterpret_cast<LPVOID>(ADDR_ADD_CURRENT_REP));
     }
+
 
 } // namespace ManagerReputation
