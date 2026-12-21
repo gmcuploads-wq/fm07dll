@@ -7,7 +7,7 @@
 namespace {
 
 constexpr uintptr_t ADDR_PROCESS_PERSON_CONTRACT  = 0x00755FB0; // void __thiscall(CONTRACT_MANAGER*, void* person, void** pContract, uint8_t* outHandled)
-constexpr uintptr_t ADDR_RELEASE_EXPIRED_CONTRACT = 0x0074E320; // void __thiscall(CONTRACT_MANAGER*, void* person, void** pContract)
+constexpr uintptr_t ADDR_RELEASE_EXPIRED_CONTRACT = 0x0074E320; // void __cdecl(void* person, void** pContract)
 constexpr uintptr_t ADDR_CLUB_GET_MANAGER         = 0x00B4DE50; // void* __thiscall(CLUB*, char recursiveFallback)
 
 constexpr uintptr_t ADDR_CURRENT_DAY_OF_YEAR      = 0x0183FFD8; // int16_t
@@ -15,7 +15,7 @@ constexpr uintptr_t ADDR_CURRENT_YEAR             = 0x0183FFDA; // uint16_t
 constexpr uint16_t  SENTINEL_ROLLING_YEAR         = 0x076C;     // 1900 = Month-to-Month / Rolling
 
 using ProcessPersonContract_t  = void(__fastcall*)(void* thisPtr, void* edx, void* person, void** pContract, uint8_t* outHandled);
-using ReleaseExpiredContract_t = void(__thiscall*)(void* thisPtr, void* person, void** pContract);
+using ReleaseExpiredContract_t = void(__cdecl*)(void* person, void** pContract);
 using ClubGetManager_t         = void*(__fastcall*)(void* thisPtr, void* edx, char recursiveFallback);
 
 ProcessPersonContract_t oProcessPersonContract   = nullptr;
@@ -138,7 +138,7 @@ void __fastcall Hook_ProcessPersonContract(void* thisPtr, void* edx, void* perso
                                (expYear < curYear || (expYear == curYear && expDay <= curDay));
 
                 if (expired) {
-                    fnReleaseExpiredContract(thisPtr, person, pContract);
+                    fnReleaseExpiredContract(person, pContract);
                     if (*pContract == nullptr && outHandled != nullptr) {
                         *outHandled = 1;
                         return;
