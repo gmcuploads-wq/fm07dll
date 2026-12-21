@@ -32,6 +32,7 @@ struct FM07Config {
     bool SquarePassPriority             = true;
     bool LongShotDiscipline             = true;
     bool ThroughBallVision              = true;
+    bool FixPassiveOffside              = true;
 
     // [Newgens]
     bool NewgenPositionBalance          = true;
