@@ -21,7 +21,7 @@ CompressionLevel=3
 
 [MatchAI]
 SmartSubstitutions=1
-AdaptiveAIMentality=1
+FreezeAITactics=1
 SquarePassPriority=1
 BetterCrossTargeting=1
 LongShotDiscipline=1
