@@ -40,6 +40,7 @@ struct FM07Config {
 
     // [BugFixes]
     bool RegenStaffAttributes           = true;
+    bool UnifiedManagerHiring           = true;
 
     // [Contracts]
     bool ForceContractExpiryRelease     = true;
