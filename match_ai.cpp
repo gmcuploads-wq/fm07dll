@@ -330,9 +330,6 @@ static void __fastcall Hooked_UpdateTactics(void* team, void* /*edx*/) {
 using TacticalShift_t = void(__thiscall*)(void* team, int param);
 static TacticalShift_t Original_TacticalShift = nullptr;
 
-using TacticalShift_t = void(__thiscall*)(void* team, int param);
-static TacticalShift_t Original_TacticalShift = nullptr;
-
 static void __fastcall Hooked_TacticalShift(void* team, void* /*edx*/, int param) {
     uintptr_t t = reinterpret_cast<uintptr_t>(team);
     if (!IsValidPtr(t, 0xF70)) return;
