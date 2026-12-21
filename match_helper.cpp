@@ -1,3 +1,5 @@
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
 #include "match_helper.h"
 #include "config.h"
 #include <Windows.h>
@@ -55,15 +57,36 @@ namespace
     bool IsSafeReadPtr(const void* ptr, size_t bytes)
     {
         uintptr_t addr = reinterpret_cast<uintptr_t>(ptr);
-        if (addr < 0x10000 || addr > 0x7FFEFFFF) return false;
-        MEMORY_BASIC_INFORMATION mbi{};
-        if (VirtualQuery(ptr, &mbi, sizeof(mbi)) == 0) return false;
-        if (mbi.State != MEM_COMMIT) return false;
-        DWORD prot = mbi.Protect & 0xFF;
-        bool readable = (prot == PAGE_READONLY || prot == PAGE_READWRITE ||
-                         prot == PAGE_WRITECOPY || prot == PAGE_EXECUTE_READ ||
-                         prot == PAGE_EXECUTE_READWRITE || prot == PAGE_EXECUTE_WRITECOPY);
-        return readable && (addr + bytes <= reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize);
+        if (addr < 0x10000 || addr > 0x7FFEFFFF || bytes == 0 || addr > UINTPTR_MAX - bytes) {
+            return false;
+        }
+
+        uintptr_t cur = addr;
+        uintptr_t end = addr + bytes;
+        while (cur < end) {
+            MEMORY_BASIC_INFORMATION mbi{};
+            if (VirtualQuery(reinterpret_cast<const void*>(cur), &mbi, sizeof(mbi)) == 0) {
+                return false;
+            }
+            if (mbi.State != MEM_COMMIT) {
+                return false;
+            }
+
+            DWORD prot = mbi.Protect & 0xFF;
+            bool readable = (prot == PAGE_READONLY || prot == PAGE_READWRITE ||
+                             prot == PAGE_WRITECOPY || prot == PAGE_EXECUTE_READ ||
+                             prot == PAGE_EXECUTE_READWRITE || prot == PAGE_EXECUTE_WRITECOPY);
+            if (!readable) {
+                return false;
+            }
+
+            uintptr_t regionEnd = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+            if (regionEnd <= cur) {
+                return false;
+            }
+            cur = regionEnd;
+        }
+        return true;
     }
 
     void LogOffsideDebug(const char* fmt, ...)
@@ -100,7 +123,8 @@ namespace
             uintptr_t objAddr   = reinterpret_cast<uintptr_t>(thisPtr);
             uintptr_t matchAddr = *reinterpret_cast<uintptr_t*>(objAddr + 0x64);
 
-            if (IsSafeReadPtr(reinterpret_cast<void*>(matchAddr), 0x5F2E0))
+            // Must cover up to +0x5FBB0 (+4 = 0x5FBB4) for ballX / ballY reads in Case 2
+            if (IsSafeReadPtr(reinterpret_cast<void*>(matchAddr), 0x5FBB4))
             {
                 uintptr_t activeBall = *reinterpret_cast<uintptr_t*>(matchAddr + 0x5F21C);
 
@@ -208,6 +232,11 @@ namespace
 
     void HardwareClickClient(HWND hwnd, int clientX, int clientY)
     {
+        if (!IsWindow(hwnd) || !IsWindowVisible(hwnd) || IsIconic(hwnd))
+        {
+            return;
+        }
+
         POINT oldPos{};
         GetCursorPos(&oldPos);
 
@@ -243,7 +272,7 @@ namespace
         Sleep(1200);
 
         HWND hwnd = GetFMWindow();
-        if (hwnd != nullptr)
+        if (hwnd != nullptr && GetForegroundWindow() == hwnd)
         {
             HardwareClickClient(hwnd, PLAY_BUTTON_CLIENT_X, PLAY_BUTTON_CLIENT_Y);
             Sleep(350);
@@ -258,16 +287,19 @@ namespace
     {
         void* result = fpHumanMatchScreenCtor(thisPtr, param2, param3, param4, param5);
 
-        uint32_t todayKey = GetCurrentMatchDateKey();
-        uint32_t prevKey  = g_LastTriggeredMatchDate.exchange(todayKey);
-
-        // Strictly trigger ONCE per match day — returning from Tactics/Team Talk will NOT re-trigger
-        if (todayKey != prevKey)
+        if (g_Config.AutoSplitViewPlay)
         {
-            HANDLE hThread = CreateThread(nullptr, 0, DelayedVirtualClickThread, nullptr, 0, nullptr);
-            if (hThread != nullptr)
+            uint32_t todayKey = GetCurrentMatchDateKey();
+            uint32_t prevKey  = g_LastTriggeredMatchDate.exchange(todayKey);
+
+            // Strictly trigger ONCE per match day — returning from Tactics/Team Talk will NOT re-trigger
+            if (todayKey != prevKey)
             {
-                CloseHandle(hThread);
+                HANDLE hThread = CreateThread(nullptr, 0, DelayedVirtualClickThread, nullptr, 0, nullptr);
+                if (hThread != nullptr)
+                {
+                    CloseHandle(hThread);
+                }
             }
         }
 
@@ -277,6 +309,8 @@ namespace
 
 void InitMatchHelperHooks()
 {
+    if (!g_Config.AutoSplitViewPlay) return;
+
     LPVOID pTarget = reinterpret_cast<LPVOID>(ADDR_HUMAN_MATCH_SCREEN_CTOR);
     if (MH_CreateHook(pTarget, &Hooked_HumanMatchScreenCtor, reinterpret_cast<LPVOID*>(&fpHumanMatchScreenCtor)) == MH_OK)
     {
@@ -304,3 +338,5 @@ void InitOffsideFixHooks()
         }
     }
 }
+
+
