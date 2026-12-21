@@ -7,7 +7,6 @@
 namespace {
 
     constexpr uintptr_t ADDR_CALC_JOB_SUITABILITY = 0x009BD970;
-    constexpr uintptr_t ADDR_GET_EFFECTIVE_REP    = 0x00B65990;
     constexpr uintptr_t ADDR_IS_MANAGER_ROLE      = 0x00B635B0;
     constexpr uintptr_t ADDR_ADD_CURRENT_REP = 0x00984F70;
 
@@ -49,9 +48,6 @@ namespace {
     using CalculateJobSuitabilityScore_t = int(__thiscall*)(void* thisPtr, void* targetClub, uint32_t roleFlags, void* targetNation);
     CalculateJobSuitabilityScore_t orig_CalculateJobSuitabilityScore = nullptr;
 
-    using GetEffectiveReputation_t = int(__thiscall*)(void* personBase, void* targetNationOrClub, char param_3);
-    const auto fn_GetEffectiveReputation = reinterpret_cast<GetEffectiveReputation_t>(ADDR_GET_EFFECTIVE_REP);
-
     using IsManagerRole_t = char(__cdecl*)(uint32_t roleFlags);
     const auto fn_IsManagerRole = reinterpret_cast<IsManagerRole_t>(ADDR_IS_MANAGER_ROLE);
 
@@ -85,28 +81,24 @@ namespace {
             return origScore;
         }
 
-        // 1. Contextual Effective Reputation from vanilla engine (domestic vs. continental vs. foreign)
-        int contextRep = fn_GetEffectiveReputation(personBase, targetNation ? targetNation : targetClub, 0);
-
-        // 2. Peak Reputation across Home (+0x0C), Current (+0x10), and World (+0x14)
+                // 1. Read HomeRep (+0x0C), CurrentRep (+0x10), and WorldRep (+0x14) safely via ACTUAL_NON_PLAYER vtable
         uintptr_t* npVtable = *reinterpret_cast<uintptr_t**>(nonPlayer);
         using GetRep_t = int16_t(__thiscall*)(void*);
-        int16_t homeRep    = reinterpret_cast<GetRep_t>(npVtable[0x0C / 4])(nonPlayer);
-        int16_t currentRep = reinterpret_cast<GetRep_t>(npVtable[0x10 / 4])(nonPlayer);
-        int16_t worldRep   = reinterpret_cast<GetRep_t>(npVtable[0x14 / 4])(nonPlayer);
-        int peakRep = std::max({ static_cast<int>(homeRep), static_cast<int>(currentRep), static_cast<int>(worldRep) });
+        int homeRep    = static_cast<int>(reinterpret_cast<GetRep_t>(npVtable[0x0C / 4])(nonPlayer));
+        int currentRep = static_cast<int>(reinterpret_cast<GetRep_t>(npVtable[0x10 / 4])(nonPlayer));
+        int worldRep   = static_cast<int>(reinterpret_cast<GetRep_t>(npVtable[0x14 / 4])(nonPlayer));
 
+        // 2. Context-aware reputation (mirrors FUN_00B65990 without custom-register call):
+        //    Domestic club -> HomeRep; Foreign/Unknown -> average of WorldRep and CurrentRep
+        void* personNation = reinterpret_cast<void*(__thiscall*)(void*)>(personVtable[0xC0 / 4])(personBase);
+        void* clubNation   = *reinterpret_cast<void**>(static_cast<char*>(targetClub) + 0x120);
+        int contextRep = (personNation != nullptr && personNation == clubNation)
+            ? homeRep
+            : ((worldRep + currentRep) / 2);
+
+        // 3. Peak Reputation across Home, Current, and World
+        int peakRep = (std::max)({ homeRep, currentRep, worldRep });
         int blendedRep = (contextRep * 65 + peakRep * 35) / 100;
-
-        // 3. Career Achievements from PERSON_RECORD (vtable + 0x100(1)) — identical for AI and Human
-        using GetRecord_t = void*(__thiscall*)(void*, int);
-        void* record = reinterpret_cast<GetRecord_t>(personVtable[0x100 / 4])(personBase, 1);
-        int achievementBonus = 0;
-        if (record) {
-            uint8_t domesticTitles    = *reinterpret_cast<uint8_t*>(static_cast<char*>(record) + 0x124);
-            uint8_t continentalTitles = *reinterpret_cast<uint8_t*>(static_cast<char*>(record) + 0x125);
-            achievementBonus = std::min(2500, (domesticTitles * 300) + (continentalTitles * 550));
-        }
 
         // 4. Unified Suitability Score vs. Target Club Reputation (CLUB + 0x6C)
         int16_t clubRep = *reinterpret_cast<int16_t*>(static_cast<char*>(targetClub) + 0x6C);
