@@ -123,8 +123,6 @@ static inline bool Call_ReadUint32(SI_Stream* srcStream, uint32_t* outValue) {
     return Native_ReadUint32(srcStream, outValue) != 0;
 }
 
-ZSTD_CCtx_setParameter(cctx, ZSTD_c_compressionLevel, ZSTD_DEFAULT_LEVEL);
-
 // ============================================================================
 // Hook 1: FUN_00de4fb0 -> Skip Packing .msa Match Replays During Save
 // ============================================================================
@@ -178,7 +176,7 @@ static uint32_t __fastcall Hooked_WriteCompressed(
     if (!cctx) {
         return 0;
     }
-    ZSTD_CCtx_setParameter(cctx, ZSTD_c_compressionLevel, GetConfiguredCompressionLevel());
+    ZSTD_CCtx_setParameter(cctx, ZSTD_c_compressionLevel, ZSTD_DEFAULT_LEVEL);
     ZSTD_CCtx_setParameter(cctx, ZSTD_c_nbWorkers, ZSTD_WORKER_THREADS);
 
     int32_t remaining = totalUncompressed;
