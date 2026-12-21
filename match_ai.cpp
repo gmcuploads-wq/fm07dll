@@ -9,18 +9,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
-#include <intrin.h>
 #include <string>
 #include <unordered_map>
-
-#pragma intrinsic(_ReturnAddress)
 
 namespace MatchAI {
 
 // 100% Ghidra-verified function entry points & exact stack cleanups in fm.exe (0x00400000):
 constexpr uintptr_t ADDR_UPDATE_TACTICS         = 0x00A71F70; // __thiscall, 0 stack args
 constexpr uintptr_t ADDR_AI_SET_FORMATION       = 0x00A75E00; // __thiscall, 1 stack arg (RET 4)
-constexpr uintptr_t ADDR_RET_INMATCH_FORMATION  = 0x00A841B7; // return address right after CALL 0x00A75E00 in eval_subs
 constexpr uintptr_t ADDR_EVAL_SUBS              = 0x00A83FB0; // __thiscall, 1 stack arg (RET 4)
 constexpr uintptr_t ADDR_EVAL_PASS_OPTIONS      = 0x00AB60D0; // __thiscall, 2 stack args (RET 8)
 constexpr uintptr_t ADDR_CONSTRUCT_NON_PLAYER   = 0x00823990; // __fastcall, 0 stack args
@@ -71,6 +67,52 @@ struct ScopedLock {
     ScopedLock()  { if (s_LockInit) EnterCriticalSection(&s_Lock); }
     ~ScopedLock() { if (s_LockInit) LeaveCriticalSection(&s_Lock); }
 };
+
+// ----------------------------------------------------------------------------
+// Fast Human-vs-AI Match Filter (Skips 100% of background AI-vs-AI matches)
+// ----------------------------------------------------------------------------
+static uintptr_t s_CachedMatchPtr     = 0;
+static bool      s_CachedIsHumanMatch = false;
+
+static inline bool IsHumanInvolvedMatch(uintptr_t matchPtr, uintptr_t knownTeamPtr = 0) {
+    if (matchPtr == 0) return false;
+    if (matchPtr == s_CachedMatchPtr) {
+        return s_CachedIsHumanMatch;
+    }
+
+    if (!IsValidPtr(matchPtr, 0x20)) {
+        return false;
+    }
+
+    bool humanFound = false;
+    if (knownTeamPtr != 0 && IsValidPtr(knownTeamPtr, 0x974)) {
+        if (((*reinterpret_cast<uint8_t*>(knownTeamPtr + 0x970)) & 3) != 0) {
+            humanFound = true;
+        } else {
+            uintptr_t oppClub = *reinterpret_cast<uintptr_t*>(knownTeamPtr + 0x6C);
+            if (IsValidPtr(oppClub, 0x534)) {
+                uintptr_t oppTeam = *reinterpret_cast<uintptr_t*>(oppClub + 0x530);
+                if (IsValidPtr(oppTeam, 0x974) &&
+                    ((*reinterpret_cast<uint8_t*>(oppTeam + 0x970)) & 3) != 0) {
+                    humanFound = true;
+                }
+            }
+        }
+    } else {
+        for (uintptr_t off : { uintptr_t(0x10), uintptr_t(0x14), uintptr_t(0x18), uintptr_t(0x1C) }) {
+            uintptr_t t = *reinterpret_cast<uintptr_t*>(matchPtr + off);
+            if (IsValidPtr(t, 0x974) &&
+                ((*reinterpret_cast<uint8_t*>(t + 0x970)) & 3) != 0) {
+                humanFound = true;
+                break;
+            }
+        }
+    }
+
+    s_CachedMatchPtr     = matchPtr;
+    s_CachedIsHumanMatch = humanFound;
+    return humanFound;
+}
 
 // ----------------------------------------------------------------------------
 // Per-Match Telemetry & Frozen Base Sliders
@@ -225,19 +267,17 @@ static void EnforceFrozenSliders(uintptr_t teamPtr, uintptr_t matchPtr) {
     }
 
     bool restored = false;
-    if (*reinterpret_cast<int8_t*>(teamPtr + 0x986) != base.mentality)   { *reinterpret_cast<int8_t*>(teamPtr + 0x986) = base.mentality;   *reinterpret_cast<int8_t*>(teamPtr + 0xEB7) = base.mentality;   restored = true; }
-    if (*reinterpret_cast<int8_t*>(teamPtr + 0x987) != base.directness)  { *reinterpret_cast<int8_t*>(teamPtr + 0x987) = base.directness;  *reinterpret_cast<int8_t*>(teamPtr + 0xEB9) = base.directness;  restored = true; }
-    if (*reinterpret_cast<int8_t*>(teamPtr + 0x988) != base.width)       { *reinterpret_cast<int8_t*>(teamPtr + 0x988) = base.width;       *reinterpret_cast<int8_t*>(teamPtr + 0xEB4) = base.width;       restored = true; }
-    if (*reinterpret_cast<int8_t*>(teamPtr + 0x989) != base.tempo)       { *reinterpret_cast<int8_t*>(teamPtr + 0x989) = base.tempo;       *reinterpret_cast<int8_t*>(teamPtr + 0xEB8) = base.tempo;       restored = true; }
-    if (*reinterpret_cast<int8_t*>(teamPtr + 0x98A) != base.creative)    { *reinterpret_cast<int8_t*>(teamPtr + 0x98A) = base.creative;    *reinterpret_cast<int8_t*>(teamPtr + 0xEBA) = base.creative;    restored = true; }
-    if (*reinterpret_cast<int8_t*>(teamPtr + 0x98B) != base.timeWasting) { *reinterpret_cast<int8_t*>(teamPtr + 0x98B) = base.timeWasting; *reinterpret_cast<int8_t*>(teamPtr + 0xEBB) = base.timeWasting; restored = true; }
-    if (*reinterpret_cast<int8_t*>(teamPtr + 0x98C) != base.pressing)    { *reinterpret_cast<int8_t*>(teamPtr + 0x98C) = base.pressing;    *reinterpret_cast<int8_t*>(teamPtr + 0xEB6) = base.pressing;    restored = true; }
-
+    if (reinterpret_cast<int8_t>(teamPtr + 0x986) != base.mentality)   { reinterpret_cast<int8_t>(teamPtr + 0x986) = base.mentality;   reinterpret_cast<int8_t>(teamPtr + 0xEB7) = base.mentality;   restored = true; }
+    if (reinterpret_cast<int8_t>(teamPtr + 0x987) != base.directness)  { reinterpret_cast<int8_t>(teamPtr + 0x987) = base.directness;  reinterpret_cast<int8_t>(teamPtr + 0xEB9) = base.directness;  restored = true; }
+    if (reinterpret_cast<int8_t>(teamPtr + 0x988) != base.width)       { reinterpret_cast<int8_t>(teamPtr + 0x988) = base.width;       reinterpret_cast<int8_t>(teamPtr + 0xEB4) = base.width;       restored = true; }
+    if (reinterpret_cast<int8_t>(teamPtr + 0x989) != base.tempo)       { reinterpret_cast<int8_t>(teamPtr + 0x989) = base.tempo;       reinterpret_cast<int8_t>(teamPtr + 0xEB8) = base.tempo;       restored = true; }
+    if (reinterpret_cast<int8_t>(teamPtr + 0x98A) != base.creative)    { reinterpret_cast<int8_t>(teamPtr + 0x98A) = base.creative;    reinterpret_cast<int8_t>(teamPtr + 0xEBA) = base.creative;    restored = true; }
+    if (reinterpret_cast<int8_t>(teamPtr + 0x98B) != base.timeWasting) { reinterpret_cast<int8_t>(teamPtr + 0x98B) = base.timeWasting; reinterpret_cast<int8_t>(teamPtr + 0xEBB) = base.timeWasting; restored = true; }
+    if (reinterpret_cast<int8_t>(teamPtr + 0x98C) != base.pressing)    { reinterpret_cast<int8_t>(teamPtr + 0x98C) = base.pressing;    reinterpret_cast<int8_t>(teamPtr + 0xEB6) = base.pressing;    restored = true; }
     if (restored) {
-        GetMatchCountersLocked(static_cast<int>(matchPtr)).rubberbandCapped++;
+    GetMatchCountersLocked(static_cast(matchPtr)).rubberbandCapped++;
     }
 }
-
 // ----------------------------------------------------------------------------
 // 1. SmartSubstitutions (0x00A83FB0 - __thiscall on MATCH_CLUB*)
 // ----------------------------------------------------------------------------
@@ -246,62 +286,66 @@ static EvalSubs_t Original_EvalSubs = nullptr;
 
 static void __fastcall Hooked_EvalSubs(void* matchClub, void* /*edx*/, uint8_t flags) {
     uintptr_t clubPtr = reinterpret_cast<uintptr_t>(matchClub);
-    if (g_Config.SmartSubstitutions && IsValidPtr(clubPtr, 0x7F0) && flags == 0) {
-        uintptr_t matchPtr = *reinterpret_cast<uintptr_t*>(clubPtr + 0x7E8);
-        uintptr_t teamPtr  = *reinterpret_cast<uintptr_t*>(clubPtr + 0x530);
+    if (!IsValidPtr(clubPtr, 0x7F0)) {
+        Original_EvalSubs(matchClub, flags);
+        return;
+    }
 
-        if (IsValidPtr(matchPtr, 0x653B0) && IsValidPtr(teamPtr, 0xF90) &&
-            ((*reinterpret_cast<uint8_t*>(teamPtr + 0x970)) & 3) == 0) {
+    uintptr_t matchPtr = *reinterpret_cast<uintptr_t*>(clubPtr + 0x7E8);
+    uintptr_t teamPtr  = *reinterpret_cast<uintptr_t*>(clubPtr + 0x530);
 
-            int8_t subsLeft = *reinterpret_cast<int8_t*>(teamPtr + 0xF8C);
-            int deadBall    = *reinterpret_cast<int*>(matchPtr + 0x653A0);
-            int matchPhase  = *reinterpret_cast<int*>(matchPtr + 0x653A4);
-            int minute      = (*reinterpret_cast<int*>(matchPtr + 0x5F254)) / 240;
+    if (!IsHumanInvolvedMatch(matchPtr, teamPtr)) {
+        Original_EvalSubs(matchClub, flags);
+        return;
+    }
 
-            if (subsLeft > 0 && deadBall == 0 && matchPhase == 0 && minute >= 46 && minute <= 88) {
-                int8_t squadCount = *reinterpret_cast<int8_t*>(clubPtr + 0x701);
-                int* squadPlayers = reinterpret_cast<int*>(clubPtr + 0x53C);
+    if (g_Config.SmartSubstitutions && flags == 0 &&
+        IsValidPtr(matchPtr, 0x653B0) && IsValidPtr(teamPtr, 0xF90) &&
+        ((*reinterpret_cast<uint8_t*>(teamPtr + 0x970)) & 3) == 0) {
 
-                bool hasTiredOutfielder = false;
-                for (int i = 0; i < squadCount && i < 18; ++i) {
-                    uintptr_t pAddr = static_cast<uintptr_t>(squadPlayers[i]);
-                    if (!IsValidPtr(pAddr, 0xAE0)) continue;
+        int8_t subsLeft = *reinterpret_cast<int8_t*>(teamPtr + 0xF8C);
+        int deadBall    = *reinterpret_cast<int*>(matchPtr + 0x653A0);
+        int matchPhase  = *reinterpret_cast<int*>(matchPtr + 0x653A4);
+        int minute      = (*reinterpret_cast<int*>(matchPtr + 0x5F254)) / 240;
 
-                    if (*reinterpret_cast<int8_t*>(pAddr + 0xAD4) != 1) continue;
-                    if (((*reinterpret_cast<uint8_t*>(pAddr + 0x982)) & 1) != 0) continue;
+        if (subsLeft > 0 && deadBall == 0 && matchPhase == 0 && minute >= 46 && minute <= 88) {
+            int8_t squadCount = *reinterpret_cast<int8_t*>(clubPtr + 0x701);
+            int* squadPlayers = reinterpret_cast<int*>(clubPtr + 0x53C);
 
-                    int condition = static_cast<int>(*reinterpret_cast<int8_t*>(pAddr + 0x972));
-                    if ((minute >= 55 && condition < 60) || (minute >= 46 && condition < 50)) {
-                        hasTiredOutfielder = true;
-                        break;
-                    }
+            bool hasTiredOutfielder = false;
+            for (int i = 0; i < squadCount && i < 18; ++i) {
+                uintptr_t pAddr = static_cast<uintptr_t>(squadPlayers[i]);
+                if (!IsValidPtr(pAddr, 0xAE0)) continue;
+
+                if (*reinterpret_cast<int8_t*>(pAddr + 0xAD4) != 1) continue;
+                if (((*reinterpret_cast<uint8_t*>(pAddr + 0x982)) & 1) != 0) continue;
+
+                int condition = static_cast<int>(*reinterpret_cast<int8_t*>(pAddr + 0x972));
+                if ((minute >= 55 && condition < 60) || (minute >= 46 && condition < 50)) {
+                    hasTiredOutfielder = true;
+                    break;
                 }
+            }
 
-                if (hasTiredOutfielder) {
-                    int* lastSubClock = reinterpret_cast<int*>(teamPtr + 0xA08);
-                    if (*lastSubClock > 1200) {
-                        *lastSubClock -= 1200;
-                        ScopedLock lock;
-                        GetMatchCountersLocked(static_cast<int>(matchPtr)).subCooldownNudges++;
-                    }
+            if (hasTiredOutfielder) {
+                int* lastSubClock = reinterpret_cast<int*>(teamPtr + 0xA08);
+                if (*lastSubClock > 1200) {
+                    *lastSubClock -= 1200;
+                    ScopedLock lock;
+                    GetMatchCountersLocked(static_cast<int>(matchPtr)).subCooldownNudges++;
                 }
             }
         }
     }
 
     Original_EvalSubs(matchClub, flags);
-
-    if (IsValidPtr(clubPtr, 0x7F0)) {
-        uintptr_t matchPtr = *reinterpret_cast<uintptr_t*>(clubPtr + 0x7E8);
-        uintptr_t teamPtr  = *reinterpret_cast<uintptr_t*>(clubPtr + 0x530);
-        EnforceFrozenSliders(teamPtr, matchPtr);
-    }
+    EnforceFrozenSliders(teamPtr, matchPtr);
 }
 
 // ----------------------------------------------------------------------------
-// 2. Freeze AI Tactical Sliders & Block Erratic AI Formation Flips
+// 2. Freeze AI Tactical Sliders & Block In-Match AI Formation Flips
 //    - 0x00A71F70: MATCH_TEAM::update_tactical_instructions
-//    - 0x00A75E00: MATCH_TEAM::apply_ai_formation (called from 0x00A841B2 during live play)
+//    - 0x00A75E00: MATCH_TEAM::apply_ai_formation
 // ----------------------------------------------------------------------------
 using UpdateTactics_t = void(__thiscall*)(void* team);
 static UpdateTactics_t Original_UpdateTactics = nullptr;
@@ -310,6 +354,11 @@ static void __fastcall Hooked_UpdateTactics(void* team, void* /*edx*/) {
     uintptr_t t = reinterpret_cast<uintptr_t>(team);
     if (!IsValidPtr(t, 0x68)) return;
     uintptr_t matchPtr = *reinterpret_cast<uintptr_t*>(t + 0x64);
+
+    if (!IsHumanInvolvedMatch(matchPtr, t)) {
+        Original_UpdateTactics(team);
+        return;
+    }
 
     EnforceFrozenSliders(t, matchPtr);
     Original_UpdateTactics(team);
@@ -321,42 +370,43 @@ static AISetFormation_t Original_AISetFormation = nullptr;
 
 static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/, int param) {
     uintptr_t t = reinterpret_cast<uintptr_t>(team);
+    if (!IsValidPtr(t, 0x980)) {
+        Original_AISetFormation(team, param);
+        return;
+    }
 
-    if (g_Config.FreezeAITactics && IsValidPtr(t, 0x980)) {
-        uintptr_t matchPtr = *reinterpret_cast<uintptr_t*>(t + 0x64);
-        uintptr_t clubPtr  = *reinterpret_cast<uintptr_t*>(t + 0x68);
+    uintptr_t matchPtr = *reinterpret_cast<uintptr_t*>(t + 0x64);
+    if (!IsHumanInvolvedMatch(matchPtr, t)) {
+        Original_AISetFormation(team, param);
+        return;
+    }
 
-        if (IsValidPtr(matchPtr, 0x5F260) &&
-            ((*reinterpret_cast<uint8_t*>(t + 0x970)) & 3) == 0)
-        {
-            int currentTick = *reinterpret_cast<int*>(matchPtr + 0x5F254);
+    if (g_Config.FreezeAITactics && IsValidPtr(matchPtr, 0x5F260) &&
+        ((*reinterpret_cast<uint8_t*>(t + 0x970)) & 3) == 0) {
 
-            // Allow pre-kickoff formation setup (currentTick <= 0); once the match is underway,
-            // block AI formation changes unless a red card reduced on-pitch players below 11.
-            bool hasRedCard = false;
-            if (IsValidPtr(clubPtr, 0x708)) {
-                int onPitchCount = *reinterpret_cast<int*>(clubPtr + 0x704);
-                if (onPitchCount > 0 && onPitchCount < 11) {
-                    hasRedCard = true;
-                }
+        int currentTick = *reinterpret_cast<int*>(matchPtr + 0x5F254);
+
+        // Allow pre-kickoff formation setup (currentTick <= 0); once underway,
+        // block AI formation changes unless a red card reduced on-pitch players below 11.
+        bool hasRedCard = false;
+        uintptr_t clubPtr = *reinterpret_cast<uintptr_t*>(t + 0x68);
+        if (IsValidPtr(clubPtr, 0x708)) {
+            int onPitchCount = *reinterpret_cast<int*>(clubPtr + 0x704);
+            if (onPitchCount > 0 && onPitchCount < 11) {
+                hasRedCard = true;
             }
+        }
 
-            if (currentTick > 0 && !hasRedCard) {
-                ScopedLock lock;
-                GetMatchCountersLocked(static_cast<int>(matchPtr)).rubberbandCapped++;
-                return;
-            }
+        if (currentTick > 0 && !hasRedCard) {
+            ScopedLock lock;
+            GetMatchCountersLocked(static_cast<int>(matchPtr)).rubberbandCapped++;
+            return;
         }
     }
 
     Original_AISetFormation(team, param);
-
-    if (IsValidPtr(t, 0x68)) {
-        uintptr_t matchPtr = *reinterpret_cast<uintptr_t*>(t + 0x64);
-        EnforceFrozenSliders(t, matchPtr);
-    }
+    EnforceFrozenSliders(t, matchPtr);
 }
-
 // ----------------------------------------------------------------------------
 // 3. Open-Play Pass, Cross, Long-Shot Discipline & Through-Ball Vision (0x00AB60D0)
 // ----------------------------------------------------------------------------
@@ -375,15 +425,22 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
     bool foundPass = Original_EvalPassOptions(player, outBestPass, flags);
 
     uintptr_t p = reinterpret_cast<uintptr_t>(player);
-    if (!foundPass || !IsValidPtr(p, 0x1020) || !IsValidPtr(reinterpret_cast<uintptr_t>(outBestPass), 0x40)) {
+    if (!foundPass || flags != 0 || !IsValidPtr(p, 0x68)) {
         return foundPass;
     }
 
-    if (flags != 0) return foundPass;
+    uintptr_t matchPtr = *reinterpret_cast<uintptr_t*>(p + 0x64);
+    if (!IsHumanInvolvedMatch(matchPtr)) {
+        return foundPass;
+    }
+
+    if (!IsValidPtr(p, 0x1020) || !IsValidPtr(reinterpret_cast<uintptr_t>(outBestPass), 0x40)) {
+        return foundPass;
+    }
+
     if (((*reinterpret_cast<uint8_t*>(p + 0x982)) & 1) != 0) return foundPass;
     if (*reinterpret_cast<int8_t*>(p + 0xADD) != 0) return foundPass;
 
-    uintptr_t matchPtr = *reinterpret_cast<uintptr_t*>(p + 0x64);
     if (!IsValidPtr(matchPtr, 0x653B0) ||
         *reinterpret_cast<int*>(matchPtr + 0x653A0) != 0 ||
         *reinterpret_cast<int*>(matchPtr + 0x653A4) != 0) {
@@ -513,7 +570,6 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
 
     return foundPass;
 }
-
 // ----------------------------------------------------------------------------
 // 4. RegenStaffAttributes (0x00823990)
 // ----------------------------------------------------------------------------
@@ -735,6 +791,9 @@ void RemoveHooks() {
         MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_GENERATE_ATTRIBUTES));
         Original_GenerateAttributes = nullptr;
     }
+
+    s_CachedMatchPtr     = 0;
+    s_CachedIsHumanMatch = false;
 
     if (s_LockInit) {
         EnterCriticalSection(&s_Lock);
