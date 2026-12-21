@@ -29,6 +29,8 @@ static void WriteDefaultIniIfMissing(const std::string& iniPath) {
         "[System]\n"
         "; Uses Zstandard compression for new .fm saves while remaining 100%% compatible with older zlib saves (1 = on, 0 = off)\n"
         "UseZstdCompression=1\n"
+        "; Zstandard compression level (1..22, default = 3)\n"
+        "CompressionLevel=3\n"
         "\n"
         "[Economy]\n"
         "; Dynamically adjusts league reputation, nation reputation, and youth rating every June 25\n"
@@ -77,10 +79,8 @@ static void WriteDefaultIniIfMissing(const std::string& iniPath) {
         "ApplyToHuman=1\n"
         "\n"
         "[BugFixes]\n"
-        "; Prevents newly generated regen staff from spawning with 0/1 in secondary coaching and physio attributes\n"
+        "; Prevents newly generated regen staff from spawning with 0 in coaching and judging attributes\n"
         "RegenStaffAttributes=1\n"
-        "; Prevents non-interfering players far from the ball from triggering false offside disallowed goals (1 = on, 0 = off)\n"
-        "FixPassiveOffside=1\n"
         "\n"
         "[Diagnostics]\n"
         "; Logs per-match AI trigger counts and newgen/regen telemetry to fm07_match_ai.log (1 = on, 0 = off)\n"
@@ -96,6 +96,11 @@ void LoadFM07Config() {
 
     const char* p = iniPath.c_str();
     g_Config.UseZstdCompression             = GetPrivateProfileIntA("System",      "UseZstdCompression",             1, p) != 0;
+    int compLvl = static_cast<int>(GetPrivateProfileIntA("System", "CompressionLevel", -1, p));
+    if (compLvl < 0) {
+        compLvl = static_cast<int>(GetPrivateProfileIntA("Compression", "CompressionLevel", 3, p));
+    }
+    g_Config.ZstdCompressionLevel           = (compLvl >= 1 && compLvl <= 22) ? compLvl : 3;
 
     g_Config.DynamicLeagueRep               = GetPrivateProfileIntA("Economy",     "DynamicLeagueRep",               1, p) != 0;
     g_Config.DynamicTVMoney                 = GetPrivateProfileIntA("Economy",     "DynamicTVMoney",                 1, p) != 0;
@@ -118,7 +123,6 @@ void LoadFM07Config() {
     g_Config.DisableNegativeTrainingEffects = GetPrivateProfileIntA("Training",    "DisableNegativeTrainingEffects", 1, p) != 0;
 
     g_Config.RegenStaffAttributes           = GetPrivateProfileIntA("BugFixes",    "RegenStaffAttributes",           1, p) != 0;
-    g_Config.FixPassiveOffside              = GetPrivateProfileIntA("BugFixes",    "FixPassiveOffside",              1, p) != 0;
 
     g_Config.ForceContractExpiryRelease     = GetPrivateProfileIntA("Contracts",   "ForceContractExpiryRelease",     1, p) != 0;
     g_Config.ApplyContractExpiryToHuman     = GetPrivateProfileIntA("Contracts",   "ApplyToHuman",                   1, p) != 0;
