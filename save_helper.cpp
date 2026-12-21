@@ -262,8 +262,6 @@ static bool __fastcall Hooked_ReadCompressed(
         thisPtr->isCompressed == 0 ||
         !HasValidScratchBuffers(thisPtr))
     {
-        !HasValidScratchBuffers(thisPtr))
-    {
         return Original_ReadCompressed(thisPtr, srcStream, dstStream);
     }
 
