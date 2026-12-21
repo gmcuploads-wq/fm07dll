@@ -59,3 +59,9 @@ Reverse-engineered the FM 2007 manager reputation, job vacancy, and candidate su
 
 ### `CLUB`
 - `+0x6C` (`int16_t`) : Club Reputation (`1..10000`, read in `0x009BD970`)
+- - `0x00984C80` : `void __thiscall NON_PLAYER::SetCurrentReputation(void* this, int16_t value)`
+  - Sets `NON_PLAYER::CurrentReputation` (`+0x0A`), applies club-reputation ceiling and `PERSON_RECORD + 0x120 == 100` (`'d'`) milestone rules, and hard-clamps human managers (`IsHuman() != 0`) to `7999` during the first `365` days (`0x16D`) after `GAME_START_DATE` (`0x0183FFE0`).
+- `0x00984F70` : `void __thiscall NON_PLAYER::AddCurrentReputation(void* this, int16_t delta)` **[HOOKED]**
+  - Applies match/competition reputation deltas to `NON_PLAYER::CurrentReputation` (`+0x0A`) with the same `7999` first-year human cap.
+  - **Hook (`manager_reputation.cpp`, `g_Config.UnifiedManagerHiring`):** Removes the `7999` first-year human cap on positive gains and keeps `WorldReputation` (`+0x08`) within `75%` of `max(CurrentRep, HomeRep)` so international reputation scales naturally with domestic/continental success.
+
