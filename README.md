@@ -1,80 +1,131 @@
-# FM 2007 Modernization & AI Enhancement Patch (`dsound.dll`)
+# FM 2007 Engine & AI Patch (`dsound.dll`)
 
-An x86 DLL proxy (`dsound.dll`) for **Football Manager 2007 (v7.0.2, `fm_patched.exe` image base `0x00400000`)** built with MinHook that modernizes save-game compression, enhances 2D match-engine AI decision-making, seeds realistic hidden attributes on regenerated staff, and displays Current Ability (`CA`) and Potential Ability (`PA`) cleanly across Squad Views and Player Profiles.
+A modular x86 DirectSound proxy DLL (`dsound.dll`) for **Football Manager 2007 (v7.0.2, `0x00400000` base)** built with **MinHook** and **Zstandard (Zstd)**. It fixes long-standing engine bugs, speeds up saving/loading, upgrades match-engine decision-making, and adds dynamic long-term world progression.
+
+---
+
+## Features
+
+### System & Performance
+* **Zstandard Save Compression (`UseZstdCompression`, `CompressionLevel`)**: Compresses `.fm` save files using Zstandard (levels `1..22`, default `3`) for significantly faster saves and smaller file sizes while remaining 100% backward-compatible with vanilla `zlib` saves.
+* **Match Replay Bloat Reduction**: Skips packing `.msa` match replay archives during save serialization (`0x00DE4FB0`) to prevent save-file bloat over multi-decade careers.
+* **O(1) String Interning Acceleration (`startup_profiler.cpp`)**: Replaces `FUN_00df7a90`'s 8,192-bucket linked-list collision walks with a thread-safe hash lookup table to drastically reduce startup and database load times.
+* **Crash & Exception Diagnostics (`dllmain.cpp`)**: Installs a Vectored Exception Handler (`fm07_crash.log`) that logs registers, stack frames, and active hook stages on fatal faults.
+
+### Dynamic Economy & World Progression
+* **Dynamic League & Nation Reputation (`DynamicLeagueRep`)**: Evaluates club performance every June 25 (`0x0076B520`) to dynamically adjust active division reputations, nation reputations, and nation youth ratings (`fm07_reputation.log`).
+* **Dynamic TV & Prize Money Scaling (`DynamicTVMoney`)**: Scales television, competition prize, and sponsor payouts (`0x0076AD70`) proportionally to how much a division's reputation has grown or declined since campaign start.
+
+### Match Engine & Tactical AI
+* **Freeze AI Tactical Sliders (`FreezeAITactics`)**: Locks AI team tactical sliders (Mentality, Directness, Width, Tempo, Creative Freedom, Time Wasting, Closing Down) to their pre-kickoff values (`0x00A71F70` / `0x00A6B3C0`) to prevent artificial mid-match rubberbanding.
+* **Smart Substitutions (`SmartSubstitutions`)**: Reduces AI substitution cooldown timers (`0x00A83FB0`) between minutes 46 and 88 when outfield players become heavily fatigued (`Condition < 60%` after 55', or `< 50%` after 46').
+* **Square Pass & Cutback Priority (`SquarePassPriority`)**: Encourages players near the byline or wide penalty area to cut the ball back to open teammates in central scoring zones instead of shooting from tight angles.
+* **Better Cross Targeting (`BetterCrossTargeting`)**: Redirects open-play crosses toward stronger aerial threats (`Heading`, `Jumping`, `Strength`, `Off the Ball`) inside the penalty box while respecting the onside line.
+* **Long-Shot Discipline (`LongShotDiscipline`)**: Discourages players with low `Long Shots` (`< 12/20`) from taking speculative shots from 18–35m when a progressive pass into the box is available.
+* **Through-Ball Vision (`ThroughBallVision`)**: Rewards high-`Creativity`, `Passing`, and `Decisions` playmakers for threading open-play killer through-balls.
+* **Passive Offside Fix (`FixPassiveOffside`)**: Suppresses false offside flags (`0x00A5C340`) triggered by non-interfering attackers positioned more than ~9.5m away from the ball or pass destination.
+
+### Newgens, Staff & Contracts
+* **Newgen Position Balance (`NewgenPositionBalance`)**: Rebalances newgen positional rolling (`0x00BEA790`) so long-term saves continue producing natural fullbacks and wingbacks (`DL`, `DR`, `WBL`, `WBR`).
+* **Youth Academy Scaling (`YouthAcademyScaling`)**: Grants a Potential Ability (`PA`) ceiling bonus (`0x00B73DE0`) to youth intakes at clubs with top-tier youth setups (`>= 75` rating via `0x00B582C0`).
+* **Regen Staff Attributes (`RegenStaffAttributes`)**: Seeds uninitialized `0` coaching and judging attributes (`+0x1C..+0x23`) on newly generated staff (`0x00823990`) with realistic starting values (`6..13`).
+* **Hard Contract Expiry (`ForceContractExpiryRelease`, `ApplyToHuman`)**: Forces fixed-term staff and manager contracts (`0x00755FB0`) to expire on their end date (`0x0074E320`) rather than rolling over indefinitely, and guards `CLUB::GetManager` (`0x00B4DE50`) against null-pointer crashes.
+
+### Quality-of-Life & UI Helpers
+* **Media Interaction Helper & Crash Guard (`MediaHelper`)**: Prefixes positive journalist responses with `[+]` (`0x00DD5BB0`), locks unanswered media questions as *Must Respond* (`0x004EF160`), and sanitizes invalid competition pointers on media news packets (`0x008D09B0`) to prevent crashes.
+* **Show CA in Player Profiles (`ShowCAAndPAInProfile`)**: Displays exact **Current Ability (CA)** in player profiles (`0x00546760`) and squad/search tables (`0x009D4BB0`) by resolving the player's UID directly from the database and stripping `cm` / `kg` unit suffixes.
+* **Promoted Board Expectations Fix (`PromotedBoardFix`)**: Prevents newly promoted clubs and heavy relegation underdogs from being handed unrealistic mid-table board expectations (`0x00440000`).
+* **Disable Negative Training Effects (`DisableNegativeTrainingEffects`)**: Prevents negative training happiness evaluations (`0x0086BC80`) from applying progression penalties or persisting negative training concerns.
+* **Auto Split View & Play (`AutoSplitViewPlay`)**: Automatically switches human match screens (`0x006E10B0`) to Split View and presses Play once per match day.
 
 ---
 
 ## Installation
 
-1. Build the project in **Release | Win32 (x86)** to produce `dsound.dll`.
-2. Copy `dsound.dll` and `fm07_fixes.ini` into your Football Manager 2007 root directory (next to `fm_patched.exe`).
-3. Launch `fm_patched.exe` normally. All features are toggled via `fm07_fixes.ini` without modifying the executable on disk.
+1. Copy the compiled **`dsound.dll`** into your Football Manager 2007 root installation directory (the same folder as `fm.exe`).
+2. Launch the game once to automatically generate **`fm07_fixes.ini`** in the game folder.
+3. Edit **`fm07_fixes.ini`** to toggle any feature on (`1`) or off (`0`).
 
 ---
 
 ## Configuration (`fm07_fixes.ini`)
 
 ```ini
-[Compression]
-EnableZstd=1
+[System]
+; Uses Zstandard compression for new .fm saves while remaining 100% compatible with older zlib saves (1 = on, 0 = off)
+UseZstdCompression=1
+; Zstandard compression level (1..22, default = 3)
 CompressionLevel=3
 
-[MatchAI]
-SmartSubstitutions=1
-FreezeAITactics=1
-SquarePassPriority=1
-BetterCrossTargeting=1
-LongShotDiscipline=1
-ThroughBallVision=1
+[Economy]
+; Dynamically adjusts league reputation, nation reputation, and youth rating every June 25
+DynamicLeagueRep=1
+; Scales TV and competition prize payouts proportionally to updated division reputation
+DynamicTVMoney=1
 
-[Training]
-DisableNegativeTrainingEffects=1
-
-[Regen]
-RegenStaffAttributes=1
-
-[UI]
+[Helpers]
+; Marks positive journalist responses with [+] and locks unanswered media questions as Must Respond
+MediaHelper=1
+; Automatically switches human matches to Split View and presses Play once per match day
+AutoSplitViewPlay=1
+; Prevents unrealistic mid-table board expectations for newly promoted clubs
+PromotedBoardFix=1
+; Replaces player Height with Current Ability (CA) and strips 'cm' / 'kg' units in profiles
 ShowCAAndPAInProfile=1
 
+[Training]
+; Disables negative training effects and morale/progression penalties
+DisableNegativeTrainingEffects=1
+
+[MatchAI]
+; Allows AI managers to react earlier when outfield players become heavily fatigued
+SmartSubstitutions=1
+; Freezes AI tactical sliders to their pre-kickoff values to prevent mid-match rubberbanding
+FreezeAITactics=1
+; Redirects open-play crosses toward stronger aerial threats in the box
+BetterCrossTargeting=1
+; Encourages players at tight byline angles to square/cut back for open teammates instead of shooting
+SquarePassPriority=1
+; Discourages low-Long-Shots players from blasting speculative shots outside the box when a progressive pass is open
+LongShotDiscipline=1
+; Rewards high-Creativity/Passing playmakers for attempting open-play through-balls
+ThroughBallVision=1
+
+[Newgens]
+; Rebalances newgen position generation so long-term saves produce natural fullbacks and wingbacks (DL/DR/WBL/WBR)
+NewgenPositionBalance=1
+; Rewards clubs with upgraded Youth Facilities and Youth Academies (>= 75 rating) with higher youth intake PA ceilings
+YouthAcademyScaling=1
+
 [Contracts]
+; Forces fixed-term staff and manager contracts to expire on their end date instead of rolling over indefinitely
 ForceContractExpiryRelease=1
+; Applies hard contract expiry to the human manager as well (1 = yes, 0 = AI only)
 ApplyToHuman=1
 
-[Logging]
+[BugFixes]
+; Prevents newly generated regen staff from spawning with 0 in coaching and judging attributes
+RegenStaffAttributes=1
+; Prevents non-interfering players far from the ball from triggering false offside disallowed goals (1 = on, 0 = off)
+FixPassiveOffside=1
+
+[Diagnostics]
+; Logs per-match AI trigger counts and newgen/regen telemetry to fm07_match_ai.log (1 = on, 0 = off)
 DebugLogging=0
 ```
 
 ---
 
-## Features
+## Building from Source
 
-### 1. Save Compression & Bloat Reduction (`save_helper.cpp`)
+* **Target Architecture**: Win32 (`x86` 32-bit)
+* **Toolchain**: MSVC (Visual Studio 2019/2022)
+* **Dependencies** (via `vcpkg` `x86-windows-static`):
+  * `minhook`
+  * `zstd`
 
-- **Zstandard Stream Compression:** Replaces legacy `zlib` save-stream compression (`0x00E1B030` / `0x00E1B240`) with Zstandard (`level 3`) for sub-archives `>= 64 KB`, while keeping automatic `zlib` fallback for existing vanilla `.fm` saves.
-- **Match Replay (`.msa`) Pruning:** Hooks `FUN_00de4fb0` (`0x00DE4FB0`, return site `0x0046FF67`) during save stage `0x25` (`'%'`) to skip packing cached `pks_*.msa` 2D match replay archives into the `.fm` container, cutting save file sizes by ~35–40% (~45 MB on multi-season saves) without affecting fixture results or player histories.
+---
 
-### 2. 2D Match-Engine AI Enhancements (`[MatchAI]`)
-* **`SmartSubstitutions`**: Reduces the AI substitution cooldown (`team + 0xA08`) when an on-pitch outfielder (`+0xAD4 == 1`) drops below `60%` condition after the 55th minute or `50%` after halftime, preventing late-game exhaustion collapses.
-* **`FreezeAITactics`**: Hooks `0x00A71F70`, `0x00A6B3C0`, and `0x00A83FB0` to capture each AI club's pre-kickoff tactical sliders (`+0x986..+0x98C`) before the match engine modifies them, clamping both primary and shadow sliders (`+0xEB4..+0xEBB`) to those baseline values throughout the match to prevent AI rubberbanding.
-* **`SquarePassPriority`**: Rewards square cutbacks (`+420 + (Teamwork + Decisions) * 10`) when an attacker reaches the byline/wide box (`distToGoalLine < 180`, `lateralOffset > 125`) and a teammate is open centrally (`targetLateralOffset < 140`).
-* **`BetterCrossTargeting`**: Intercepts open-play crosses (`actionId == 0x69`) and redirects the target to an on-pitch teammate in the box (`tDistY < 180`, `tLatX < 155`) with a significantly higher aerial profile (`Heading*2 + Jumping*2 + Strength + OffTheBall`).
-* **`LongShotDiscipline`**: Encourages poor-to-average long shooters (`LongShots < 58` on the `0..100` match scale, `~12/20`, with slider `< 15`) in the `200..380` unit (`18m..35m`) zone to lay off progressive passes into space rather than taking low-percentage shots.
-* **`ThroughBallVision`**: Boosts open-play through-balls (`actionId == 0x68`) by `+110 + (VisionSum - 40) * 10` for creative playmakers (`Creativity + Passing + Decisions >= 40`) splitting the defense (`targetDistToGoalLine + 35 < distToGoalLine`).
+## Reverse Engineering Maps
 
-### 3. Regen Staff Attribute Seeding (`[Regen]`)
-* **`RegenStaffAttributes`**: Hooks `NON_PLAYER` construction (`0x00823990`) to seed non-zero baseline coaching and judging attributes (`0x1C..0x23`) on newly generated staff members instead of leaving them uninitialized.
-
-### 4. CA & PA UI Display (`[UI]`)
-* **`ShowCAAndPAInProfile`**: Displays Current Ability (`CA`) in place of Height across Squad Views, Search/Shortlist tables (`0x009D4BB0`), and Player Profiles (`0x00546760`), and strips the `" cm"` (`0x012BDBBC`) and `" kg"` (`0x012C3FE4`) unit strings so `CA` and `PA` appear as clean integers.
-
-### 5. Per-Match Telemetry (`[Logging]`)
-* **`DebugLogging`**: When set to `1`, writes one deduplicated summary line per completed full-detail match to `fm07_match_ai.log`. Keep at `0` during normal play for zero disk I/O overhead.
-
-### 6. Hard Contract Expiry (`contract_helper.cpp`)
-
-- **ForceContractExpiryRelease**: Intercepts `CONTRACT_MANAGER::ProcessPersonContract` (`0x00755FB0`) during the daily `12:00` (`0x4B0`) date tick so fixed-term staff and manager contracts (`PLAYER == nullptr`) end on their expiry date instead of rolling over forever. Expired deals (`ExpiryDate <= CurrentDate`, excluding `1900` / `0x076C` rolling deals) call `ReleaseExpiredContract` (`0x0074E320`), freeing the staff member, creating a club vacancy, and sending standard expiry news.
-- **ApplyToHuman**: When set to `1`, applies hard contract expiry to the human manager (`PERSON::IsHuman` at vtable `+0x60`), transitioning your profile cleanly to Unemployed if all renewal offers are rejected. Set to `0` to enforce hard expiry on AI staff and managers only.
-
-### 7. Training Happiness & Morale Protection ( `training_helper.cpp` )
-
-- **DisableNegativeTrainingEffects**: Hooks `TRAINING_MANAGER::evaluate_training_happiness` (`0x0086BC80`, `__stdcall`) to prevent negative training happiness scores (`< 0` in `AL`) and suppress negative training concern enums (`0x01`–`0x28`, such as *"Unhappy with the level of training he is getting"* or *"Unhappy with the high training workload"*). Positive statuses (`0x00` happy with schedule, `0x04` dedicated goalkeeping coach, `0x0D` dedicated fitness coach) are preserved, while stored player happiness entries (`type == 0x47`, retrieved via `PERSON::GetHappinessEntry` at `0x00B7F520`) are clamped to neutral (`0`) so `TRAINING_MANAGER::update_player` (`0x0086D2B0`) applies zero progression penalties.
+Detailed Ghidra function addresses, calling conventions, and internal struct offsets for `fm.exe` (`0x00400000`) are documented in [`maps/INDEX.md`](maps/INDEX.md).
