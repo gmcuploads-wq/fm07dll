@@ -9,6 +9,42 @@ namespace {
     constexpr uintptr_t ADDR_CALC_JOB_SUITABILITY = 0x009BD970;
     constexpr uintptr_t ADDR_GET_EFFECTIVE_REP    = 0x00B65990;
     constexpr uintptr_t ADDR_IS_MANAGER_ROLE      = 0x00B635B0;
+    constexpr uintptr_t ADDR_ADD_CURRENT_REP = 0x00984F70;
+
+    using AddCurrentReputation_t = void(__thiscall*)(void* nonPlayerPtr, int16_t delta);
+    AddCurrentReputation_t orig_AddCurrentReputation = nullptr;
+
+    void __fastcall Hook_AddCurrentReputation(void* nonPlayerPtr, void* /*edx*/, int16_t delta) {
+        if (!nonPlayerPtr) {
+            return;
+        }
+
+        int16_t* worldRepPtr   = reinterpret_cast<int16_t*>(static_cast<char*>(nonPlayerPtr) + 0x08);
+        int16_t* currentRepPtr = reinterpret_cast<int16_t*>(static_cast<char*>(nonPlayerPtr) + 0x0A);
+        int16_t* homeRepPtr    = reinterpret_cast<int16_t*>(static_cast<char*>(nonPlayerPtr) + 0x0C);
+
+        int beforeCurrent = *currentRepPtr;
+        orig_AddCurrentReputation(nonPlayerPtr, delta);
+
+        if (!g_Config.UnifiedManagerHiring) {
+            return;
+        }
+
+        // Lift the artificial 7999 first-year human cap when a positive gain pushed CurrentRep higher
+        if (delta > 0) {
+            int expected = (std::min)(10000, beforeCurrent + static_cast<int>(delta));
+            if (*currentRepPtr == 7999 && expected > 7999) {
+                *currentRepPtr = static_cast<int16_t>(expected);
+            }
+
+            // Keep WorldReputation progressing realistically alongside domestic/current success
+            int peakLocal = (std::max)(static_cast<int>(*currentRepPtr), static_cast<int>(*homeRepPtr));
+            int minWorld  = (peakLocal * 75) / 100;
+            if (*worldRepPtr < minWorld) {
+                *worldRepPtr = static_cast<int16_t>((std::min)(10000, minWorld));
+            }
+        }
+    }
 
     using CalculateJobSuitabilityScore_t = int(__thiscall*)(void* thisPtr, void* targetClub, uint32_t roleFlags, void* targetNation);
     CalculateJobSuitabilityScore_t orig_CalculateJobSuitabilityScore = nullptr;
