@@ -3,10 +3,14 @@
 #include "MinHook.h"
 #include <windows.h>
 #include <cstdint>
+#include <cstdio>
+#include <cstdarg>
 #include <cstring>
 
 namespace {
 
+constexpr uintptr_t ADDR_G_DATABASE             = 0x0183FE98;
+constexpr uintptr_t ADDR_DB_INITIALIZED         = 0x0183FFEC;
 constexpr uintptr_t ADDR_ACTUAL_PLAYER_GET_PROP = 0x009D4BB0; // Squad View & tables (__thiscall, RET 8)
 constexpr uintptr_t ADDR_PROFILE_DESERIALIZE    = 0x00546760; // Profile packet reader (__thiscall, RET 4)
 constexpr uintptr_t ADDR_VARIANT_SET_INT16      = 0x00DF43B0; // __thiscall, 1 stack arg (RET 4)
@@ -35,6 +39,21 @@ const VariantDtor_t     VariantDtor     = reinterpret_cast<VariantDtor_t>(ADDR_V
 
 bool s_PatchedHeightStr = false;
 bool s_PatchedWeightStr = false;
+int  s_DebugLogCount    = 0;
+
+void LogUIDebug(const char* fmt, ...) {
+    if (s_DebugLogCount >= 25) return;
+    FILE* f = nullptr;
+    if (fopen_s(&f, "fm07_ui_debug.log", "a") == 0 && f) {
+        va_list args;
+        va_start(args, fmt);
+        std::vfprintf(f, fmt, args);
+        va_end(args);
+        std::fprintf(f, "\n");
+        std::fclose(f);
+        ++s_DebugLogCount;
+    }
+}
 
 bool IsReadablePtr(const void* ptr, size_t size) {
     uintptr_t addr = reinterpret_cast<uintptr_t>(ptr);
@@ -140,21 +159,26 @@ int16_t FindCAFromPersonPtr(uintptr_t personPtr, int16_t expectedHeight, int16_t
         return 0;
     }
 
-    // 1. Check direct pointer fields on PERSON (+0x04..+0xB0)
+    // 1. Direct ACTUAL_PLAYER pointer itself
+    int16_t ca = 0, pa = 0, height = 0;
+    if (TryReadActualPlayerCA(personPtr, &ca, &pa, &height) &&
+        pa == expectedPA && height == expectedHeight) {
+        return ca;
+    }
+
+    // 2. Direct pointer fields on PERSON (+0x04..+0xB0)
     for (int off = 0x04; off <= 0xB0; off += 4) {
         if (!IsReadablePtr(reinterpret_cast<const void*>(personPtr + off), 4)) break;
         uintptr_t subPtr = *reinterpret_cast<uintptr_t*>(personPtr + off);
-        int16_t ca = 0, pa = 0, height = 0;
         if (TryReadActualPlayerCA(subPtr, &ca, &pa, &height) &&
             pa == expectedPA && height == expectedHeight) {
             return ca;
         }
     }
 
-    // 2. Check inline embedded ACTUAL_PLAYER subobject (+0x40..+0x160)
+    // 3. Inline embedded ACTUAL_PLAYER subobject (+0x40..+0x160)
     for (int off = 0x40; off <= 0x160; off += 4) {
         uintptr_t candInline = personPtr + off;
-        int16_t ca = 0, pa = 0, height = 0;
         if (TryReadActualPlayerCA(candInline, &ca, &pa, &height) &&
             pa == expectedPA && height == expectedHeight) {
             return ca;
@@ -190,17 +214,27 @@ void __fastcall Hooked_DeserializeProfile(void* panel, void* /*edx*/, int msg) {
     uint8_t isPlayer = *reinterpret_cast<uint8_t*>(p + 0x1364);
     if (isPlayer == 0) return;
 
-    uintptr_t personPtr = *reinterpret_cast<uintptr_t*>(p + 0x1294);
-    int16_t*  heightPtr = reinterpret_cast<int16_t*>(p + 0x1436);
-    int16_t   height    = *heightPtr;
-    int16_t   pa        = *reinterpret_cast<int16_t*>(p + 0x1438);
+    int16_t* heightPtr = reinterpret_cast<int16_t*>(p + 0x1436);
+    int16_t  height    = *heightPtr;
+    int16_t  pa        = *reinterpret_cast<int16_t*>(p + 0x1438);
 
-    if (height >= 120 && height <= 230 && pa != 0 && pa >= -10 && pa <= 200) {
-        int16_t ca = FindCAFromPersonPtr(personPtr, height, pa);
+    if (height < 120 || height > 230 || pa == 0 || pa < -10 || pa > 200) {
+        return;
+    }
+
+    // Scan panel fields (+0x0000..+0x1450) for any pointer that leads to this player's ACTUAL_PLAYER
+    for (int off = 0x0000; off <= 0x1450; off += 4) {
+        if (!IsReadablePtr(reinterpret_cast<const void*>(p + off), 4)) continue;
+        uintptr_t candPtr = *reinterpret_cast<uintptr_t*>(p + off);
+        int16_t ca = FindCAFromPersonPtr(candPtr, height, pa);
         if (ca > 0 && ca <= 200) {
+            LogUIDebug("MATCH at panel+0x%04X -> ptr=0x%08X ca=%d (h=%d pa=%d)", off, candPtr, ca, height, pa);
             *heightPtr = ca;
+            return;
         }
     }
+
+    LogUIDebug("NO MATCH on panel (h=%d pa=%d)", height, pa);
 }
 
 } // namespace
