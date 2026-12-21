@@ -18,12 +18,21 @@ Reverse-engineered the FM 2007 manager reputation, job vacancy, and candidate su
 ### Reputation & Suitability Scoring
 - `0x00986130` : `int __thiscall PERSON::EvaluateJobInterest(void* this, void* targetClub, uint32_t roleFlags, ...)`
   - Evaluates AI candidate willingness to apply (`> 6999` threshold); immediately returns `5000` for human managers (`IsHuman() != 0`) since human applications are user-initiated.
-- `0x009BD970` : `int __thiscall PERSON::CalculateJobSuitabilityScore(void* this, void* targetClub, uint32_t roleFlags, void* targetNation)` **[HOOKED]**
+- `0x009BD970` : `int __fastcall PERSON::CalculateJobSuitabilityScore(void* this, void* targetClub, uint32_t roleFlags, void* targetNation)`
   - Computes candidate ranking score (`-10000..10000`) used to sort job applicants and determine board acceptance.
-  - **Vanilla Bug:** AI managers (`IsHuman() == 0`) start with `max(ACTUAL_NON_PLAYER::CA * 50, EffectiveReputation)`, whereas human managers (`IsHuman() == 1`) have `CA = 0` and `(personality_sum - 60) / 2 = 0` (all human personality attributes default to `10` in `0x008A1520`). When unemployed (`GetClub() == nullptr`), human managers lose their club reputation anchor and suffer a quadratic penalty whenever `EffectiveReputation < CLUB::reputation`.
-  - **Hook (`manager_reputation.cpp`, `g_Config.UnifiedManagerHiring`):** Evaluates all managerial roles (`0x00B635B0(roleFlags) != 0`) identically without branching on `IsHuman()`, blending contextual reputation (`0x00B65990`, 65%) with peak reputation (`max(HomeRep, CurrentRep, WorldRep)`, 35%) plus `PERSON_RECORD` career title bonuses (`+0x124` domestic, `+0x125` continental).
+  - **Calling Convention Warning:** Compiled with MSVC LTCG custom register passing (`EBP`/`ESI`/`EDI`); **do not hook directly with standard `__fastcall`**.
+  - **Vanilla Behavior:** AI managers (`IsHuman() == 0`) start with `max(ACTUAL_NON_PLAYER::CA * 50, EffectiveReputation)`, whereas human managers (`IsHuman() == 1`) have `CA = 0` and `(personality_sum - 60) / 2 = 0` (all human personality attributes default to `10` in `0x008A1520`). When unemployed (`GetClub() == nullptr`), human managers lose their club reputation anchor and rely strictly on `HomeRep`, `CurrentRep`, and `WorldRep` (`0x00B65990`).
+- `0x00984C80` : `void __thiscall NON_PLAYER::SetCurrentReputation(void* this, int16_t value)`
+  - Sets `NON_PLAYER::CurrentReputation` (`+0x0A`), applies club-reputation ceiling and `PERSON_RECORD + 0x120 == 100` (`'d'`) milestone rules, and hard-clamps human managers (`IsHuman() != 0`) to `7999` during the first `365` days (`0x16D`) after `GAME_START_DATE` (`0x0183FFE0`).
+- `0x00984F70` : `void __thiscall NON_PLAYER::AddCurrentReputation(void* this, int16_t delta)` **[HOOKED]**
+  - Standard `__thiscall` (`ECX = nonPlayerPtr`, `[ESP+4] = int16_t delta`). Applies match/competition reputation deltas to `NON_PLAYER::CurrentReputation` (`+0x0A`) with the same `7999` first-year human cap.
+  - **Hook (`manager_reputation.cpp`, `g_Config.UnifiedManagerHiring`):**
+    1. Lifts the artificial `7999` first-year human cap when a positive gain pushes `CurrentRep` higher.
+    2. Applies a career-trophy floor (`4500 + domesticTitles * 450 + continentalTitles * 800`, capped at `9500`) from `PERSON_RECORD` (`+0x124` / `+0x125`) to `CurrentRep` (`+0x0A`) and `HomeRep` (`+0x0C`) so human managers retain their earned standing after leaving a club.
+    3. Keeps `WorldReputation` (`+0x08`) at least `80%` of `max(CurrentRep, HomeRep)` for all managers so international reputation scales realistically with domestic and continental success.
 - `0x00B65990` : `int __thiscall PERSON::GetEffectiveReputation(void* personBase, void* targetNationOrClub, char param_3)`
   - Returns domestic (`HomeRep`), continental (`CurrentRep`), foreign (`WorldRep`), or averaged reputation depending on relation (`0x00B63CD0`) between the person and target nation/club.
+  - **Calling Convention Warning:** Invokes `0x00B63CD0` with custom register expectations (`ESI`); invoke only via `PERSON` virtual-base vtable `+0x58`.
 - `0x00B635B0` : `char __cdecl IsManagerRole(uint32_t roleFlags)`
   - Returns non-zero when `roleFlags` represents a managerial post.
 
@@ -59,9 +68,3 @@ Reverse-engineered the FM 2007 manager reputation, job vacancy, and candidate su
 
 ### `CLUB`
 - `+0x6C` (`int16_t`) : Club Reputation (`1..10000`, read in `0x009BD970`)
-- - `0x00984C80` : `void __thiscall NON_PLAYER::SetCurrentReputation(void* this, int16_t value)`
-  - Sets `NON_PLAYER::CurrentReputation` (`+0x0A`), applies club-reputation ceiling and `PERSON_RECORD + 0x120 == 100` (`'d'`) milestone rules, and hard-clamps human managers (`IsHuman() != 0`) to `7999` during the first `365` days (`0x16D`) after `GAME_START_DATE` (`0x0183FFE0`).
-- `0x00984F70` : `void __thiscall NON_PLAYER::AddCurrentReputation(void* this, int16_t delta)` **[HOOKED]**
-  - Applies match/competition reputation deltas to `NON_PLAYER::CurrentReputation` (`+0x0A`) with the same `7999` first-year human cap.
-  - **Hook (`manager_reputation.cpp`, `g_Config.UnifiedManagerHiring`):** Removes the `7999` first-year human cap on positive gains and keeps `WorldReputation` (`+0x08`) within `75%` of `max(CurrentRep, HomeRep)` so international reputation scales naturally with domestic/continental success.
-
