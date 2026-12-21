@@ -34,6 +34,8 @@
 | `0x00727110` | `FUN_00727110` | `__thiscall` | `INBOX::get_news_item(int index)` | Called by `media_helper.cpp` |
 | `0x0074E320` | `FUN_0074e320` | `__thiscall` | `CONTRACT_MANAGER::ReleaseExpiredContract` | Called by `contract_helper.cpp` |
 | `0x00755FB0` | `FUN_00755fb0` | `__thiscall` | `CONTRACT_MANAGER::ProcessPersonContract` | `contract_helper.cpp` |
+| `0x00B4DE50` | `FUN_00b4de50` | `__thiscall` (1 arg) | `CLUB::GetManager(bool recursiveFallback)` (null-`this` guard) | `contract_helper.cpp` |
+| `0x0061AA70` | `FUN_0061aa70` | `__thiscall` (9 args) | News / Media UI dialog constructor (`CLUB*`, `PERSON*`) | Reference |
 | `0x0076AD70` | `FUN_0076ad70` | `__thiscall` | `FINANCE_MANAGER::ProcessScheduledPayment` | `dllmain.cpp` |
 | `0x0076B520` | `FUN_0076b520` | `__thiscall` | `FINANCE_MANAGER::receive_message` (June 25 rollover) | `dllmain.cpp` |
 | `0x007F4FD0` | `FUN_007f4fd0` | `__thiscall` | `INBOX::save_news_items` (stage `0x05`, capped at 75 items/inbox) | Reference |
