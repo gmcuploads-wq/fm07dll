@@ -40,33 +40,48 @@ struct ScopedLock {
 };
 
 // ----------------------------------------------------------------------------
-// Fast Human-vs-AI Match Filter (Skips 100% of background AI-vs-AI matches)
-// Verified from 0x00A83FB0 & 0x00AB60D0:
-//   MATCH_TEAM + 0x6C  = Opponent MATCH_TEAM*
+// Fast Human-vs-AI Match Filter (Verified from FUN_00a12630 & FUN_00a62450)
+//   MATCH + 0x5F22C = Home MATCH_TEAM*
+//   MATCH + 0x5F230 = Away MATCH_TEAM*
 //   MATCH_TEAM + 0x970 = Control flags (& 3 != 0 means human/assisted)
 // ----------------------------------------------------------------------------
 static uintptr_t s_CachedMatchPtr     = 0;
 static bool      s_CachedIsHumanMatch = false;
 
-static inline bool IsHumanInvolvedMatch(uintptr_t matchPtr, uintptr_t knownTeamPtr) {
+static inline bool IsValidMatchTeam(uintptr_t matchPtr, uintptr_t teamPtr) {
+    if (!IsValidPtr(matchPtr, 0x5F238) || !IsValidPtr(teamPtr, 0x974)) {
+        return false;
+    }
+    uintptr_t homeTeam = *reinterpret_cast<uintptr_t*>(matchPtr + 0x5F22C);
+    uintptr_t awayTeam = *reinterpret_cast<uintptr_t*>(matchPtr + 0x5F230);
+    return (teamPtr == homeTeam || teamPtr == awayTeam);
+}
+
+static inline bool IsHumanInvolvedMatch(uintptr_t matchPtr, uintptr_t knownTeamPtr = 0) {
     if (matchPtr == 0) return false;
     if (matchPtr == s_CachedMatchPtr) {
         return s_CachedIsHumanMatch;
     }
 
-    if (!IsValidPtr(matchPtr, 0x20) || !IsValidPtr(knownTeamPtr, 0x974)) {
+    if (!IsValidPtr(matchPtr, 0x5F238)) {
         return false;
     }
 
+    uintptr_t homeTeam = *reinterpret_cast<uintptr_t*>(matchPtr + 0x5F22C);
+    uintptr_t awayTeam = *reinterpret_cast<uintptr_t*>(matchPtr + 0x5F230);
+
     bool humanFound = false;
-    if (((*reinterpret_cast<uint8_t*>(knownTeamPtr + 0x970)) & 3) != 0) {
+    if (IsValidPtr(homeTeam, 0x974) &&
+        ((*reinterpret_cast<uint8_t*>(homeTeam + 0x970)) & 3) != 0) {
         humanFound = true;
-    } else {
-        uintptr_t oppTeam = *reinterpret_cast<uintptr_t*>(knownTeamPtr + 0x6C);
-        if (IsValidPtr(oppTeam, 0x974) &&
-            ((*reinterpret_cast<uint8_t*>(oppTeam + 0x970)) & 3) != 0) {
-            humanFound = true;
-        }
+    } else if (IsValidPtr(awayTeam, 0x974) &&
+               ((*reinterpret_cast<uint8_t*>(awayTeam + 0x970)) & 3) != 0) {
+        humanFound = true;
+    } else if (knownTeamPtr != 0 &&
+               (knownTeamPtr == homeTeam || knownTeamPtr == awayTeam) &&
+               IsValidPtr(knownTeamPtr, 0x974) &&
+               ((*reinterpret_cast<uint8_t*>(knownTeamPtr + 0x970)) & 3) != 0) {
+        humanFound = true;
     }
 
     s_CachedMatchPtr     = matchPtr;
@@ -744,14 +759,25 @@ static void* __fastcall Hooked_CheckOffside(
     uintptr_t teamPtr = reinterpret_cast<uintptr_t>(team);
     uintptr_t offPtr  = reinterpret_cast<uintptr_t>(offsidePlayer);
 
-    if (!IsValidPtr(ballPtr, 0x68) || !IsValidPtr(teamPtr, 0x974) || !IsValidPtr(offPtr, 0x88)) {
+    if (!IsValidPtr(ballPtr, 0x68) || !IsValidPtr(offPtr, 0x88)) {
         return offsidePlayer;
     }
 
     uintptr_t matchPtr = *reinterpret_cast<uintptr_t*>(ballPtr + 0x64);
+    if (!IsValidPtr(matchPtr, 0x5F238)) {
+        return offsidePlayer;
+    }
+
+    // Ensure 'ball' is the actual match ball and 'team' is one of the two MATCH_TEAM* instances
+    if (ballPtr != *reinterpret_cast<uintptr_t*>(matchPtr + 0x5F21C) ||
+        !IsValidMatchTeam(matchPtr, teamPtr)) {
+        return offsidePlayer;
+    }
+
     if (!IsHumanInvolvedMatch(matchPtr, teamPtr)) {
         return offsidePlayer;
     }
+
 
     int ox = *reinterpret_cast<int*>(offPtr + 0x44);
     int oy = *reinterpret_cast<int*>(offPtr + 0x48);
