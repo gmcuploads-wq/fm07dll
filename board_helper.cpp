@@ -1,9 +1,13 @@
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
 #include "board_helper.h"
+#include "config.h"
 #include "MinHook.h"
 #include <windows.h>
 #include <cstdio>
 #include <cstdint>
 #include <cstdarg>
+#include <string>
 
 namespace {
 
@@ -25,34 +29,52 @@ enum LeagueExpectation : uint8_t {
     EXP_CONTINENTAL_2        = 11
 };
 
-typedef uint8_t(__thiscall* CalcSeasonExpectations_t)(void* pClubConfidence);
+using CalcSeasonExpectations_t = uint8_t(__thiscall*)(void* pClubConfidence);
 CalcSeasonExpectations_t fpCalcSeasonExpectations = nullptr;
 
 bool IsReadableMemory(uintptr_t addr, size_t size) {
-    if (addr < 0x00010000) return false;
-    MEMORY_BASIC_INFORMATION mbi{};
-    if (VirtualQuery(reinterpret_cast<LPCVOID>(addr), &mbi, sizeof(mbi)) == 0) return false;
-    if (mbi.State != MEM_COMMIT) return false;
-    DWORD prot = mbi.Protect & ~(PAGE_GUARD | PAGE_NOCACHE);
-    bool readable = (prot == PAGE_READONLY || prot == PAGE_READWRITE ||
-                     prot == PAGE_WRITECOPY || prot == PAGE_EXECUTE_READ ||
-                     prot == PAGE_EXECUTE_READWRITE || prot == PAGE_EXECUTE_WRITECOPY);
-    if (!readable) return false;
-    uintptr_t end = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
-    return (addr + size) <= end;
+    if (addr < 0x00010000 || addr > 0x7FFEFFFF || size == 0 || addr > UINTPTR_MAX - size) {
+        return false;
+    }
+
+    uintptr_t cur = addr;
+    uintptr_t end = addr + size;
+    while (cur < end) {
+        MEMORY_BASIC_INFORMATION mbi{};
+        if (VirtualQuery(reinterpret_cast<LPCVOID>(cur), &mbi, sizeof(mbi)) == 0) return false;
+        if (mbi.State != MEM_COMMIT) return false;
+        DWORD prot = mbi.Protect & 0xFF;
+        bool readable = (prot == PAGE_READONLY || prot == PAGE_READWRITE ||
+                         prot == PAGE_WRITECOPY || prot == PAGE_EXECUTE_READ ||
+                         prot == PAGE_EXECUTE_READWRITE || prot == PAGE_EXECUTE_WRITECOPY);
+        if (!readable) return false;
+        uintptr_t regionEnd = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+        if (regionEnd <= cur) return false;
+        cur = regionEnd;
+    }
+    return true;
 }
 
 bool IsWritableMemory(uintptr_t addr, size_t size) {
-    if (addr < 0x00010000) return false;
-    MEMORY_BASIC_INFORMATION mbi{};
-    if (VirtualQuery(reinterpret_cast<LPCVOID>(addr), &mbi, sizeof(mbi)) == 0) return false;
-    if (mbi.State != MEM_COMMIT) return false;
-    DWORD prot = mbi.Protect & ~(PAGE_GUARD | PAGE_NOCACHE);
-    bool writable = (prot == PAGE_READWRITE || prot == PAGE_WRITECOPY ||
-                     prot == PAGE_EXECUTE_READWRITE || prot == PAGE_EXECUTE_WRITECOPY);
-    if (!writable) return false;
-    uintptr_t end = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
-    return (addr + size) <= end;
+    if (addr < 0x00010000 || addr > 0x7FFEFFFF || size == 0 || addr > UINTPTR_MAX - size) {
+        return false;
+    }
+
+    uintptr_t cur = addr;
+    uintptr_t end = addr + size;
+    while (cur < end) {
+        MEMORY_BASIC_INFORMATION mbi{};
+        if (VirtualQuery(reinterpret_cast<LPCVOID>(cur), &mbi, sizeof(mbi)) == 0) return false;
+        if (mbi.State != MEM_COMMIT) return false;
+        DWORD prot = mbi.Protect & 0xFF;
+        bool writable = (prot == PAGE_READWRITE || prot == PAGE_WRITECOPY ||
+                         prot == PAGE_EXECUTE_READWRITE || prot == PAGE_EXECUTE_WRITECOPY);
+        if (!writable) return false;
+        uintptr_t regionEnd = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+        if (regionEnd <= cur) return false;
+        cur = regionEnd;
+    }
+    return true;
 }
 
 template <typename T>
@@ -69,9 +91,23 @@ bool SafeWrite(uintptr_t addr, T val) {
     return true;
 }
 
+std::string GetBoardLogPath() {
+    char exePath[MAX_PATH] = { 0 };
+    GetModuleFileNameA(nullptr, exePath, MAX_PATH);
+    std::string dir(exePath);
+    size_t pos = dir.find_last_of("\\/");
+    if (pos != std::string::npos) {
+        dir = dir.substr(0, pos + 1);
+    }
+    return dir + "fm07_board.log";
+}
+
 void LogLine(const char* mode, const char* fmt, ...) {
+    if (!g_Config.DebugLogging) return;
+
+    static std::string logPath = GetBoardLogPath();
     FILE* f = nullptr;
-    if (fopen_s(&f, "fm07_board.log", mode) == 0 && f) {
+    if (fopen_s(&f, logPath.c_str(), mode) == 0 && f) {
         va_list args;
         va_start(args, fmt);
         vfprintf(f, fmt, args);
@@ -81,9 +117,37 @@ void LogLine(const char* mode, const char* fmt, ...) {
     }
 }
 
+// Resolves COMP reputation & division_level whether divAddr is a playable outer division (+0xA0)
+// or a base COMP object (+0x00).
+bool ResolveDivisionInfo(uintptr_t divAddr, int16_t& outRep, int8_t& outLevel) {
+    if (!divAddr) return false;
+
+    // 1. Playable division: COMP is embedded at +0xA0 (rep at +0x10C, level at +0x110)
+    int16_t repA0 = 0;
+    int8_t  lvlA0 = 0;
+    if (SafeRead(divAddr + 0xA0 + 0x6C, repA0) && repA0 >= 1 && repA0 <= 10000 &&
+        SafeRead(divAddr + 0xA0 + 0x70, lvlA0) && lvlA0 >= 0 && lvlA0 <= 20) {
+        outRep   = repA0;
+        outLevel = lvlA0;
+        return true;
+    }
+
+    // 2. Fallback: base COMP object (rep at +0x6C, level at +0x70)
+    int16_t repDirect = 0;
+    int8_t  lvlDirect = 0;
+    if (SafeRead(divAddr + 0x6C, repDirect) && repDirect >= 1 && repDirect <= 10000) {
+        SafeRead(divAddr + 0x70, lvlDirect);
+        outRep   = repDirect;
+        outLevel = lvlDirect;
+        return true;
+    }
+
+    return false;
+}
+
 uint8_t __fastcall Hook_CalcSeasonExpectations(void* pClubConfidence, void* /*edx*/) {
     uint8_t ok = fpCalcSeasonExpectations(pClubConfidence);
-    if (!ok || !pClubConfidence) return ok;
+    if (!ok || !pClubConfidence || !g_Config.PromotedBoardFix) return ok;
 
     uintptr_t confAddr = reinterpret_cast<uintptr_t>(pClubConfidence);
     uintptr_t teamAddr = 0;
@@ -96,20 +160,21 @@ uint8_t __fastcall Hook_CalcSeasonExpectations(void* pClubConfidence, void* /*ed
     SafeRead(confAddr + 0x59, predPos59);
 
     uintptr_t currentDiv = 0;
-    uintptr_t lastDiv = 0;
-    int16_t teamRep = 0;
+    uintptr_t lastDiv    = 0;
+    int16_t   teamRep    = 0;
     SafeRead(teamAddr + 0x54, currentDiv);
     SafeRead(teamAddr + 0x5C, lastDiv);
     SafeRead(teamAddr + 0x6C, teamRep);
     if (!currentDiv) return ok;
 
-    // Check promotion status: division changed and new division reputation > previous division reputation
+    // Check promotion status using resolved COMP reputation and division tier level
     bool isPromoted = false;
-    if (lastDiv != 0 && lastDiv != currentDiv) {
-        int16_t curDivRep = 0, lastDivRep = 0;
-        SafeRead(currentDiv + 0x6C, curDivRep);
-        SafeRead(lastDiv + 0x6C, lastDivRep);
-        if (curDivRep > lastDivRep) {
+    int16_t curDivRep = 0, lastDivRep = 0;
+    int8_t  curDivLvl = 0, lastDivLvl = 0;
+    if (lastDiv != 0 && lastDiv != currentDiv &&
+        ResolveDivisionInfo(currentDiv, curDivRep, curDivLvl) &&
+        ResolveDivisionInfo(lastDiv, lastDivRep, lastDivLvl)) {
+        if (curDivRep > lastDivRep || (curDivLvl > 0 && lastDivLvl > 0 && curDivLvl < lastDivLvl)) {
             isPromoted = true;
         }
     }
@@ -163,10 +228,10 @@ uint8_t __fastcall Hook_CalcSeasonExpectations(void* pClubConfidence, void* /*ed
 } // namespace
 
 void InitBoardHelperHooks() {
+    if (!g_Config.PromotedBoardFix) return;
+
     LogLine("w", "=== BoardHelper initialized (hooking 0x00440000) ===\n");
-    if (MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_CALC_SEASON_EXPECTATIONS),
-                      reinterpret_cast<LPVOID>(&Hook_CalcSeasonExpectations),
-                      reinterpret_cast<LPVOID*>(&fpCalcSeasonExpectations)) == MH_OK) {
-        MH_EnableHook(reinterpret_cast<LPVOID>(ADDR_CALC_SEASON_EXPECTATIONS));
-    }
+    MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_CALC_SEASON_EXPECTATIONS),
+                  reinterpret_cast<LPVOID>(&Hook_CalcSeasonExpectations),
+                  reinterpret_cast<LPVOID*>(&fpCalcSeasonExpectations));
 }
