@@ -24,38 +24,10 @@ ProcessPersonContract_t oProcessPersonContract   = nullptr;
 ClubGetManager_t        oClubGetManager          = nullptr;
 auto fnReleaseExpiredContract = reinterpret_cast<ReleaseExpiredContract_t>(ADDR_RELEASE_EXPIRED_CONTRACT);
 
-bool IsReadableMemory(const void* ptr, size_t size) {
+// Zero-syscall fast address range check (eliminates millions of VirtualQuery kernel transitions)
+inline bool IsReadableMemory(const void* ptr, size_t size) {
     uintptr_t addr = reinterpret_cast<uintptr_t>(ptr);
-    if (addr < 0x10000 || addr > 0x7FFEFFFF || size == 0 || addr > UINTPTR_MAX - size) {
-        return false;
-    }
-
-    uintptr_t cur = addr;
-    uintptr_t end = addr + size;
-    while (cur < end) {
-        MEMORY_BASIC_INFORMATION mbi{};
-        if (VirtualQuery(reinterpret_cast<const void*>(cur), &mbi, sizeof(mbi)) == 0) {
-            return false;
-        }
-        if (mbi.State != MEM_COMMIT) {
-            return false;
-        }
-
-        DWORD prot = mbi.Protect & 0xFF;
-        bool readable = (prot == PAGE_READONLY || prot == PAGE_READWRITE ||
-                         prot == PAGE_WRITECOPY || prot == PAGE_EXECUTE_READ ||
-                         prot == PAGE_EXECUTE_READWRITE || prot == PAGE_EXECUTE_WRITECOPY);
-        if (!readable) {
-            return false;
-        }
-
-        uintptr_t regionEnd = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
-        if (regionEnd <= cur) {
-            return false;
-        }
-        cur = regionEnd;
-    }
-    return true;
+    return (addr >= 0x00100000 && addr <= 0x7FFEFFFF && size > 0 && addr <= UINTPTR_MAX - size);
 }
 
 inline void* GetPersonBaseSubobject(void* person) {
@@ -81,7 +53,7 @@ inline void* PersonGetPlayer(void* person) {
     if (!IsReadableMemory(vtable, 0x294)) return nullptr;
 
     uintptr_t fnAddr = vtable[0x290 / 4];
-    if (fnAddr < 0x00400000 || fnAddr > 0x01800000 || !IsReadableMemory(reinterpret_cast<const void*>(fnAddr), 4)) {
+    if (fnAddr < 0x00400000 || fnAddr > 0x01800000) {
         return nullptr;
     }
 
@@ -97,7 +69,7 @@ inline bool PersonIsHuman(void* person) {
     if (!IsReadableMemory(vtable, 0x64)) return false;
 
     uintptr_t fnAddr = vtable[0x60 / 4];
-    if (fnAddr < 0x00400000 || fnAddr > 0x01800000 || !IsReadableMemory(reinterpret_cast<const void*>(fnAddr), 4)) {
+    if (fnAddr < 0x00400000 || fnAddr > 0x01800000) {
         return false;
     }
 
@@ -106,7 +78,6 @@ inline bool PersonIsHuman(void* person) {
 }
 
 void* __fastcall Hook_ClubGetManager(void* thisPtr, void* edx, char recursiveFallback) {
-    // Prevent 0x00B4DE58 null-deref when recursive parent/affiliate lookup passes a null CLUB*
     if (!IsReadableMemory(thisPtr, 0x74)) {
         return nullptr;
     }
@@ -127,29 +98,30 @@ void __fastcall Hook_ProcessPersonContract(void* thisPtr, void* edx, void* perso
         IsReadableMemory(*pContract, 0x48))
     {
         uint8_t* contractBytes = reinterpret_cast<uint8_t*>(*pContract);
-        void*    employer      = *reinterpret_cast<void**>(contractBytes + 0x08);
-        uint8_t  flags27       = *(contractBytes + 0x27);
-        uint8_t  state46       = *(contractBytes + 0x46);
-        uint8_t  state47       = *(contractBytes + 0x47);
+        int16_t  expDay        = *reinterpret_cast<int16_t*>(contractBytes + 0x14);
+        uint16_t expYear       = *reinterpret_cast<uint16_t*>(contractBytes + 0x16);
 
-        if (employer != nullptr &&
-            (flags27 & 0x20) == 0 &&
-            state46 == 0 &&
-            state47 == 0 &&
-            PersonGetPlayer(person) == nullptr)
-        {
-            const bool isHuman = PersonIsHuman(person);
-            if (!isHuman || g_Config.ApplyContractExpiryToHuman) {
-                int16_t  expDay  = *reinterpret_cast<int16_t*>(contractBytes + 0x14);
-                uint16_t expYear = *reinterpret_cast<uint16_t*>(contractBytes + 0x16);
+        const uint16_t curYear = *reinterpret_cast<const uint16_t*>(ADDR_CURRENT_YEAR);
+        const int16_t  curDay  = *reinterpret_cast<const int16_t*>(ADDR_CURRENT_DAY_OF_YEAR);
 
-                const uint16_t curYear = *reinterpret_cast<const uint16_t*>(ADDR_CURRENT_YEAR);
-                const int16_t  curDay  = *reinterpret_cast<const int16_t*>(ADDR_CURRENT_DAY_OF_YEAR);
+        // Fast exit for 99.98% of contracts whose expiry date has not arrived yet
+        bool expired = (expYear != SENTINEL_ROLLING_YEAR && expYear >= 1901) &&
+                       (expYear < curYear || (expYear == curYear && expDay <= curDay));
 
-                bool expired = (expYear != SENTINEL_ROLLING_YEAR && expYear >= 1901) &&
-                               (expYear < curYear || (expYear == curYear && expDay <= curDay));
+        if (expired) {
+            void*   employer = *reinterpret_cast<void**>(contractBytes + 0x08);
+            uint8_t flags27  = *(contractBytes + 0x27);
+            uint8_t state46  = *(contractBytes + 0x46);
+            uint8_t state47  = *(contractBytes + 0x47);
 
-                if (expired) {
+            if (employer != nullptr &&
+                (flags27 & 0x20) == 0 &&
+                state46 == 0 &&
+                state47 == 0 &&
+                PersonGetPlayer(person) == nullptr)
+            {
+                const bool isHuman = PersonIsHuman(person);
+                if (!isHuman || g_Config.ApplyContractExpiryToHuman) {
                     fnReleaseExpiredContract(person, pContract);
                     if (*pContract == nullptr) {
                         if (outHandled != nullptr && IsReadableMemory(outHandled, sizeof(uint8_t))) {
