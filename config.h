@@ -39,7 +39,6 @@ struct FM07Config {
 
     // [BugFixes]
     bool RegenStaffAttributes           = true;
-    bool FixPassiveOffside              = true;
 
     // [Contracts]
     bool ForceContractExpiryRelease     = true;
