@@ -267,33 +267,91 @@ bool __fastcall Hooked_ActualPlayerGetProp(int* propObj, void* /*edx*/, uint32_t
 }
 
 // 2. Player Personal / Profile Screen (0x00546760)
+// Scans a live object pointer (and its direct sub-pointers) for an ACTUAL_PLAYER matching (height, pa)
+int16_t FindCAFromObjectPtr(uintptr_t objPtr, int16_t expectedHeight, int16_t expectedPA) {
+    if (!IsReadablePtr(reinterpret_cast<const void*>(objPtr), 0x40)) {
+        return 0;
+    }
+
+    // 1. Check inline offsets inside objPtr (+0x00..+0x160)
+    for (int off = 0x00; off <= 0x160; off += 4) {
+        uintptr_t candInline = objPtr + off;
+        int16_t ca = 0, pa = 0, height = 0;
+        if (TryReadActualPlayerCA(candInline, &ca, &pa, &height) &&
+            pa == expectedPA && height == expectedHeight) {
+            return ca;
+        }
+    }
+
+    // 2. Check 1-level pointer fields inside objPtr (+0x00..+0xB0)
+    for (int off = 0x00; off <= 0xB0; off += 4) {
+        if (!IsReadablePtr(reinterpret_cast<const void*>(objPtr + off), 4)) break;
+        uintptr_t subPtr = *reinterpret_cast<uintptr_t*>(objPtr + off);
+        int16_t ca = 0, pa = 0, height = 0;
+        if (TryReadActualPlayerCA(subPtr, &ca, &pa, &height) &&
+            pa == expectedPA && height == expectedHeight) {
+            return ca;
+        }
+    }
+
+    return 0;
+}
+
+// 2. Player Personal / Profile Screen (0x00546760)
 void __fastcall Hooked_DeserializeProfile(void* panel, void* /*edx*/, int msg) {
     Original_DeserializeProfile(panel, msg);
 
-    if (!IsReadablePtr(panel, 0x143A)) {
-        LogUIDebug("DeserializeProfile: panel 0x%p not readable up to 0x143A", panel);
-        return;
-    }
+    if (!IsReadablePtr(panel, 0x143A)) return;
 
     uintptr_t p = reinterpret_cast<uintptr_t>(panel);
     uint8_t isPlayer   = *reinterpret_cast<uint8_t*>(p + 0x1364);
-    int32_t personUid  = *reinterpret_cast<int32_t*>(p + 0x1294);
-    int16_t* heightPtr = reinterpret_cast<int16_t*>(p + 0x1436);
-    int16_t height     = *heightPtr;
-    int16_t pa         = *reinterpret_cast<int16_t*>(p + 0x1438);
-
-    LogUIDebug("DeserializeProfile: isPlayer=%u uid=%d h=%d pa=%d", isPlayer, personUid, height, pa);
-
     if (isPlayer == 0) return;
 
-    if (personUid > 0 && height >= 120 && height <= 230 && pa != 0 && pa >= -10 && pa <= 200) {
-        int16_t ca = LookupCAFromDatabaseByUID(personUid, height, pa);
-        LogUIDebug("DeserializeProfile: resolved ca=%d for uid=%d", ca, personUid);
-        if (ca > 0 && ca <= 200) {
-            *heightPtr = ca;
+    int16_t* heightPtr = reinterpret_cast<int16_t*>(p + 0x1436);
+    int16_t  height    = *heightPtr;
+    int16_t  pa        = *reinterpret_cast<int16_t*>(p + 0x1438);
+
+    if (height < 120 || height > 230 || pa == 0 || pa < -10 || pa > 200) {
+        return;
+    }
+
+    int16_t ca = 0;
+
+    // 1. Check if panel already deserialized CA right next to height (+0x1436) and pa (+0x1438)
+    int16_t candBefore = *reinterpret_cast<int16_t*>(p + 0x1434);
+    int16_t candAfter  = IsReadablePtr(reinterpret_cast<void*>(p + 0x143A), 2)
+                         ? *reinterpret_cast<int16_t*>(p + 0x143A) : 0;
+    if (candBefore > 0 && candBefore <= 200) {
+        ca = candBefore;
+    } else if (candAfter > 0 && candAfter <= 200) {
+        ca = candAfter;
+    }
+
+    // 2. Scan pointers stored on the panel (such as +0x1294) for the player's ACTUAL_PLAYER subobject
+    if (ca <= 0) {
+        for (int off = 0x1280; off <= 0x1360; off += 4) {
+            uintptr_t ptrVal = *reinterpret_cast<uintptr_t*>(p + off);
+            ca = FindCAFromObjectPtr(ptrVal, height, pa);
+            if (ca > 0 && ca <= 200) {
+                break;
+            }
         }
     }
+
+    // 3. Fallback: scan the global database matching (height, pa) + check if +0x1294 is actually a UID
+    if (ca <= 0) {
+        int32_t maybeUid = *reinterpret_cast<int32_t*>(p + 0x1294);
+        ca = LookupCAFromDatabaseByUID(maybeUid, height, pa);
+    }
+
+    LogUIDebug("DeserializeProfile: resolved ca=%d (candBefore=%d candAfter=%d ptr1294=0x%08X h=%d pa=%d)",
+               ca, candBefore, candAfter, *reinterpret_cast<uint32_t*>(p + 0x1294), height, pa);
+
+    if (ca > 0 && ca <= 200) {
+        *heightPtr = ca;
+    }
 }
+
 
 } // namespace
 
