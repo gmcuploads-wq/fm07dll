@@ -64,6 +64,7 @@ static bool IsPositiveMediaChoice(const char* str) {
 
 typedef void* (__thiscall* tStringInsert)(void* pInnerStr, int index, const char* prefix, int count);
 static const tStringInsert fnStringInsert = reinterpret_cast<tStringInsert>(0x00DD3DE0);
+
 static int16_t g_LastScannedNewsCount = -1;
 
 static int __fastcall hkBuildLocalizedString(void* pThis, void* /*edx*/, const char* str, int arg3) {
@@ -107,7 +108,7 @@ static bool IsValidCompObject(uintptr_t compPtr) {
     uintptr_t fnPtr = *reinterpret_cast<uintptr_t*>(vtable + 0x10);
     return IsSafePtr(fnPtr, 4);
 }
-static int16_t g_LastScannedNewsCount = -1;
+
 static void ScanAndLockMustRespond(void* pHumanMgr) {
     __try {
         int16_t count = fnGetNewsCount(pHumanMgr);
