@@ -2,4 +2,5 @@
 
 namespace ManagerReputation {
     void InstallHooks();
+    void RemoveHooks();
 }
