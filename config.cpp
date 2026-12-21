@@ -65,6 +65,8 @@ static void WriteDefaultIniIfMissing(const std::string& iniPath) {
         "LongShotDiscipline=1\n"
         "; Rewards high-Creativity/Passing playmakers for attempting open-play through-balls\n"
         "ThroughBallVision=1\n"
+        "; Suppresses false offside flags on non-interfering attackers more than ~9.5m away from the ball or pass target\n"
+        "FixPassiveOffside=1\n"
         "\n"
         "[Newgens]\n"
         "; Rebalances newgen position generation so long-term saves produce natural fullbacks and wingbacks (DL/DR/WBL/WBR)\n"
@@ -116,6 +118,7 @@ void LoadFM07Config() {
     g_Config.SquarePassPriority             = GetPrivateProfileIntA("MatchAI",     "SquarePassPriority",             1, p) != 0;
     g_Config.LongShotDiscipline             = GetPrivateProfileIntA("MatchAI",     "LongShotDiscipline",             1, p) != 0;
     g_Config.ThroughBallVision              = GetPrivateProfileIntA("MatchAI",     "ThroughBallVision",              1, p) != 0;
+    g_Config.FixPassiveOffside              = GetPrivateProfileIntA("MatchAI",     "FixPassiveOffside",              1, p) != 0;
 
     g_Config.NewgenPositionBalance          = GetPrivateProfileIntA("Newgens",     "NewgenPositionBalance",          1, p) != 0;
     g_Config.YouthAcademyScaling            = GetPrivateProfileIntA("Newgens",     "YouthAcademyScaling",            1, p) != 0;
