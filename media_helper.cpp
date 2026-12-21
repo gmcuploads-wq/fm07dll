@@ -1,5 +1,6 @@
 #include "media_helper.h"
 #include "media_prefixes.h"
+#include "config.h"
 #include <Windows.h>
 #include "MinHook.h"
 #include <cstdint>
@@ -8,6 +9,37 @@
 
 typedef int(__thiscall* tBuildLocalizedString)(void* pThis, const char* str, int arg3);
 static tBuildLocalizedString oBuildLocalizedString = nullptr;
+
+static bool IsSafePtr(uintptr_t addr, size_t size) {
+    if (addr < 0x10000 || addr > 0x7FFEFFFF || size == 0 || addr > UINTPTR_MAX - size) {
+        return false;
+    }
+
+    uintptr_t cur = addr;
+    uintptr_t end = addr + size;
+    while (cur < end) {
+        MEMORY_BASIC_INFORMATION mbi{};
+        if (VirtualQuery(reinterpret_cast<LPCVOID>(cur), &mbi, sizeof(mbi)) == 0) {
+            return false;
+        }
+        if (mbi.State != MEM_COMMIT) {
+            return false;
+        }
+        DWORD prot = mbi.Protect & 0xFF;
+        bool readable = (prot == PAGE_READONLY || prot == PAGE_READWRITE ||
+                         prot == PAGE_WRITECOPY || prot == PAGE_EXECUTE_READ ||
+                         prot == PAGE_EXECUTE_READWRITE || prot == PAGE_EXECUTE_WRITECOPY);
+        if (!readable) {
+            return false;
+        }
+        uintptr_t regionEnd = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+        if (regionEnd <= cur) {
+            return false;
+        }
+        cur = regionEnd;
+    }
+    return true;
+}
 
 static bool PrefixMatchesWithWildcard(const char* str, const char* prefix) {
     while (*prefix) {
@@ -43,7 +75,7 @@ static bool PrefixMatchesWithWildcard(const char* str, const char* prefix) {
 
 static bool IsPositiveMediaChoice(const char* str) {
     uintptr_t addr = reinterpret_cast<uintptr_t>(str);
-    if (addr < 0x01000000 || addr > 0x01400000) {
+    if (!IsSafePtr(addr, 16)) {
         return false;
     }
     if (std::strncmp(str, "{upper}", 7) == 0) {
@@ -61,9 +93,9 @@ typedef void* (__thiscall* tStringInsert)(void* pInnerStr, int index, const char
 static const tStringInsert fnStringInsert = reinterpret_cast<tStringInsert>(0x00DD3DE0);
 
 static int __fastcall hkBuildLocalizedString(void* pThis, void* /*edx*/, const char* str, int arg3) {
-    bool isPos = (str && IsPositiveMediaChoice(str));
+    bool isPos = (g_Config.MediaHelper && str && IsPositiveMediaChoice(str));
     int ret = oBuildLocalizedString(pThis, str, arg3);
-    if (isPos && pThis) {
+    if (isPos && IsSafePtr(reinterpret_cast<uintptr_t>(pThis), 12)) {
         void** ppInner = reinterpret_cast<void**>(reinterpret_cast<uintptr_t>(pThis) + 8);
         if (*ppInner) {
             void* newBuf = fnStringInsert(*ppInner, 0, "[+] ", 4);
@@ -84,23 +116,6 @@ static const tGetNewsCount fnGetNewsCount = reinterpret_cast<tGetNewsCount>(0x00
 static const tGetNewsItem fnGetNewsItem = reinterpret_cast<tGetNewsItem>(0x00727110);
 
 static bool g_ForcedMustRespond = false;
-
-static bool IsSafePtr(uintptr_t addr, size_t size) {
-    if (addr < 0x10000 || addr > 0x7FFEFFFF || size == 0 || addr > UINTPTR_MAX - size) {
-        return false;
-    }
-    MEMORY_BASIC_INFORMATION mbi{};
-    if (VirtualQuery(reinterpret_cast<LPCVOID>(addr), &mbi, sizeof(mbi)) == 0) {
-        return false;
-    }
-    if (mbi.State != MEM_COMMIT) {
-        return false;
-    }
-    DWORD prot = mbi.Protect & 0xFF;
-    return (prot == PAGE_READONLY || prot == PAGE_READWRITE ||
-            prot == PAGE_WRITECOPY || prot == PAGE_EXECUTE_READ ||
-            prot == PAGE_EXECUTE_READWRITE || prot == PAGE_EXECUTE_WRITECOPY);
-}
 
 static bool IsValidCompObject(uintptr_t compPtr) {
     if (!IsSafePtr(compPtr, 4) || (compPtr & 0x3) != 0) {
@@ -153,7 +168,7 @@ static void ScanAndLockMustRespond(void* pHumanMgr) {
 
 static void* __cdecl hkGetHumanManager(uint8_t flag) {
     void* pHumanMgr = oGetHumanManager(flag);
-    if (flag == 1 && pHumanMgr) {
+    if (g_Config.MediaHelper && flag == 1 && pHumanMgr) {
         ScanAndLockMustRespond(pHumanMgr);
     }
     return pHumanMgr;
@@ -173,16 +188,26 @@ static uint32_t __fastcall hkBuildMediaNewsPacket(uintptr_t pNews, uintptr_t edx
 }
 
 void InitMediaCrashGuard() {
-    if (MH_CreateHook((LPVOID)0x008D09B0, &hkBuildMediaNewsPacket, (LPVOID*)&oBuildMediaNewsPacket) == MH_OK) {
-        MH_EnableHook((LPVOID)0x008D09B0);
-    }
+    MH_CreateHook(
+        reinterpret_cast<LPVOID>(0x008D09B0),
+        reinterpret_cast<LPVOID>(&hkBuildMediaNewsPacket),
+        reinterpret_cast<LPVOID*>(&oBuildMediaNewsPacket)
+    );
 }
 
 void InitMediaHelperHooks() {
-    if (MH_CreateHook((LPVOID)0x00DD5BB0, &hkBuildLocalizedString, (LPVOID*)&oBuildLocalizedString) == MH_OK) {
-        MH_EnableHook((LPVOID)0x00DD5BB0);
+    if (!g_Config.MediaHelper) {
+        return;
     }
-    if (MH_CreateHook((LPVOID)0x004EF160, &hkGetHumanManager, (LPVOID*)&oGetHumanManager) == MH_OK) {
-        MH_EnableHook((LPVOID)0x004EF160);
-    }
+
+    MH_CreateHook(
+        reinterpret_cast<LPVOID>(0x00DD5BB0),
+        reinterpret_cast<LPVOID>(&hkBuildLocalizedString),
+        reinterpret_cast<LPVOID*>(&oBuildLocalizedString)
+    );
+    MH_CreateHook(
+        reinterpret_cast<LPVOID>(0x004EF160),
+        reinterpret_cast<LPVOID>(&hkGetHumanManager),
+        reinterpret_cast<LPVOID*>(&oGetHumanManager)
+    );
 }
