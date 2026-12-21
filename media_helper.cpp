@@ -65,8 +65,13 @@ static bool IsPositiveMediaChoice(const char* str) {
 typedef void* (__thiscall* tStringInsert)(void* pInnerStr, int index, const char* prefix, int count);
 static const tStringInsert fnStringInsert = reinterpret_cast<tStringInsert>(0x00DD3DE0);
 static int16_t g_LastScannedNewsCount = -1;
+
 static int __fastcall hkBuildLocalizedString(void* pThis, void* /*edx*/, const char* str, int arg3) {
     bool isPos = (g_Config.MediaHelper && str && IsPositiveMediaChoice(str));
+    if (isPos) {
+        // Force the next GetHumanManager(1) call to rescan the inbox so answering unlocks Must Respond immediately
+        g_LastScannedNewsCount = -1;
+    }
     int ret = oBuildLocalizedString(pThis, str, arg3);
     if (isPos && IsSafePtr(reinterpret_cast<uintptr_t>(pThis), 12)) {
         void** ppInner = reinterpret_cast<void**>(reinterpret_cast<uintptr_t>(pThis) + 8);
@@ -79,6 +84,7 @@ static int __fastcall hkBuildLocalizedString(void* pThis, void* /*edx*/, const c
     }
     return ret;
 }
+
 
 typedef void* (__cdecl* tGetHumanManager)(uint8_t flag);
 typedef int16_t(__thiscall* tGetNewsCount)(void* pInbox);
