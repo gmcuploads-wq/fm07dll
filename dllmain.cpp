@@ -111,14 +111,17 @@ using ProcessPayment_t = void(__fastcall*)(void* thisPtr, void* edx, uintptr_t p
 static FinanceTick_t    Original_FinanceTick    = nullptr;
 static ProcessPayment_t Original_ProcessPayment = nullptr;
 
-static volatile const char* g_LastHookStage     = "None";
-static int16_t              g_LastProcessedYear = -1;
-static DWORD                g_StartupTick       = GetTickCount();
-static HMODULE              g_SelfModule        = nullptr;
-static PVOID                g_VehHandle         = nullptr;
+static volatile const char* g_LastHookStage        = "None";
+static int16_t              g_LastProcessedYear    = -1;
+static void**               g_TrackedClubArray     = nullptr;
+static int                  g_TrackedClubCount     = 0;
+static DWORD                g_StartupTick          = GetTickCount();
+static HMODULE              g_SelfModule           = nullptr;
+static PVOID                g_VehHandle            = nullptr;
 static char                 g_CrashLogPath[MAX_PATH] = { 0 };
 
-static std::unordered_map<COMP*, int> g_BaselineLeagueRep;
+static std::unordered_map<COMP*, int>     g_BaselineLeagueRep;
+static std::unordered_map<void*, int16_t> g_PrevClubRep;
 
 // ============================================================================
 // Crash & CRT Abort Logging Helpers
@@ -137,23 +140,26 @@ static void WriteCrashText(const char* msg) {
 
 static void OnAbortSignal(int) {
     char buf[256];
-    wsprintfA(buf, "=== FATAL: SIGABRT / CRT abort() | Last Hook Stage: %s ===\r\n",
-              g_LastHookStage ? g_LastHookStage : "Unknown");
+    _snprintf_s(buf, sizeof(buf), _TRUNCATE,
+                "=== FATAL: SIGABRT / CRT abort() | Last Hook Stage: %s ===\r\n",
+                g_LastHookStage ? g_LastHookStage : "Unknown");
     WriteCrashText(buf);
 }
 
 static void OnTerminate() {
     char buf[256];
-    wsprintfA(buf, "=== FATAL: std::terminate() | Last Hook Stage: %s ===\r\n",
-              g_LastHookStage ? g_LastHookStage : "Unknown");
+    _snprintf_s(buf, sizeof(buf), _TRUNCATE,
+                "=== FATAL: std::terminate() | Last Hook Stage: %s ===\r\n",
+                g_LastHookStage ? g_LastHookStage : "Unknown");
     WriteCrashText(buf);
     std::abort();
 }
 
 static void OnInvalidParam(const wchar_t*, const wchar_t*, const wchar_t*, unsigned int, uintptr_t) {
     char buf[256];
-    wsprintfA(buf, "=== FATAL: CRT invalid parameter | Last Hook Stage: %s ===\r\n",
-              g_LastHookStage ? g_LastHookStage : "Unknown");
+    _snprintf_s(buf, sizeof(buf), _TRUNCATE,
+                "=== FATAL: CRT invalid parameter | Last Hook Stage: %s ===\r\n",
+                g_LastHookStage ? g_LastHookStage : "Unknown");
     WriteCrashText(buf);
 }
 
@@ -187,7 +193,7 @@ static LONG CALLBACK Fm07VectoredCrashHandler(EXCEPTION_POINTERS* ep) {
         uintptr_t eip     = static_cast<uintptr_t>(ep->ContextRecord->Eip);
         uintptr_t dllBase = reinterpret_cast<uintptr_t>(g_SelfModule);
 
-        int len = wsprintfA(buf,
+        int len = _snprintf_s(buf, sizeof(buf), _TRUNCATE,
             "=== CRASH ===\r\n"
             "Exception Code : 0x%08lX\r\n"
             "Crash EIP      : 0x%08lX (DLL RVA: 0x%08lX)\r\n"
@@ -205,25 +211,36 @@ static LONG CALLBACK Fm07VectoredCrashHandler(EXCEPTION_POINTERS* ep) {
             ep->ContextRecord->Esp, ep->ContextRecord->Ebp,
             g_LastHookStage ? g_LastHookStage : "Unknown"
         );
-        DWORD written = 0;
-        WriteFile(hFile, buf, static_cast<DWORD>(len), &written, nullptr);
+        if (len > 0) {
+            DWORD written = 0;
+            WriteFile(hFile, buf, static_cast<DWORD>(len), &written, nullptr);
+        }
 
         if (code == EXCEPTION_ACCESS_VIOLATION && ep->ExceptionRecord->NumberParameters >= 2) {
-            len = wsprintfA(buf, "Access Type    : %s at 0x%08lX\r\n",
+            len = _snprintf_s(buf, sizeof(buf), _TRUNCATE, "Access Type    : %s at 0x%08lX\r\n",
                 ep->ExceptionRecord->ExceptionInformation[0] == 1 ? "WRITE" : "READ",
                 static_cast<unsigned long>(ep->ExceptionRecord->ExceptionInformation[1]));
-            WriteFile(hFile, buf, static_cast<DWORD>(len), &written, nullptr);
+            if (len > 0) {
+                DWORD written = 0;
+                WriteFile(hFile, buf, static_cast<DWORD>(len), &written, nullptr);
+            }
         }
 
         __try {
             const uint32_t* stack = reinterpret_cast<const uint32_t*>(ep->ContextRecord->Esp);
             for (int i = 0; i < 12; ++i) {
-                len = wsprintfA(buf, "  [ESP+0x%02X] = 0x%08X\r\n", i * 4, stack[i]);
-                WriteFile(hFile, buf, static_cast<DWORD>(len), &written, nullptr);
+                len = _snprintf_s(buf, sizeof(buf), _TRUNCATE, "  [ESP+0x%02X] = 0x%08X\r\n", i * 4, stack[i]);
+                if (len > 0) {
+                    DWORD written = 0;
+                    WriteFile(hFile, buf, static_cast<DWORD>(len), &written, nullptr);
+                }
             }
         } __except (EXCEPTION_EXECUTE_HANDLER) {
-            len = wsprintfA(buf, "  [ESP unreadable]\r\n");
-            WriteFile(hFile, buf, static_cast<DWORD>(len), &written, nullptr);
+            len = _snprintf_s(buf, sizeof(buf), _TRUNCATE, "  [ESP unreadable]\r\n");
+            if (len > 0) {
+                DWORD written = 0;
+                WriteFile(hFile, buf, static_cast<DWORD>(len), &written, nullptr);
+            }
         }
 
         FlushFileBuffers(hFile);
@@ -282,24 +299,16 @@ static std::string GetGameFolderPath(const char* filename) {
     return dir + filename;
 }
 
-template <typename T>
-static T* ResolveVirtualBase(void* outer) {
-    if (!IsReadablePtr(outer, 8)) return nullptr;
-    int32_t* vbptr = *reinterpret_cast<int32_t**>(reinterpret_cast<uint8_t*>(outer) + 4);
-    if (!IsReadablePtr(vbptr, 8)) return nullptr;
-    int32_t vbOffset = vbptr[1];
-    if (vbOffset <= 0 || vbOffset > 0x1000) return nullptr;
-    uint8_t* basePtr = reinterpret_cast<uint8_t*>(outer) + 4 + vbOffset;
-    if (!IsReadablePtr(basePtr, 0x74)) return nullptr;
-    return reinterpret_cast<T*>(basePtr);
-}
-
 static uint8_t* GetClubNation(void* outerClub) {
     const uint8_t* clubBytes = reinterpret_cast<const uint8_t*>(outerClub);
     if (!IsReadablePtr(clubBytes, 0x124)) return nullptr;
 
     uint8_t* nat = *reinterpret_cast<uint8_t* const*>(clubBytes + 0x120);
     if (!IsReadablePtr(nat, 0x18)) return nullptr;
+
+    // Validate vtable pointer so we don't mistake arbitrary data for a nation object
+    void* vtable = *reinterpret_cast<void* const*>(nat);
+    if (!IsReadablePtr(vtable, 4)) return nullptr;
 
     int16_t rep   = *reinterpret_cast<const int16_t*>(nat + 0x0E);
     int16_t youth = *reinterpret_cast<const int16_t*>(nat + 0x14);
@@ -327,12 +336,12 @@ static int16_t Native_GetClubReputation(void* outerClub) {
 }
 
 static COMP* ResolveCompBase(void* outer) {
-    if (!IsReadablePtr(outer, 0x112)) return nullptr;
+    if (!IsReadablePtr(outer, 0xA0 + sizeof(COMP))) return nullptr;
 
     // Playable divisions embed COMP at +0xA0 (+0xA0 + 0x6C = +0x10C reputation)
     COMP* embeddedA0 = reinterpret_cast<COMP*>(reinterpret_cast<uint8_t*>(outer) + 0xA0);
     if (embeddedA0->reputation >= 1 && embeddedA0->reputation <= 10000 &&
-        (embeddedA0->parent_comp == nullptr || IsReadablePtr(embeddedA0->parent_comp, 0x72)) &&
+        (embeddedA0->parent_comp == nullptr || IsReadablePtr(embeddedA0->parent_comp, sizeof(COMP))) &&
         (embeddedA0->nation == nullptr || IsReadablePtr(embeddedA0->nation, 0x20))) {
         return embeddedA0;
     }
@@ -340,7 +349,7 @@ static COMP* ResolveCompBase(void* outer) {
     // Fallback for non-playable base COMP* objects
     COMP* direct = reinterpret_cast<COMP*>(outer);
     if (direct->reputation >= 1 && direct->reputation <= 10000 &&
-        (direct->parent_comp == nullptr || IsReadablePtr(direct->parent_comp, 0x72)) &&
+        (direct->parent_comp == nullptr || IsReadablePtr(direct->parent_comp, sizeof(COMP))) &&
         (direct->nation == nullptr || IsReadablePtr(direct->nation, 0x20))) {
         return direct;
     }
@@ -348,33 +357,92 @@ static COMP* ResolveCompBase(void* outer) {
     return nullptr;
 }
 
-static NATION* Native_GetCompNation(void* outerComp, COMP* baseComp) {
-    auto isValidNation = [](NATION* cand) -> bool {
-        return IsReadablePtr(cand, 0x20) &&
-               cand->uid > 0 && cand->uid < 10000000 &&
-               cand->reputation >= 500 && cand->reputation <= 10000 &&
-               cand->youth_rating >= 15 && cand->youth_rating <= 200;
-    };
-
-    if (isValidNation(baseComp->nation)) return baseComp->nation;
-    if (!IsReadablePtr(outerComp, 0x160)) return nullptr;
-
-    for (int off = 0x10; off <= 0x158; off += 4) {
-        NATION* cand = *reinterpret_cast<NATION**>(reinterpret_cast<uint8_t*>(outerComp) + off);
-        if (isValidNation(cand)) {
-            return cand;
+static int32_t Native_GetCompUID(void* outerComp, COMP* baseComp) {
+    if (baseComp != nullptr && IsReadablePtr(baseComp, sizeof(COMP))) {
+        if (baseComp->uid > 0 && baseComp->uid < 20000000) {
+            return baseComp->uid;
         }
     }
-    return nullptr;
-}
-
-static int32_t Native_GetCompUID(void* outerComp) {
     if (!IsReadablePtr(outerComp, 0xB4)) return 0;
-    for (int off : { 0x0C, 0x10, 0x14, 0x18, 0xAC, 0xB0 }) {
+    for (int off : { 0xB0, 0xAC, 0x10, 0x14, 0x18, 0x0C }) {
         int32_t val = *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(outerComp) + off);
         if (val > 0 && val < 20000000) return val;
     }
     return 0;
+}
+
+static bool GetClubArray(void*** outRawClubs, int* outClubCnt) {
+    if (*reinterpret_cast<uint8_t*>(ADDR_DB_INITIALIZED) == 0) return false;
+
+    uintptr_t clubTable = *reinterpret_cast<uintptr_t*>(ADDR_G_DATABASE + 0x10);
+    if (!IsReadablePtr(reinterpret_cast<void*>(clubTable), 8)) return false;
+
+    uintptr_t clubArray = *reinterpret_cast<uintptr_t*>(clubTable + 0x04);
+    if (!IsReadablePtr(reinterpret_cast<void*>(clubArray), 12)) return false;
+
+    void** rawClubs = *reinterpret_cast<void***>(clubArray + 0x04);
+    int    clubCnt  = *reinterpret_cast<int*>(clubArray + 0x08);
+    if (clubCnt <= 0 || clubCnt > 100000) return false;
+    if (!IsReadablePtr(rawClubs, static_cast<size_t>(clubCnt) * sizeof(void*))) return false;
+
+    *outRawClubs = rawClubs;
+    *outClubCnt  = clubCnt;
+    return true;
+}
+
+// ============================================================================
+// Save State Synchronization & Baseline Reputation Capture
+// ============================================================================
+static void SyncDatabaseSession(int16_t currentYear) {
+    if (*reinterpret_cast<uint8_t*>(ADDR_DB_INITIALIZED) == 0) {
+        if (g_TrackedClubArray != nullptr || !g_BaselineLeagueRep.empty()) {
+            g_BaselineLeagueRep.clear();
+            g_PrevClubRep.clear();
+            g_TrackedClubArray  = nullptr;
+            g_TrackedClubCount  = 0;
+            g_LastProcessedYear = -1;
+        }
+        return;
+    }
+
+    void** rawClubs = nullptr;
+    int    clubCnt  = 0;
+    if (!GetClubArray(&rawClubs, &clubCnt)) return;
+
+    // Detect save load or new game via club array relocation/resize or year moving backwards
+    bool sessionChanged = (rawClubs != g_TrackedClubArray) ||
+                          (clubCnt != g_TrackedClubCount) ||
+                          (g_LastProcessedYear != -1 && currentYear < g_LastProcessedYear);
+
+    if (sessionChanged) {
+        g_BaselineLeagueRep.clear();
+        g_PrevClubRep.clear();
+        g_TrackedClubArray  = rawClubs;
+        g_TrackedClubCount  = clubCnt;
+        g_LastProcessedYear = -1;
+    }
+
+    // Seed baseline league & club reputations immediately on session start/load
+    // so DynamicTVMoney works accurately before the first June 25 rollover
+    if (g_BaselineLeagueRep.empty()) {
+        for (int i = 0; i < clubCnt; ++i) {
+            void* outerClub = rawClubs[i];
+            if (!IsReadablePtr(outerClub, 0x20)) continue;
+
+            int16_t clubRep = Native_GetClubReputation(outerClub);
+            if (clubRep > 0 && clubRep <= 10000) {
+                g_PrevClubRep[outerClub] = clubRep;
+            }
+
+            void* outerDiv   = Native_GetClubDivision(outerClub);
+            COMP* targetComp = ResolveCompBase(outerDiv);
+            if (targetComp && targetComp->reputation >= 500 && targetComp->reputation <= 10000) {
+                if (g_BaselineLeagueRep.find(targetComp) == g_BaselineLeagueRep.end()) {
+                    g_BaselineLeagueRep[targetComp] = targetComp->reputation;
+                }
+            }
+        }
+    }
 }
 
 // ============================================================================
@@ -386,19 +454,9 @@ static inline T ClampVal(T val, T lo, T hi) {
 }
 
 static void RecalculateLeagueReputations(int16_t currentYear) {
-    if (*reinterpret_cast<uint8_t*>(ADDR_DB_INITIALIZED) == 0) return;
-
-    uintptr_t clubTable = *reinterpret_cast<uintptr_t*>(ADDR_G_DATABASE + 0x10);
-    if (!IsReadablePtr(reinterpret_cast<void*>(clubTable), 8)) return;
-
-    uintptr_t clubArray = *reinterpret_cast<uintptr_t*>(clubTable + 0x04);
-    if (!IsReadablePtr(reinterpret_cast<void*>(clubArray), 12)) return;
-    void** rawClubs = *reinterpret_cast<void***>(clubArray + 0x04);
-    int    clubCnt  = *reinterpret_cast<int*>(clubArray + 0x08);
-    if (clubCnt <= 0 || clubCnt > 100000) return;
-    if (!IsReadablePtr(rawClubs, static_cast<size_t>(clubCnt) * sizeof(void*))) return;
-
-    static std::unordered_map<void*, int16_t> g_PrevClubRep;
+    void** rawClubs = nullptr;
+    int    clubCnt  = 0;
+    if (!GetClubArray(&rawClubs, &clubCnt)) return;
 
     struct ClubEntry {
         void*   ptr;
@@ -453,7 +511,7 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
         COMP* comp = kv.first;
         std::vector<ClubEntry>& clubs = kv.second;
         int count = static_cast<int>(clubs.size());
-        if (!IsReadablePtr(comp, 0x72) || count < 6 || count > 32) continue;
+        if (!IsReadablePtr(comp, sizeof(COMP)) || count < 6 || count > 32) continue;
 
         int oldRep = comp->reputation;
         if (oldRep < 500 || oldRep > 10000) continue;
@@ -463,7 +521,7 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
         }
 
         void*   outerDiv = compToOuter[comp];
-        int32_t realUid  = Native_GetCompUID(outerDiv);
+        int32_t realUid  = Native_GetCompUID(outerDiv, comp);
         int8_t  divLevel = IsReadablePtr(outerDiv, 0xE6)
             ? *reinterpret_cast<int8_t*>(reinterpret_cast<uint8_t*>(outerDiv) + 0xE4)
             : comp->division_level;
@@ -572,6 +630,9 @@ static void __fastcall Hooked_ProcessPayment(void* thisPtr, void* edx, uintptr_t
     if (IsReadablePtr(reinterpret_cast<void*>(paymentPtr), 0x34) &&
         *reinterpret_cast<uint8_t*>(ADDR_DB_INITIALIZED) != 0)
     {
+        int16_t currentYear = *reinterpret_cast<int16_t*>(ADDR_CURRENT_YEAR);
+        SyncDatabaseSession(currentYear);
+
         uint8_t flag0C = *reinterpret_cast<uint8_t*>(paymentPtr + 0x0C);
         uint8_t flag0D = *reinterpret_cast<uint8_t*>(paymentPtr + 0x0D);
         uint8_t flag0E = *reinterpret_cast<uint8_t*>(paymentPtr + 0x0E);
@@ -583,7 +644,7 @@ static void __fastcall Hooked_ProcessPayment(void* thisPtr, void* edx, uintptr_t
         if (flag0C == 0 && flag0D == 0 && flag0E == 0 && flag20 == 0 && ptr30 == nullptr && IsReadablePtr(club, 0x20)) {
             void* outerDiv = Native_GetClubDivision(club);
             COMP* comp     = ResolveCompBase(outerDiv);
-            if (IsReadablePtr(comp, 0x72)) {
+            if (IsReadablePtr(comp, sizeof(COMP))) {
                 auto it = g_BaselineLeagueRep.find(comp);
                 if (it != g_BaselineLeagueRep.end() && it->second >= 500) {
                     double ratio = static_cast<double>(comp->reputation) / static_cast<double>(it->second);
@@ -610,11 +671,13 @@ static void __fastcall Hooked_FinanceTick(void* thisPtr, void* edx, void* msgArg
     g_LastHookStage = "Hooked_FinanceTick";
     Original_FinanceTick(thisPtr, edx, msgArg);
 
+    int16_t currentYear = *reinterpret_cast<int16_t*>(ADDR_CURRENT_YEAR);
+    SyncDatabaseSession(currentYear);
+
     if (*reinterpret_cast<uint8_t*>(ADDR_DB_INITIALIZED) != 0 &&
         GetTickCount() - g_StartupTick >= 15000)
     {
-        int16_t currentYear = *reinterpret_cast<int16_t*>(ADDR_CURRENT_YEAR);
-        int16_t dayOfYear   = *reinterpret_cast<int16_t*>(ADDR_DAY_OF_YEAR);
+        int16_t dayOfYear = *reinterpret_cast<int16_t*>(ADDR_DAY_OF_YEAR);
 
         if (dayOfYear >= 175 && currentYear >= 2007 && currentYear != g_LastProcessedYear) {
             g_LastProcessedYear = currentYear;
@@ -644,7 +707,6 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
         SetThreadStackGuarantee(&stackSize);
         g_VehHandle = AddVectoredExceptionHandler(1, Fm07VectoredCrashHandler);
 
-
         if (MH_Initialize() == MH_OK) {
             LoadFM07Config();
             StartupProfiler::Init();
@@ -652,23 +714,20 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
             if (g_Config.UseZstdCompression) {
                 InitSaveHelperHooks();
             }
-
             if (g_Config.DynamicLeagueRep) {
                 MH_CreateHook(
-                    reinterpret_cast<LPVOID>(ADDR_FINANCE_TICK),
-                    reinterpret_cast<LPVOID>(&Hooked_FinanceTick),
-                    reinterpret_cast<LPVOID*>(&Original_FinanceTick)
+                reinterpret_cast(ADDR_FINANCE_TICK),
+                reinterpret_cast(&Hooked_FinanceTick),
+                reinterpret_cast<LPVOID*>(&Original_FinanceTick)
                 );
             }
-
             if (g_Config.DynamicTVMoney) {
                 MH_CreateHook(
-                    reinterpret_cast<LPVOID>(ADDR_PROCESS_PAYMENT),
-                    reinterpret_cast<LPVOID>(&Hooked_ProcessPayment),
-                    reinterpret_cast<LPVOID*>(&Original_ProcessPayment)
+                reinterpret_cast(ADDR_PROCESS_PAYMENT),
+                reinterpret_cast(&Hooked_ProcessPayment),
+                reinterpret_cast<LPVOID*>(&Original_ProcessPayment)
                 );
             }
-
             InitMediaCrashGuard();
             if (g_Config.MediaHelper)                    InitMediaHelperHooks();
             if (g_Config.AutoSplitViewPlay)              InitMatchHelperHooks();
@@ -678,23 +737,22 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
             if (g_Config.DisableNegativeTrainingEffects) InitTrainingHelperHooks();
             MatchAI::InstallHooks();
             MH_EnableHook(MH_ALL_HOOKS);
+            }
+            } else if (reason == DLL_PROCESS_DETACH) {
+                MH_DisableHook(MH_ALL_HOOKS);
+            if (g_Config.UseZstdCompression) {
+                RemoveSaveHelperHooks();
+            }
+            if (g_Config.ForceContractExpiryRelease)     RemoveContractHelperHooks();
+            if (g_Config.DisableNegativeTrainingEffects) RemoveTrainingHelperHooks();
+            RemoveUIHelperHooks();
+            MatchAI::RemoveHooks();
+            StartupProfiler::Shutdown();
+            MH_Uninitialize();
+            if (g_VehHandle != nullptr) {
+                RemoveVectoredExceptionHandler(g_VehHandle);
+                g_VehHandle = nullptr;
+                }
         }
-    } else if (reason == DLL_PROCESS_DETACH) {
-        MH_DisableHook(MH_ALL_HOOKS);
-        if (g_Config.UseZstdCompression) {
-            RemoveSaveHelperHooks();
-        }
-        if (g_Config.ForceContractExpiryRelease)     RemoveContractHelperHooks();
-        if (g_Config.DisableNegativeTrainingEffects) RemoveTrainingHelperHooks();
-        RemoveUIHelperHooks();
-        MatchAI::RemoveHooks();
-        StartupProfiler::Shutdown();
-        MH_Uninitialize();
-
-        if (g_VehHandle != nullptr) {
-            RemoveVectoredExceptionHandler(g_VehHandle);
-            g_VehHandle = nullptr;
-        }
-    }
-    return TRUE;
+            return TRUE;
 }
