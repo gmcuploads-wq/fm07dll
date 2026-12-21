@@ -1,44 +1,51 @@
 #pragma once
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 
 struct FM07Config {
     // [System]
-    bool UseZstdCompression    = true;
+    bool UseZstdCompression             = true;
+    int  ZstdCompressionLevel           = 3;
 
     // [Economy]
-    bool DynamicLeagueRep      = true;
-    bool DynamicTVMoney        = true;
+    bool DynamicLeagueRep               = true;
+    bool DynamicTVMoney                 = true;
 
     // [Helpers]
-    bool MediaHelper          = true;
-    bool AutoSplitViewPlay    = true;
-    bool PromotedBoardFix     = true;
-    bool ShowCAAndPAInProfile = true;
+    bool MediaHelper                    = true;
+    bool AutoSplitViewPlay              = true;
+    bool PromotedBoardFix               = true;
+    bool ShowCAAndPAInProfile           = true;
+
+    // [Training]
     bool DisableNegativeTrainingEffects = true;
 
     // [MatchAI]
-    bool SmartSubstitutions    = true;
-    bool FreezeAITactics = true;
-    bool BetterCrossTargeting  = true;
-    bool SquarePassPriority    = true;
-    bool LongShotDiscipline    = true;
-    bool ThroughBallVision     = true;
+    bool SmartSubstitutions             = true;
+    bool FreezeAITactics                = true;
+    bool BetterCrossTargeting           = true;
+    bool SquarePassPriority             = true;
+    bool LongShotDiscipline             = true;
+    bool ThroughBallVision              = true;
 
     // [Newgens]
-    bool NewgenPositionBalance = true;
-    bool YouthAcademyScaling   = true;
+    bool NewgenPositionBalance          = true;
+    bool YouthAcademyScaling            = true;
 
     // [BugFixes]
-    bool RegenStaffAttributes  = true;
-    bool FixPassiveOffside = true;
+    bool RegenStaffAttributes           = true;
+
+    // [Contracts]
+    bool ForceContractExpiryRelease     = true;
+    bool ApplyContractExpiryToHuman     = true;
 
     // [Diagnostics]
-    bool DebugLogging          = false;
-
-    // [Staff  Contracts]
-    bool ForceContractExpiryRelease = true;
-    bool ApplyContractExpiryToHuman = true;
-
+    bool DebugLogging                   = false;
 };
 
 extern FM07Config g_Config;
