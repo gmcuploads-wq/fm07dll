@@ -9,19 +9,23 @@
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
+#include <intrin.h>
 #include <string>
 #include <unordered_map>
+
+#pragma intrinsic(_ReturnAddress)
 
 namespace MatchAI {
 
 // 100% Ghidra-verified function entry points & exact stack cleanups in fm.exe (0x00400000):
 constexpr uintptr_t ADDR_UPDATE_TACTICS         = 0x00A71F70; // __thiscall, 0 stack args
-constexpr uintptr_t ADDR_TACTICAL_SHIFT         = 0x00A6B3C0; // __thiscall, 1 stack arg (RET 4)
+constexpr uintptr_t ADDR_AI_SET_FORMATION       = 0x00A75E00; // __thiscall, 1 stack arg (RET 4)
+constexpr uintptr_t ADDR_RET_INMATCH_FORMATION  = 0x00A841B7; // return address right after CALL 0x00A75E00 in eval_subs
 constexpr uintptr_t ADDR_EVAL_SUBS              = 0x00A83FB0; // __thiscall, 1 stack arg (RET 4)
 constexpr uintptr_t ADDR_EVAL_PASS_OPTIONS      = 0x00AB60D0; // __thiscall, 2 stack args (RET 8)
 constexpr uintptr_t ADDR_CONSTRUCT_NON_PLAYER   = 0x00823990; // __fastcall, 0 stack args
-constexpr uintptr_t ADDR_ROLL_POTENTIAL_ABILITY = 0x00B73DE0; // __thiscall, 1 stack arg (RET 4)
-constexpr uintptr_t ADDR_GENERATE_ATTRIBUTES    = 0x009DA330; // __thiscall, 1 stack arg (RET 4)
+constexpr uintptr_t ADDR_ROLL_POTENTIAL_ABILITY = 0x00B73DE0; // __thiscall, 2 stack args (RET 8)
+constexpr uintptr_t ADDR_GENERATE_ATTRIBUTES    = 0x009DA330; // custom __thiscall with AND ESP,-8 (RET 0)
 constexpr uintptr_t ADDR_GET_YOUTH_SETUP_RATING = 0x00B582C0; // __fastcall, 0 stack args (1..100)
 
 // ----------------------------------------------------------------------------
@@ -87,17 +91,15 @@ struct MatchCounters {
 };
 
 struct BaseSliders {
-    int8_t   mentality   = 0;
-    int8_t   directness  = 0;
-    int8_t   width       = 0;
-    int8_t   tempo       = 0;
-    int8_t   creative    = 0;
-    int8_t   timeWasting = 0;
-    int8_t   pressing    = 0;
-    int32_t  formationId = 0;
-    uint32_t tacticMask  = 0;
-    int      lastTick    = -1;
-    bool     captured    = false;
+    int8_t mentality   = 0;
+    int8_t directness  = 0;
+    int8_t width       = 0;
+    int8_t tempo       = 0;
+    int8_t creative    = 0;
+    int8_t timeWasting = 0;
+    int8_t pressing    = 0;
+    int    lastTick    = -1;
+    bool   captured    = false;
 };
 
 static std::unordered_map<int, MatchCounters> s_MatchTable;
@@ -189,14 +191,10 @@ static MatchCounters& GetMatchCountersLocked(int matchPtr) {
 // ----------------------------------------------------------------------------
 static void EnforceFrozenSliders(uintptr_t teamPtr, uintptr_t matchPtr) {
     if (!g_Config.FreezeAITactics) return;
-    if (!IsValidPtr(teamPtr, 0xF70) || !IsValidPtr(matchPtr, 0x653B0)) return;
+    if (!IsValidPtr(teamPtr, 0xEC0) || !IsValidPtr(matchPtr, 0x653B0)) return;
     if (((*reinterpret_cast<uint8_t*>(teamPtr + 0x970)) & 3) != 0) return; // skip human/assisted
 
     int currentTick = *reinterpret_cast<int*>(matchPtr + 0x5F254);
-    int8_t redCards     = *reinterpret_cast<int8_t*>(teamPtr + 0x974);
-    int8_t injuryFlag   = *reinterpret_cast<int8_t*>(teamPtr + 0x984);
-    int8_t emergencySub = *reinterpret_cast<int8_t*>(teamPtr + 0x9A8);
-    bool forcedByCardOrInjury = (redCards > 0 || injuryFlag != 0 || emergencySub != 0);
 
     ScopedLock lock;
     BaseSliders& base = s_BaseSliders[MakeTeamKey(static_cast<int>(matchPtr), teamPtr)];
@@ -214,8 +212,6 @@ static void EnforceFrozenSliders(uintptr_t teamPtr, uintptr_t matchPtr) {
         base.creative    = *reinterpret_cast<int8_t*>(teamPtr + 0x98A);
         base.timeWasting = *reinterpret_cast<int8_t*>(teamPtr + 0x98B);
         base.pressing    = *reinterpret_cast<int8_t*>(teamPtr + 0x98C);
-        base.formationId = *reinterpret_cast<int32_t*>(teamPtr + 0xF6C);
-        base.tacticMask  = *reinterpret_cast<uint32_t*>(teamPtr + 0x8F8);
         base.captured    = true;
 
         *reinterpret_cast<int8_t*>(teamPtr + 0xEB7) = base.mentality;
@@ -236,15 +232,6 @@ static void EnforceFrozenSliders(uintptr_t teamPtr, uintptr_t matchPtr) {
     if (*reinterpret_cast<int8_t*>(teamPtr + 0x98A) != base.creative)    { *reinterpret_cast<int8_t*>(teamPtr + 0x98A) = base.creative;    *reinterpret_cast<int8_t*>(teamPtr + 0xEBA) = base.creative;    restored = true; }
     if (*reinterpret_cast<int8_t*>(teamPtr + 0x98B) != base.timeWasting) { *reinterpret_cast<int8_t*>(teamPtr + 0x98B) = base.timeWasting; *reinterpret_cast<int8_t*>(teamPtr + 0xEBB) = base.timeWasting; restored = true; }
     if (*reinterpret_cast<int8_t*>(teamPtr + 0x98C) != base.pressing)    { *reinterpret_cast<int8_t*>(teamPtr + 0x98C) = base.pressing;    *reinterpret_cast<int8_t*>(teamPtr + 0xEB6) = base.pressing;    restored = true; }
-
-    // Restore pre-kickoff formation unless forced to reshuffle by a red card or injury
-    if (!forcedByCardOrInjury && base.formationId != 0) {
-        if (*reinterpret_cast<int32_t*>(teamPtr + 0xF6C) != base.formationId) {
-            *reinterpret_cast<int32_t*>(teamPtr + 0xF6C) = base.formationId;
-            *reinterpret_cast<uint32_t*>(teamPtr + 0x8F8) = base.tacticMask;
-            restored = true;
-        }
-    }
 
     if (restored) {
         GetMatchCountersLocked(static_cast<int>(matchPtr)).rubberbandCapped++;
@@ -312,7 +299,9 @@ static void __fastcall Hooked_EvalSubs(void* matchClub, void* /*edx*/, uint8_t f
 }
 
 // ----------------------------------------------------------------------------
-// 2. Freeze AI Tactical Sliders (0x00A71F70 & 0x00A6B3C0 - __thiscall on MATCH_TEAM*)
+// 2. Freeze AI Tactical Sliders & Block Erratic AI Formation Flips
+//    - 0x00A71F70: MATCH_TEAM::update_tactical_instructions
+//    - 0x00A75E00: MATCH_TEAM::apply_ai_formation (called from 0x00A841B2 during live play)
 // ----------------------------------------------------------------------------
 using UpdateTactics_t = void(__thiscall*)(void* team);
 static UpdateTactics_t Original_UpdateTactics = nullptr;
@@ -327,17 +316,34 @@ static void __fastcall Hooked_UpdateTactics(void* team, void* /*edx*/) {
     EnforceFrozenSliders(t, matchPtr);
 }
 
-using TacticalShift_t = void(__thiscall*)(void* team, int param);
-static TacticalShift_t Original_TacticalShift = nullptr;
+using AISetFormation_t = void(__thiscall*)(void* team, int param);
+static AISetFormation_t Original_AISetFormation = nullptr;
 
-static void __fastcall Hooked_TacticalShift(void* team, void* /*edx*/, int param) {
+static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/, int param) {
+    uintptr_t retAddr = reinterpret_cast<uintptr_t>(_ReturnAddress());
     uintptr_t t = reinterpret_cast<uintptr_t>(team);
-    if (!IsValidPtr(t, 0xF70)) return;
-    uintptr_t matchPtr = *reinterpret_cast<uintptr_t*>(t + 0x64);
 
-    EnforceFrozenSliders(t, matchPtr);
-    Original_TacticalShift(team, param);
-    EnforceFrozenSliders(t, matchPtr);
+    // Block periodic in-match formation changes (called from 0x00A841B2 -> ret 0x00A841B7)
+    // for AI teams unless a red card forced a structural reshuffle, while allowing
+    // pre-match kickoff formation setup (0x006AC37D) and red-card reshuffles (0x00A7D7D8).
+    if (g_Config.FreezeAITactics && retAddr == ADDR_RET_INMATCH_FORMATION && IsValidPtr(t, 0x980)) {
+        if (((*reinterpret_cast<uint8_t*>(t + 0x970)) & 3) == 0 &&
+            *reinterpret_cast<int8_t*>(t + 0x974) == 0) {
+            uintptr_t matchPtr = *reinterpret_cast<uintptr_t*>(t + 0x64);
+            if (IsValidPtr(matchPtr, 0x653B0)) {
+                ScopedLock lock;
+                GetMatchCountersLocked(static_cast<int>(matchPtr)).rubberbandCapped++;
+            }
+            return;
+        }
+    }
+
+    Original_AISetFormation(team, param);
+
+    if (IsValidPtr(t, 0x68)) {
+        uintptr_t matchPtr = *reinterpret_cast<uintptr_t*>(t + 0x64);
+        EnforceFrozenSliders(t, matchPtr);
+    }
 }
 
 // ----------------------------------------------------------------------------
@@ -470,7 +476,7 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
 
                 if (tmDistToGoal < 180 && std::abs(tx - goalCenterX) < 155) {
                     int tmAerial = GetAerialScore(tmAddr);
-                                        if (tmAerial > currentAerial + 80) {
+                    if (tmAerial > currentAerial + 80) {
                         outBestPass[0x01] = tx;
                         outBestPass[0x02] = ty;
                         outBestPass[0x0E] = static_cast<int>(tmAddr);
@@ -521,33 +527,6 @@ static void* __fastcall Hooked_ConstructNonPlayer(void* nonPlayer) {
         }
     }
     return res;
-}
-
-// ----------------------------------------------------------------------------
-// Helper: Resolve Owning CLUB* from ACTUAL_PLAYER Virtual Base (+0x104)
-// ----------------------------------------------------------------------------
-static uintptr_t ResolvePlayerClub(uintptr_t actualPlayer) {
-    if (!IsValidPtr(actualPlayer, 8)) return 0;
-
-    uintptr_t vbptr = *reinterpret_cast<uintptr_t*>(actualPlayer + 4);
-    if (!IsValidPtr(vbptr, 8)) return 0;
-
-    int32_t vbOffset = *reinterpret_cast<int32_t*>(vbptr + 4);
-    if (vbOffset < 0 || vbOffset > 0x2000) return 0;
-
-    uintptr_t baseObj = actualPlayer + 4 + static_cast<uintptr_t>(vbOffset);
-    if (!IsValidPtr(baseObj, 8)) return 0;
-
-    uintptr_t* vtable = *reinterpret_cast<uintptr_t**>(baseObj);
-    if (!IsValidPtr(reinterpret_cast<uintptr_t>(vtable), 0x108)) return 0;
-
-    uintptr_t fnAddr = vtable[0x104 / 4];
-    if (fnAddr < 0x00400000 || fnAddr > 0x01800000 || !IsValidPtr(fnAddr, 4)) {
-        return 0;
-    }
-
-    using GetClub_t = uintptr_t(__thiscall*)(uintptr_t);
-    return reinterpret_cast<GetClub_t>(fnAddr)(baseObj);
 }
 
 // ----------------------------------------------------------------------------
@@ -685,9 +664,9 @@ void InstallHooks() {
         reinterpret_cast<LPVOID*>(&Original_UpdateTactics)
     );
     MH_CreateHook(
-        reinterpret_cast<LPVOID>(ADDR_TACTICAL_SHIFT),
-        reinterpret_cast<LPVOID>(&Hooked_TacticalShift),
-        reinterpret_cast<LPVOID*>(&Original_TacticalShift)
+        reinterpret_cast<LPVOID>(ADDR_AI_SET_FORMATION),
+        reinterpret_cast<LPVOID>(&Hooked_AISetFormation),
+        reinterpret_cast<LPVOID*>(&Original_AISetFormation)
     );
     MH_CreateHook(
         reinterpret_cast<LPVOID>(ADDR_EVAL_SUBS),
@@ -721,9 +700,9 @@ void RemoveHooks() {
         MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_UPDATE_TACTICS));
         Original_UpdateTactics = nullptr;
     }
-    if (Original_TacticalShift) {
-        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_TACTICAL_SHIFT));
-        Original_TacticalShift = nullptr;
+    if (Original_AISetFormation) {
+        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_AI_SET_FORMATION));
+        Original_AISetFormation = nullptr;
     }
     if (Original_EvalSubs) {
         MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_EVAL_SUBS));
