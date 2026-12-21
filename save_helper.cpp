@@ -123,13 +123,7 @@ static inline bool Call_ReadUint32(SI_Stream* srcStream, uint32_t* outValue) {
     return Native_ReadUint32(srcStream, outValue) != 0;
 }
 
-static inline int GetConfiguredCompressionLevel() {
-    int lvl = g_Config.ZstdCompressionLevel;
-    if (lvl < 1 || lvl > 22) {
-        return ZSTD_DEFAULT_LEVEL;
-    }
-    return lvl;
-}
+ZSTD_CCtx_setParameter(cctx, ZSTD_c_compressionLevel, ZSTD_DEFAULT_LEVEL);
 
 // ============================================================================
 // Hook 1: FUN_00de4fb0 -> Skip Packing .msa Match Replays During Save
