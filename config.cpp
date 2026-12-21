@@ -83,6 +83,8 @@ static void WriteDefaultIniIfMissing(const std::string& iniPath) {
         "[BugFixes]\n"
         "; Prevents newly generated regen staff from spawning with 0 in coaching and judging attributes\n"
         "RegenStaffAttributes=1\n"
+        "; Evaluates AI and human managers by identical reputation and trophy rules instead of static AI CA floors\n"
+        "UnifiedManagerHiring=1\n"
         "\n"
         "[Diagnostics]\n"
         "; Logs per-match AI trigger counts and newgen/regen telemetry to fm07_match_ai.log (1 = on, 0 = off)\n"
@@ -126,6 +128,7 @@ void LoadFM07Config() {
     g_Config.DisableNegativeTrainingEffects = GetPrivateProfileIntA("Training",    "DisableNegativeTrainingEffects", 1, p) != 0;
 
     g_Config.RegenStaffAttributes           = GetPrivateProfileIntA("BugFixes",    "RegenStaffAttributes",           1, p) != 0;
+    g_Config.UnifiedManagerHiring           = GetPrivateProfileIntA("BugFixes",    "UnifiedManagerHiring",           1, p) != 0;
 
     g_Config.ForceContractExpiryRelease     = GetPrivateProfileIntA("Contracts",   "ForceContractExpiryRelease",     1, p) != 0;
     g_Config.ApplyContractExpiryToHuman     = GetPrivateProfileIntA("Contracts",   "ApplyToHuman",                   1, p) != 0;
