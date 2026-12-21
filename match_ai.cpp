@@ -684,13 +684,22 @@ static uint32_t __fastcall Hooked_RollPotentialAbility(void* actualPlayer, void*
 }
 
 // ----------------------------------------------------------------------------
-// 6. NewgenPositionBalance (0x009DA330)
+// 6. NewgenPositionBalance (0x009DA330 - __cdecl(ACTUAL_PLAYER* ap, PERSON* person))
+//    Verified from FUN_00b76ad0:
+//      Called as FUN_009da330(param_1, 0) right after FUN_00bea790 (roll_playing_positions)
+//      during newgen profile generation (caller return address in 0x00B76AD0..0x00B77200).
 // ----------------------------------------------------------------------------
 static void* Original_GenerateAttributes = nullptr;
 
-static void __cdecl PreGenerateAttributes(void* actualPlayer, void* person) {
+static void __cdecl PreGenerateAttributes(void* actualPlayer, uintptr_t callerRetAddr) {
+    // ONLY run when called from ACTUAL_PLAYER::generate_newgen_profile (0x00B76AD0..0x00B77200)
+    if (!g_Config.NewgenPositionBalance ||
+        callerRetAddr < 0x00B76AD0 || callerRetAddr > 0x00B77200) {
+        return;
+    }
+
     uintptr_t ap = reinterpret_cast<uintptr_t>(actualPlayer);
-    if (!g_Config.NewgenPositionBalance || person == nullptr || !IsValidPtr(ap, 0x2C)) {
+    if (!IsValidPtr(ap, 0x2C)) {
         return;
     }
 
@@ -749,8 +758,8 @@ static void __declspec(naked) Hooked_GenerateAttributes() {
     __asm {
         push ecx
         push edx
-        push dword ptr [esp + 12]
-        push ecx
+        push dword ptr [esp + 8]  // caller return address
+        push dword ptr [esp + 16] // arg1: actualPlayer (__cdecl [esp+4] before 3 pushes)
         call PreGenerateAttributes
         add  esp, 8
         pop  edx
