@@ -99,7 +99,7 @@ void LoadFM07Config() {
     g_Config.ShowCAAndPAInProfile  = GetPrivateProfileIntA("Helpers", "ShowCAAndPAInProfile", 1, p) != 0;
 
     g_Config.SmartSubstitutions    = GetPrivateProfileIntA("MatchAI",     "SmartSubstitutions",    1, p) != 0;
-    g_Config.AdaptiveAIMentality   = GetPrivateProfileIntA("MatchAI",     "AdaptiveAIMentality",   1, p) != 0;
+    g_Config.FreezeAITactics = GetPrivateProfileIntA("MatchAI", "FreezeAITactics", 1, p) != 0;
     g_Config.BetterCrossTargeting  = GetPrivateProfileIntA("MatchAI",     "BetterCrossTargeting",  1, p) != 0;
     g_Config.SquarePassPriority    = GetPrivateProfileIntA("MatchAI",     "SquarePassPriority",    1, p) != 0;
     g_Config.LongShotDiscipline    = GetPrivateProfileIntA("MatchAI",     "LongShotDiscipline",    1, p) != 0;
