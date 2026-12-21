@@ -575,65 +575,80 @@ static uint32_t __fastcall Hooked_RollPotentialAbility(void* actualPlayer, void*
 
 // ----------------------------------------------------------------------------
 // 6. NewgenPositionBalance (0x009DA330)
-//    Verified Ghidra ABI: void __thiscall FUN_009da330(int actualPlayer, int* person) -> RET 4
-//    Adjusts ACTUAL_PLAYER (+0x1C..+0x2A) BEFORE attribute generation so attributes match positions!
+//    Verified disassembly at 0x009DA330: custom __thiscall with AND ESP, 0xFFFFFFF8 (RET 0, caller cleans stack)
+//    Uses a naked tail-jump wrapper so ECX, [ESP+4], and caller stack frame remain 100% untouched!
 // ----------------------------------------------------------------------------
-using GenerateAttributes_t = void(__thiscall*)(void* actualPlayer, void* person);
-static GenerateAttributes_t Original_GenerateAttributes = nullptr;
+static void* Original_GenerateAttributes = nullptr;
 
-static void __fastcall Hooked_GenerateAttributes(void* actualPlayer, void* /*edx*/, void* person) {
+static void __cdecl PreGenerateAttributes(void* actualPlayer, void* person) {
     uintptr_t ap = reinterpret_cast<uintptr_t>(actualPlayer);
-    if (g_Config.NewgenPositionBalance && person != nullptr && IsValidPtr(ap, 0x2C)) {
-        uint8_t gk = *reinterpret_cast<uint8_t*>(ap + 0x1C);
-        if (gk < 15) {
-            uint8_t* dl  = reinterpret_cast<uint8_t*>(ap + 0x1E);
-            uint8_t* dc  = reinterpret_cast<uint8_t*>(ap + 0x1F);
-            uint8_t* dr  = reinterpret_cast<uint8_t*>(ap + 0x20);
-            uint8_t  ml  = *reinterpret_cast<uint8_t*>(ap + 0x22);
-            uint8_t  mr  = *reinterpret_cast<uint8_t*>(ap + 0x24);
-            uint8_t  aml = *reinterpret_cast<uint8_t*>(ap + 0x25);
-            uint8_t  amr = *reinterpret_cast<uint8_t*>(ap + 0x27);
-            uint8_t* wbl = reinterpret_cast<uint8_t*>(ap + 0x29);
-            uint8_t* wbr = reinterpret_cast<uint8_t*>(ap + 0x2A);
-
-            ScopedLock lock;
-            bool modified = false;
-
-            if (*dl >= 18 && *wbl < 14) {
-                *wbl = static_cast<uint8_t>(14 + (NextRand() % 5));
-                modified = true;
-            }
-            if (*dr >= 18 && *wbr < 14) {
-                *wbr = static_cast<uint8_t>(14 + (NextRand() % 5));
-                modified = true;
-            }
-
-            if ((ml >= 15 || aml >= 15) && *dl < 12 && *wbl < 12 && (NextRand() % 100) < 28) {
-                *dl  = 20;
-                *wbl = static_cast<uint8_t>(16 + (NextRand() % 5));
-                modified = true;
-            } else if ((mr >= 15 || amr >= 15) && *dr < 12 && *wbr < 12 && (NextRand() % 100) < 28) {
-                *dr  = 20;
-                *wbr = static_cast<uint8_t>(16 + (NextRand() % 5));
-                modified = true;
-            } else if (*dc == 20 && *dl < 10 && *dr < 10 && (NextRand() % 100) < 15) {
-                if ((NextRand() & 1) == 0) {
-                    *dl  = static_cast<uint8_t>(16 + (NextRand() % 5));
-                    *wbl = std::max(*wbl, static_cast<uint8_t>(12));
-                } else {
-                    *dr  = static_cast<uint8_t>(16 + (NextRand() % 5));
-                    *wbr = std::max(*wbr, static_cast<uint8_t>(12));
-                }
-                modified = true;
-            }
-
-            if (modified) {
-                s_NewgenPosBalanced++;
-            }
-        }
+    if (!g_Config.NewgenPositionBalance || person == nullptr || !IsValidPtr(ap, 0x2C)) {
+        return;
     }
 
-    Original_GenerateAttributes(actualPlayer, person);
+    uint8_t gk = *reinterpret_cast<uint8_t*>(ap + 0x1C);
+    if (gk >= 15) {
+        return;
+    }
+
+    uint8_t* dl  = reinterpret_cast<uint8_t*>(ap + 0x1E);
+    uint8_t* dc  = reinterpret_cast<uint8_t*>(ap + 0x1F);
+    uint8_t* dr  = reinterpret_cast<uint8_t*>(ap + 0x20);
+    uint8_t  ml  = *reinterpret_cast<uint8_t*>(ap + 0x22);
+    uint8_t  mr  = *reinterpret_cast<uint8_t*>(ap + 0x24);
+    uint8_t  aml = *reinterpret_cast<uint8_t*>(ap + 0x25);
+    uint8_t  amr = *reinterpret_cast<uint8_t*>(ap + 0x27);
+    uint8_t* wbl = reinterpret_cast<uint8_t*>(ap + 0x29);
+    uint8_t* wbr = reinterpret_cast<uint8_t*>(ap + 0x2A);
+
+    ScopedLock lock;
+    bool modified = false;
+
+    if (*dl >= 18 && *wbl < 14) {
+        *wbl = static_cast<uint8_t>(14 + (NextRand() % 5));
+        modified = true;
+    }
+    if (*dr >= 18 && *wbr < 14) {
+        *wbr = static_cast<uint8_t>(14 + (NextRand() % 5));
+        modified = true;
+    }
+
+    if ((ml >= 15 || aml >= 15) && *dl < 12 && *wbl < 12 && (NextRand() % 100) < 28) {
+        *dl  = 20;
+        *wbl = static_cast<uint8_t>(16 + (NextRand() % 5));
+        modified = true;
+    } else if ((mr >= 15 || amr >= 15) && *dr < 12 && *wbr < 12 && (NextRand() % 100) < 28) {
+        *dr  = 20;
+        *wbr = static_cast<uint8_t>(16 + (NextRand() % 5));
+        modified = true;
+    } else if (*dc == 20 && *dl < 10 && *dr < 10 && (NextRand() % 100) < 15) {
+        if ((NextRand() & 1) == 0) {
+            *dl  = static_cast<uint8_t>(16 + (NextRand() % 5));
+            *wbl = std::max(*wbl, static_cast<uint8_t>(12));
+        } else {
+            *dr  = static_cast<uint8_t>(16 + (NextRand() % 5));
+            *wbr = std::max(*wbr, static_cast<uint8_t>(12));
+        }
+        modified = true;
+    }
+
+    if (modified) {
+        s_NewgenPosBalanced++;
+    }
+}
+
+static void __declspec(naked) Hooked_GenerateAttributes() {
+    __asm {
+        push ecx
+        push edx
+        push dword ptr [esp + 12]
+        push ecx
+        call PreGenerateAttributes
+        add  esp, 8
+        pop  edx
+        pop  ecx
+        jmp  Original_GenerateAttributes
+    }
 }
 
 // ----------------------------------------------------------------------------
