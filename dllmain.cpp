@@ -739,7 +739,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
             if (g_Config.ShowCAAndPAInProfile)           InitUIHelperHooks();
             if (g_Config.ForceContractExpiryRelease)     InitContractHelperHooks();
             if (g_Config.DisableNegativeTrainingEffects) InitTrainingHelperHooks();
-            ManagerReputation::InstallHooks();
+            if (g_Config.UnifiedManagerHiring)           ManagerReputation::InstallHooks();
             MatchAI::InstallHooks();
             MH_EnableHook(MH_ALL_HOOKS);
         }
@@ -750,6 +750,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
         }
         if (g_Config.ForceContractExpiryRelease)     RemoveContractHelperHooks();
         if (g_Config.DisableNegativeTrainingEffects) RemoveTrainingHelperHooks();
+        if (g_Config.UnifiedManagerHiring)           ManagerReputation::RemoveHooks();
         RemoveUIHelperHooks();
         MatchAI::RemoveHooks();
         StartupProfiler::Shutdown();
