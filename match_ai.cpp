@@ -12,7 +12,8 @@
 namespace MatchAI {
 
 // 100% Ghidra-verified function entry points & exact stack cleanups in fm.exe (0x00400000):
-constexpr uintptr_t ADDR_UPDATE_TACTICS       = 0x00A71F70; // __fastcall, 0 stack args
+constexpr uintptr_t ADDR_UPDATE_TACTICS       = 0x00A71F70; // __thiscall, 0 stack args
+constexpr uintptr_t ADDR_TACTICAL_SHIFT       = 0x00A6B3C0; // __thiscall, 1 stack arg (RET 4)
 constexpr uintptr_t ADDR_EVAL_SUBS            = 0x00A83FB0; // __thiscall, 1 stack arg (RET 4)
 constexpr uintptr_t ADDR_EVAL_PASS_OPTIONS    = 0x00AB60D0; // __thiscall, 2 stack args (RET 8)
 constexpr uintptr_t ADDR_CONSTRUCT_NON_PLAYER = 0x00823990; // __fastcall, 0 stack args
@@ -38,16 +39,14 @@ struct ScopedLock {
 struct MatchCounters {
     uint32_t subCooldownNudges = 0;
     uint32_t rubberbandCapped  = 0;
-    uint32_t mentalityChasing  = 0;
-    uint32_t mentalityHolding  = 0;
     uint32_t squarePassBoosts  = 0;
     uint32_t crossRedirects    = 0;
     uint32_t longShotPasses    = 0;
     uint32_t throughBallBoosts = 0;
 
     bool HasActivity() const {
-        return (subCooldownNudges + rubberbandCapped + mentalityChasing +
-                mentalityHolding + squarePassBoosts + crossRedirects +
+        return (subCooldownNudges + rubberbandCapped +
+                squarePassBoosts + crossRedirects +
                 longShotPasses + throughBallBoosts) > 0;
     }
 };
@@ -99,12 +98,10 @@ static void WriteMatchLine(int matchPtr, const MatchCounters& c) {
     FILE* f = nullptr;
     if (fopen_s(&f, GetLogPath().c_str(), "a") == 0 && f) {
         fprintf(f,
-            "[Match 0x%08X] Subs=%u | AntiRB=%u | Ment(Chase=%u,Hold=%u) | Square=%u | Cross=%u | LongShot=%u | ThruBall=%u | Staff=%u\n",
+            "[Match 0x%08X] Subs=%u | AntiRB=%u | Square=%u | Cross=%u | LongShot=%u | ThruBall=%u | Staff=%u\n",
             static_cast<uint32_t>(matchPtr),
             c.subCooldownNudges,
             c.rubberbandCapped,
-            c.mentalityChasing,
-            c.mentalityHolding,
             c.squarePassBoosts,
             c.crossRedirects,
             c.longShotPasses,
@@ -143,6 +140,41 @@ static MatchCounters& GetMatchCountersLocked(int matchPtr) {
 
     s_MatchOrder.push_back(matchPtr);
     return s_MatchTable[matchPtr];
+}
+
+// ----------------------------------------------------------------------------
+// Helper: Freeze AI Tactical Sliders to Base Pre-Match Values
+// ----------------------------------------------------------------------------
+static void EnforceFrozenSliders(uintptr_t teamPtr, uintptr_t matchPtr) {
+    if (!IsValidPtr(teamPtr) || !IsValidPtr(matchPtr)) return;
+    if (((*(uint8_t*)(teamPtr + 0x970)) & 3) != 0) return; // skip human/assisted
+
+    ScopedLock lock;
+    BaseSliders& base = s_BaseSliders[MakeTeamKey((int)matchPtr, teamPtr)];
+    if (!base.captured) {
+        base.mentality   = *(int8_t*)(teamPtr + 0x986);
+        base.directness  = *(int8_t*)(teamPtr + 0x987);
+        base.width       = *(int8_t*)(teamPtr + 0x988);
+        base.tempo       = *(int8_t*)(teamPtr + 0x989);
+        base.creative    = *(int8_t*)(teamPtr + 0x98A);
+        base.timeWasting = *(int8_t*)(teamPtr + 0x98B);
+        base.pressing    = *(int8_t*)(teamPtr + 0x98C);
+        base.captured    = true;
+        return;
+    }
+
+    bool restored = false;
+    if (*(int8_t*)(teamPtr + 0x986) != base.mentality)   { *(int8_t*)(teamPtr + 0x986) = base.mentality;   *(int8_t*)(teamPtr + 0xEB7) = base.mentality;   restored = true; }
+    if (*(int8_t*)(teamPtr + 0x987) != base.directness)  { *(int8_t*)(teamPtr + 0x987) = base.directness;  *(int8_t*)(teamPtr + 0xEB9) = base.directness;  restored = true; }
+    if (*(int8_t*)(teamPtr + 0x988) != base.width)       { *(int8_t*)(teamPtr + 0x988) = base.width;       *(int8_t*)(teamPtr + 0xEB4) = base.width;       restored = true; }
+    if (*(int8_t*)(teamPtr + 0x989) != base.tempo)       { *(int8_t*)(teamPtr + 0x989) = base.tempo;       *(int8_t*)(teamPtr + 0xEB8) = base.tempo;       restored = true; }
+    if (*(int8_t*)(teamPtr + 0x98A) != base.creative)    { *(int8_t*)(teamPtr + 0x98A) = base.creative;    *(int8_t*)(teamPtr + 0xEBA) = base.creative;    restored = true; }
+    if (*(int8_t*)(teamPtr + 0x98B) != base.timeWasting) { *(int8_t*)(teamPtr + 0x98B) = base.timeWasting; *(int8_t*)(teamPtr + 0xEBB) = base.timeWasting; restored = true; }
+    if (*(int8_t*)(teamPtr + 0x98C) != base.pressing)    { *(int8_t*)(teamPtr + 0x98C) = base.pressing;    *(int8_t*)(teamPtr + 0xEB6) = base.pressing;    restored = true; }
+
+    if (restored) {
+        GetMatchCountersLocked((int)matchPtr).rubberbandCapped++;
+    }
 }
 
 // ----------------------------------------------------------------------------
@@ -197,57 +229,53 @@ static void __fastcall Hooked_EvalSubs(void* matchClub, void* /*edx*/, uint8_t f
     }
 
     Original_EvalSubs(matchClub, flags);
+
+    if (IsValidPtr((uintptr_t)matchClub)) {
+        uintptr_t clubPtr  = (uintptr_t)matchClub;
+        uintptr_t matchPtr = *(uintptr_t*)(clubPtr + 0x7E8);
+        uintptr_t teamPtr  = *(uintptr_t*)(clubPtr + 0x530);
+        EnforceFrozenSliders(teamPtr, matchPtr);
+    }
 }
 
 // ----------------------------------------------------------------------------
-// 2. Freeze AI Tactical Sliders to Base Pre-Match Values (0x00A71F70)
+// 2. Freeze AI Tactical Sliders (0x00A71F70 & 0x00A6B3C0 - __thiscall on MATCH_TEAM*)
 // ----------------------------------------------------------------------------
-using UpdateTactics_t = void(__fastcall*)(void* team);
+// 2. Freeze AI Tactical Sliders (0x00A71F70 & 0x00A6B3C0 - __thiscall on MATCH_TEAM*)
+// ----------------------------------------------------------------------------
+using UpdateTactics_t = void(__thiscall*)(void* team);
 static UpdateTactics_t Original_UpdateTactics = nullptr;
 
-static void __fastcall Hooked_UpdateTactics(void* team) {
+static void __fastcall Hooked_UpdateTactics(void* team, void* /*edx*/) {
     if (!IsValidPtr((uintptr_t)team)) return;
     uintptr_t t = (uintptr_t)team;
-
-    if (((*(uint8_t*)(t + 0x970)) & 3) != 0) {
-        Original_UpdateTactics(team);
-        return;
-    }
-
     uintptr_t matchPtr = *(uintptr_t*)(t + 0x64);
-    int tick = IsValidPtr(matchPtr) ? *(int*)(matchPtr + 0x5F254) : 0;
+
+    // Capture initial pre-match sliders BEFORE Original_UpdateTactics modifies them
+    EnforceFrozenSliders(t, matchPtr);
 
     Original_UpdateTactics(team);
 
-    if (!IsValidPtr(matchPtr)) return;
-
-    ScopedLock lock;
-    BaseSliders& base = s_BaseSliders[MakeTeamKey((int)matchPtr, t)];
-    if (!base.captured || tick == 0) {
-        base.mentality   = *(int8_t*)(t + 0x986);
-        base.directness  = *(int8_t*)(t + 0x987);
-        base.width       = *(int8_t*)(t + 0x988);
-        base.tempo       = *(int8_t*)(t + 0x989);
-        base.creative    = *(int8_t*)(t + 0x98A);
-        base.timeWasting = *(int8_t*)(t + 0x98B);
-        base.pressing    = *(int8_t*)(t + 0x98C);
-        base.captured    = true;
-        return;
-    }
-
-    bool restored = false;
-    if (*(int8_t*)(t + 0x986) != base.mentality)   { *(int8_t*)(t + 0x986) = base.mentality;   *(int8_t*)(t + 0xEB7) = base.mentality;   restored = true; }
-    if (*(int8_t*)(t + 0x987) != base.directness)  { *(int8_t*)(t + 0x987) = base.directness;  *(int8_t*)(t + 0xEB9) = base.directness;  restored = true; }
-    if (*(int8_t*)(t + 0x988) != base.width)       { *(int8_t*)(t + 0x988) = base.width;       *(int8_t*)(t + 0xEB4) = base.width;       restored = true; }
-    if (*(int8_t*)(t + 0x989) != base.tempo)       { *(int8_t*)(t + 0x989) = base.tempo;       *(int8_t*)(t + 0xEB8) = base.tempo;       restored = true; }
-    if (*(int8_t*)(t + 0x98A) != base.creative)    { *(int8_t*)(t + 0x98A) = base.creative;    *(int8_t*)(t + 0xEBA) = base.creative;    restored = true; }
-    if (*(int8_t*)(t + 0x98B) != base.timeWasting) { *(int8_t*)(t + 0x98B) = base.timeWasting; *(int8_t*)(t + 0xEBB) = base.timeWasting; restored = true; }
-    if (*(int8_t*)(t + 0x98C) != base.pressing)    { *(int8_t*)(t + 0x98C) = base.pressing;    *(int8_t*)(t + 0xEB6) = base.pressing;    restored = true; }
-
-    if (restored) {
-        GetMatchCountersLocked((int)matchPtr).rubberbandCapped++;
-    }
+    // Immediately revert any slider drift written by Original_UpdateTactics
+    EnforceFrozenSliders(t, matchPtr);
 }
+
+using TacticalShift_t = void(__thiscall*)(void* team, int param);
+static TacticalShift_t Original_TacticalShift = nullptr;
+
+static void __fastcall Hooked_TacticalShift(void* team, void* /*edx*/, int param) {
+    if (!IsValidPtr((uintptr_t)team)) return;
+    uintptr_t t = (uintptr_t)team;
+    uintptr_t matchPtr = *(uintptr_t*)(t + 0x64);
+
+    EnforceFrozenSliders(t, matchPtr);
+
+    Original_TacticalShift(team, param);
+
+    // Prevent formation/role shifts from changing AI team tactical sliders
+    EnforceFrozenSliders(t, matchPtr);
+}
+
 // ----------------------------------------------------------------------------
 // 3. Open-Play Pass, Cross, Long-Shot Discipline & Through-Ball Vision (0x00AB60D0)
 //    Verified pitch coordinates: X in [0..760], Y in [0..1139] (~10.85 units/m)
@@ -353,9 +381,9 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
         }
     }
 
-    // D. BetterCrossTargeting (actionId 0x69 = open-play cross)
+    // D. BetterCrossTargeting (actionId 0x69 = open-play cross; MATCH_PLAYER +0x70 = MATCH_CLUB*)
     if (g_Config.BetterCrossTargeting && actionId == 0x69) {
-        uintptr_t clubPtr = *(uintptr_t*)(p + 0x68);
+        uintptr_t clubPtr = *(uintptr_t*)(p + 0x70);
         if (IsValidPtr(clubPtr)) {
             int currentAerial = GetAerialScore(targetPtr);
             int8_t squadCount = *(int8_t*)(clubPtr + 0x701);
@@ -435,6 +463,11 @@ void InstallHooks() {
         (LPVOID*)&Original_UpdateTactics
     );
     MH_CreateHook(
+        (LPVOID)ADDR_TACTICAL_SHIFT,
+        (LPVOID)&Hooked_TacticalShift,
+        (LPVOID*)&Original_TacticalShift
+    );
+    MH_CreateHook(
         (LPVOID)ADDR_EVAL_SUBS,
         (LPVOID)&Hooked_EvalSubs,
         (LPVOID*)&Original_EvalSubs
@@ -453,10 +486,10 @@ void InstallHooks() {
 
 void RemoveHooks() {
     MH_RemoveHook((LPVOID)ADDR_UPDATE_TACTICS);
+    MH_RemoveHook((LPVOID)ADDR_TACTICAL_SHIFT);
     MH_RemoveHook((LPVOID)ADDR_EVAL_SUBS);
     MH_RemoveHook((LPVOID)ADDR_EVAL_PASS_OPTIONS);
     MH_RemoveHook((LPVOID)ADDR_CONSTRUCT_NON_PLAYER);
-
     if (s_LockInit) {
         EnterCriticalSection(&s_Lock);
         for (int matchPtr : s_MatchOrder) {
@@ -471,7 +504,6 @@ void RemoveHooks() {
         LeaveCriticalSection(&s_Lock);
         DeleteCriticalSection(&s_Lock);
         s_LockInit = false;
+        }
     }
-}
-
 } // namespace MatchAI
