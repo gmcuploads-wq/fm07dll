@@ -17,16 +17,16 @@ A modular x86 DirectSound proxy DLL (`dsound.dll`) for **Football Manager 2007 (
 * **Dynamic TV & Prize Money Scaling (`DynamicTVMoney`)**: Scales television, competition prize, and sponsor payouts (`0x0076AD70`) proportionally to how much a division's reputation has grown or declined since campaign start.
 
 ### Match Engine & Tactical AI
-* **Freeze AI Tactical Sliders (`FreezeAITactics`)**: Locks AI team tactical sliders (Mentality, Directness, Width, Tempo, Creative Freedom, Time Wasting, Closing Down) to their pre-kickoff values (`0x00A71F70` / `0x00A6B3C0`) to prevent artificial mid-match rubberbanding.
+* **Freeze AI Tactical Sliders (`FreezeAITactics`)**: Locks AI team tactical sliders (Mentality, Directness, Width, Tempo, Creative Freedom, Time Wasting, Closing Down) to their pre-kickoff values (`0x00A71F70` / `0x00A75E00`) to prevent artificial mid-match rubberbanding.
 * **Smart Substitutions (`SmartSubstitutions`)**: Reduces AI substitution cooldown timers (`0x00A83FB0`) between minutes 46 and 88 when outfield players become heavily fatigued (`Condition < 60%` after 55', or `< 50%` after 46').
 * **Square Pass & Cutback Priority (`SquarePassPriority`)**: Encourages players near the byline or wide penalty area to cut the ball back to open teammates in central scoring zones instead of shooting from tight angles.
 * **Better Cross Targeting (`BetterCrossTargeting`)**: Redirects open-play crosses toward stronger aerial threats (`Heading`, `Jumping`, `Strength`, `Off the Ball`) inside the penalty box while respecting the onside line.
-* **Long-Shot Discipline (`LongShotDiscipline`)**: Discourages players with low `Long Shots` (`< 12/20`) from taking speculative shots from 18–35m when a progressive pass into the box is available.
+* **Long-Shot Discipline (`LongShotDiscipline`)**: Discourages players with low `Long Shots` (`< 58/100`) from taking speculative shots from 18–35m when a progressive pass into the box is available.
 * **Through-Ball Vision (`ThroughBallVision`)**: Rewards high-`Creativity`, `Passing`, and `Decisions` playmakers for threading open-play killer through-balls.
-* **Passive Offside Fix (`FixPassiveOffside`)**: Suppresses false offside flags (`0x00A5C340`) triggered by non-interfering attackers positioned more than ~9.5m away from the ball or pass destination.
+* **Passive Offside Fix (`FixPassiveOffside`)**: Suppresses false offside flags (`0x00A62450`) triggered by non-interfering attackers positioned more than ~9.5m away from the ball or pass destination.
 
 ### Newgens, Staff & Contracts
-* **Newgen Position Balance (`NewgenPositionBalance`)**: Rebalances newgen positional rolling (`0x00BEA790`) so long-term saves continue producing natural fullbacks and wingbacks (`DL`, `DR`, `WBL`, `WBR`).
+* **Newgen Position Balance (`NewgenPositionBalance`)**: Rebalances newgen positional rolling (`0x009DA330`) so long-term saves continue producing natural fullbacks and wingbacks (`DL`, `DR`, `WBL`, `WBR`).
 * **Youth Academy Scaling (`YouthAcademyScaling`)**: Grants a Potential Ability (`PA`) ceiling bonus (`0x00B73DE0`) to youth intakes at clubs with top-tier youth setups (`>= 75` rating via `0x00B582C0`).
 * **Regen Staff Attributes (`RegenStaffAttributes`)**: Seeds uninitialized `0` coaching and judging attributes (`+0x1C..+0x23`) on newly generated staff (`0x00823990`) with realistic starting values (`6..13`).
 * **Hard Contract Expiry (`ForceContractExpiryRelease`, `ApplyToHuman`)**: Forces fixed-term staff and manager contracts (`0x00755FB0`) to expire on their end date (`0x0074E320`) rather than rolling over indefinitely, and guards `CLUB::GetManager` (`0x00B4DE50`) against null-pointer crashes.
@@ -90,6 +90,8 @@ SquarePassPriority=1
 LongShotDiscipline=1
 ; Rewards high-Creativity/Passing playmakers for attempting open-play through-balls
 ThroughBallVision=1
+; Suppresses false offside calls for non-interfering attackers (> 9.5m away)
+FixPassiveOffside=1
 
 [Newgens]
 ; Rebalances newgen position generation so long-term saves produce natural fullbacks and wingbacks (DL/DR/WBL/WBR)
