@@ -17,7 +17,7 @@
 // ============================================================================
 constexpr uintptr_t ADDR_WRITE_COMPRESSED        = 0x00E1B030; // FUN_00e1b030
 constexpr uintptr_t ADDR_READ_COMPRESSED         = 0x00E1B240; // FUN_00e1b240
-constexpr uintptr_t ADDR_COLLECT_FILES           = 0x00DE4FB0; // FUN_00de4fb0 (__thiscall, 5 stack args -> RET 0x14)
+constexpr uintptr_t ADDR_COLLECT_FILES           = 0x00DE4FB0; // FUN_00de4fb0 (__thiscall, 6 stack args -> RET 0x18)
 constexpr uintptr_t ADDR_EXT_MSA                 = 0x01840EB0; // DAT_01840eb0 (".msa")
 constexpr uintptr_t ADDR_RET_AFTER_MSA_COLLECT   = 0x0046FF67; // return address right after CALL 0x00de4fb0
 
@@ -53,8 +53,8 @@ struct SI_Stream {
 
 using WriteCompressed_t  = uint32_t(__thiscall*)(SI_CompressorContext*, SI_Stream*, SI_Stream*);
 using ReadCompressed_t   = bool(__thiscall*)(SI_CompressorContext*, SI_Stream*, SI_Stream*);
-// Verified from Ghidra FUN_00de4fb0: __thiscall with 5 stack arguments (RET 0x14)
-using CollectFiles_t     = void(__thiscall*)(void* thisPtr, uint32_t* outOk, void* ext, int* list, char p5, uint32_t p6);
+// Verified from disassembly at 0x00DE4FF2: RET 0x18 (6 stack arguments)
+using CollectFiles_t     = void(__thiscall*)(void* thisPtr, uint32_t* outOk, void* ext, int* list, int p4, int p5, uint8_t p6);
 using GetUncompSize_t    = int32_t(__thiscall*)(SI_Stream* srcStream);
 using WriteUint32_t      = uint8_t(__thiscall*)(void* writeSubObj, uint32_t value);
 using ReadUint32_t       = uint8_t(__thiscall*)(SI_Stream* srcStream, uint32_t* outValue);
@@ -141,20 +141,21 @@ static void __fastcall Hooked_CollectFiles(
     uint32_t* outOk,
     void* ext,
     int* list,
-    char p5,
-    uint32_t p6)
+    int p4,
+    int p5,
+    uint8_t p6)
 {
     uintptr_t retAddr = reinterpret_cast<uintptr_t>(_ReturnAddress());
     if (retAddr == ADDR_RET_AFTER_MSA_COLLECT &&
         reinterpret_cast<uintptr_t>(ext) == ADDR_EXT_MSA)
     {
         if (outOk != nullptr) {
-            *outOk = 1;
+            *outOk = 1; // Matches 00de4fdd: MOV dword ptr [EAX], 0x1
         }
         return; // Skip collecting .msa match replay archives during save stage '%'
     }
 
-    Original_CollectFiles(thisPtr, outOk, ext, list, p5, p6);
+    Original_CollectFiles(thisPtr, outOk, ext, list, p4, p5, p6);
 }
 
 // ============================================================================
