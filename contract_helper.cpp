@@ -90,6 +90,25 @@ inline bool PersonIsHuman(void* person) {
     return reinterpret_cast<IsHuman_t>(vtable[0x60 / 4])(baseObj) != 0;
 }
 
+constexpr uintptr_t ADDR_CLUB_GET_MANAGER = 0x00B4DE50; // void* __thiscall(CLUB*, char recursiveFallback)
+using ClubGetManager_t = void*(__fastcall*)(void* thisPtr, void* edx, char recursiveFallback);
+ClubGetManager_t oClubGetManager = nullptr;
+
+void* __fastcall Hook_ClubGetManager(void* thisPtr, void* edx, char recursiveFallback) {
+    // Guard against null CLUB* during recursive parent/affiliate lookup when *(club + 0x70) == nullptr
+    if (!IsReadableMemory(thisPtr, 0x74)) {
+        return nullptr;
+    }
+
+    uintptr_t subObj = *reinterpret_cast<uintptr_t*>(reinterpret_cast<uintptr_t>(thisPtr) + 0x38);
+    if (!IsReadableMemory(reinterpret_cast<void*>(subObj), 0x70)) {
+        // If the sub-struct at +0x38 is missing, return direct manager at +0x70 safely without crashing
+        return *reinterpret_cast<void**>(reinterpret_cast<uintptr_t>(thisPtr) + 0x70);
+    }
+
+    return oClubGetManager(thisPtr, edx, recursiveFallback);
+}
+
 void __fastcall Hook_ProcessPersonContract(void* thisPtr, void* edx, void* person, void** pContract, uint8_t* outHandled) {
     if (g_Config.ForceContractExpiryRelease &&
         thisPtr != nullptr &&
