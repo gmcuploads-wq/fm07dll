@@ -87,15 +87,17 @@ struct MatchCounters {
 };
 
 struct BaseSliders {
-    int8_t mentality   = 0;
-    int8_t directness  = 0;
-    int8_t width       = 0;
-    int8_t tempo       = 0;
-    int8_t creative    = 0;
-    int8_t timeWasting = 0;
-    int8_t pressing    = 0;
-    int    lastTick    = -1;
-    bool   captured    = false;
+    int8_t   mentality   = 0;
+    int8_t   directness  = 0;
+    int8_t   width       = 0;
+    int8_t   tempo       = 0;
+    int8_t   creative    = 0;
+    int8_t   timeWasting = 0;
+    int8_t   pressing    = 0;
+    int32_t  formationId = 0;
+    uint32_t tacticMask  = 0;
+    int      lastTick    = -1;
+    bool     captured    = false;
 };
 
 static std::unordered_map<int, MatchCounters> s_MatchTable;
@@ -187,10 +189,14 @@ static MatchCounters& GetMatchCountersLocked(int matchPtr) {
 // ----------------------------------------------------------------------------
 static void EnforceFrozenSliders(uintptr_t teamPtr, uintptr_t matchPtr) {
     if (!g_Config.FreezeAITactics) return;
-    if (!IsValidPtr(teamPtr, 0xEC0) || !IsValidPtr(matchPtr, 0x653B0)) return;
+    if (!IsValidPtr(teamPtr, 0xF70) || !IsValidPtr(matchPtr, 0x653B0)) return;
     if (((*reinterpret_cast<uint8_t*>(teamPtr + 0x970)) & 3) != 0) return; // skip human/assisted
 
     int currentTick = *reinterpret_cast<int*>(matchPtr + 0x5F254);
+    int8_t redCards     = *reinterpret_cast<int8_t*>(teamPtr + 0x974);
+    int8_t injuryFlag   = *reinterpret_cast<int8_t*>(teamPtr + 0x984);
+    int8_t emergencySub = *reinterpret_cast<int8_t*>(teamPtr + 0x9A8);
+    bool forcedByCardOrInjury = (redCards > 0 || injuryFlag != 0 || emergencySub != 0);
 
     ScopedLock lock;
     BaseSliders& base = s_BaseSliders[MakeTeamKey(static_cast<int>(matchPtr), teamPtr)];
@@ -208,6 +214,8 @@ static void EnforceFrozenSliders(uintptr_t teamPtr, uintptr_t matchPtr) {
         base.creative    = *reinterpret_cast<int8_t*>(teamPtr + 0x98A);
         base.timeWasting = *reinterpret_cast<int8_t*>(teamPtr + 0x98B);
         base.pressing    = *reinterpret_cast<int8_t*>(teamPtr + 0x98C);
+        base.formationId = *reinterpret_cast<int32_t*>(teamPtr + 0xF6C);
+        base.tacticMask  = *reinterpret_cast<uint32_t*>(teamPtr + 0x8F8);
         base.captured    = true;
 
         *reinterpret_cast<int8_t*>(teamPtr + 0xEB7) = base.mentality;
@@ -228,6 +236,15 @@ static void EnforceFrozenSliders(uintptr_t teamPtr, uintptr_t matchPtr) {
     if (*reinterpret_cast<int8_t*>(teamPtr + 0x98A) != base.creative)    { *reinterpret_cast<int8_t*>(teamPtr + 0x98A) = base.creative;    *reinterpret_cast<int8_t*>(teamPtr + 0xEBA) = base.creative;    restored = true; }
     if (*reinterpret_cast<int8_t*>(teamPtr + 0x98B) != base.timeWasting) { *reinterpret_cast<int8_t*>(teamPtr + 0x98B) = base.timeWasting; *reinterpret_cast<int8_t*>(teamPtr + 0xEBB) = base.timeWasting; restored = true; }
     if (*reinterpret_cast<int8_t*>(teamPtr + 0x98C) != base.pressing)    { *reinterpret_cast<int8_t*>(teamPtr + 0x98C) = base.pressing;    *reinterpret_cast<int8_t*>(teamPtr + 0xEB6) = base.pressing;    restored = true; }
+
+    // Restore pre-kickoff formation unless forced to reshuffle by a red card or injury
+    if (!forcedByCardOrInjury && base.formationId != 0) {
+        if (*reinterpret_cast<int32_t*>(teamPtr + 0xF6C) != base.formationId) {
+            *reinterpret_cast<int32_t*>(teamPtr + 0xF6C) = base.formationId;
+            *reinterpret_cast<uint32_t*>(teamPtr + 0x8F8) = base.tacticMask;
+            restored = true;
+        }
+    }
 
     if (restored) {
         GetMatchCountersLocked(static_cast<int>(matchPtr)).rubberbandCapped++;
