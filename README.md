@@ -106,8 +106,6 @@ ApplyToHuman=1
 [BugFixes]
 ; Prevents newly generated regen staff from spawning with 0 in coaching and judging attributes
 RegenStaffAttributes=1
-; Prevents non-interfering players far from the ball from triggering false offside disallowed goals (1 = on, 0 = off)
-FixPassiveOffside=1
 
 [Diagnostics]
 ; Logs per-match AI trigger counts and newgen/regen telemetry to fm07_match_ai.log (1 = on, 0 = off)
