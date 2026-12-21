@@ -112,7 +112,7 @@ void WriteCAIntoVariant(void* outVariant, int16_t ca) {
     VariantDtor(tempVariant);
 }
 
-bool TryReadActualPlayerCA(uintptr_t actualPlayer, int16_t* outCA) {
+bool TryReadActualPlayerCA(uintptr_t actualPlayer, int16_t* outCA, int16_t* outPA = nullptr, int16_t* outHeight = nullptr) {
     if (!IsReadablePtr(reinterpret_cast<const void*>(actualPlayer), 0x22)) {
         return false;
     }
@@ -129,8 +129,39 @@ bool TryReadActualPlayerCA(uintptr_t actualPlayer, int16_t* outCA) {
         return false;
     }
 
-    if (outCA) *outCA = ca;
+    if (outCA)     *outCA     = ca;
+    if (outPA)     *outPA     = pa;
+    if (outHeight) *outHeight = height;
     return true;
+}
+
+int16_t FindCAFromPersonPtr(uintptr_t personPtr, int16_t expectedHeight, int16_t expectedPA) {
+    if (!IsReadablePtr(reinterpret_cast<const void*>(personPtr), 0x40)) {
+        return 0;
+    }
+
+    // 1. Check direct pointer fields on PERSON (+0x04..+0xB0)
+    for (int off = 0x04; off <= 0xB0; off += 4) {
+        if (!IsReadablePtr(reinterpret_cast<const void*>(personPtr + off), 4)) break;
+        uintptr_t subPtr = *reinterpret_cast<uintptr_t*>(personPtr + off);
+        int16_t ca = 0, pa = 0, height = 0;
+        if (TryReadActualPlayerCA(subPtr, &ca, &pa, &height) &&
+            pa == expectedPA && height == expectedHeight) {
+            return ca;
+        }
+    }
+
+    // 2. Check inline embedded ACTUAL_PLAYER subobject (+0x40..+0x160)
+    for (int off = 0x40; off <= 0x160; off += 4) {
+        uintptr_t candInline = personPtr + off;
+        int16_t ca = 0, pa = 0, height = 0;
+        if (TryReadActualPlayerCA(candInline, &ca, &pa, &height) &&
+            pa == expectedPA && height == expectedHeight) {
+            return ca;
+        }
+    }
+
+    return 0;
 }
 
 // 1. Squad View & Search Tables (0x009D4BB0)
@@ -150,27 +181,25 @@ bool __fastcall Hooked_ActualPlayerGetProp(int* propObj, void* /*edx*/, uint32_t
 }
 
 // 2. Player Personal / Profile Screen (0x00546760)
-// Layout after deserialization:
-//   +0x1364 (uint8_t) : is_player
-//   +0x1436 (int16_t) : height (cm)
-//   +0x1438 (int16_t) : potential ability (PA)
-//   +0x143A (int16_t) : current ability (CA)
 void __fastcall Hooked_DeserializeProfile(void* panel, void* /*edx*/, int msg) {
     Original_DeserializeProfile(panel, msg);
 
-    if (!IsReadablePtr(panel, 0x143C)) return;
+    if (!IsReadablePtr(panel, 0x143A)) return;
 
     uintptr_t p = reinterpret_cast<uintptr_t>(panel);
     uint8_t isPlayer = *reinterpret_cast<uint8_t*>(p + 0x1364);
     if (isPlayer == 0) return;
 
-    int16_t* heightPtr = reinterpret_cast<int16_t*>(p + 0x1436);
-    int16_t  height    = *heightPtr;
-    int16_t  pa        = *reinterpret_cast<int16_t*>(p + 0x1438);
-    int16_t  ca        = *reinterpret_cast<int16_t*>(p + 0x143A);
+    uintptr_t personPtr = *reinterpret_cast<uintptr_t*>(p + 0x1294);
+    int16_t*  heightPtr = reinterpret_cast<int16_t*>(p + 0x1436);
+    int16_t   height    = *heightPtr;
+    int16_t   pa        = *reinterpret_cast<int16_t*>(p + 0x1438);
 
-    if (height >= 120 && height <= 230 && pa != 0 && pa >= -10 && pa <= 200 && ca > 0 && ca <= 200) {
-        *heightPtr = ca;
+    if (height >= 120 && height <= 230 && pa != 0 && pa >= -10 && pa <= 200) {
+        int16_t ca = FindCAFromPersonPtr(personPtr, height, pa);
+        if (ca > 0 && ca <= 200) {
+            *heightPtr = ca;
+        }
     }
 }
 
