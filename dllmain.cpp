@@ -734,6 +734,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
             InitMediaCrashGuard();
             if (g_Config.MediaHelper)                    InitMediaHelperHooks();
             if (g_Config.AutoSplitViewPlay)              InitMatchHelperHooks();
+            if (g_Config.FixPassiveOffside || g_Config.DebugLogging) InitOffsideFixHooks();
             if (g_Config.PromotedBoardFix)               InitBoardHelperHooks();
             if (g_Config.ShowCAAndPAInProfile)           InitUIHelperHooks();
             if (g_Config.ForceContractExpiryRelease)     InitContractHelperHooks();
