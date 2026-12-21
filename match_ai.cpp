@@ -78,19 +78,22 @@ static inline bool IsHumanInvolvedMatch(uintptr_t matchPtr, uintptr_t knownTeamP
 // Per-Match Telemetry & Frozen Base Sliders
 // ----------------------------------------------------------------------------
 struct MatchCounters {
-    uint32_t subCooldownNudges = 0;
-    uint32_t rubberbandCapped  = 0;
-    uint32_t squarePassBoosts  = 0;
-    uint32_t crossRedirects    = 0;
-    uint32_t longShotPasses    = 0;
-    uint32_t throughBallBoosts = 0;
+    uint32_t subCooldownNudges        = 0;
+    uint32_t rubberbandCapped         = 0;
+    uint32_t squarePassBoosts         = 0;
+    uint32_t crossRedirects           = 0;
+    uint32_t longShotPasses           = 0;
+    uint32_t throughBallBoosts        = 0;
+    uint32_t passiveOffsideSuppressed = 0;
 
     bool HasActivity() const {
         return (subCooldownNudges + rubberbandCapped +
                 squarePassBoosts + crossRedirects +
-                longShotPasses + throughBallBoosts) > 0;
+                longShotPasses + throughBallBoosts +
+                passiveOffsideSuppressed) > 0;
     }
 };
+
 
 struct BaseSliders {
     int8_t mentality   = 0;
@@ -142,7 +145,7 @@ static void WriteMatchLine(int matchPtr, const MatchCounters& c) {
     FILE* f = nullptr;
     if (fopen_s(&f, GetLogPath().c_str(), "a") == 0 && f) {
         fprintf(f,
-            "[Match 0x%08X] Subs=%u | AntiRB=%u | Square=%u | Cross=%u | LongShot=%u | ThruBall=%u | Staff=%u | PosBal=%u | YouthPA=%u\n",
+            "[Match 0x%08X] Subs=%u | AntiRB=%u | Square=%u | Cross=%u | LongShot=%u | ThruBall=%u | OffsideFix=%u | Staff=%u | PosBal=%u | YouthPA=%u\n",
             static_cast<uint32_t>(matchPtr),
             c.subCooldownNudges,
             c.rubberbandCapped,
@@ -150,10 +153,12 @@ static void WriteMatchLine(int matchPtr, const MatchCounters& c) {
             c.crossRedirects,
             c.longShotPasses,
             c.throughBallBoosts,
+            c.passiveOffsideSuppressed,
             s_RegenStaffSeeded,
             s_NewgenPosBalanced,
             s_YouthPABoosted
         );
+
         fclose(f);
     }
 }
