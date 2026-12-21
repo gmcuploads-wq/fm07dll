@@ -18,7 +18,7 @@ struct FM07Config {
 
     // [MatchAI]
     bool SmartSubstitutions    = true;
-    bool AdaptiveAIMentality   = true;
+    bool FreezeAITactics = true;
     bool BetterCrossTargeting  = true;
     bool SquarePassPriority    = true;
     bool LongShotDiscipline    = true;
