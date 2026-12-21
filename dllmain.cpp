@@ -714,20 +714,23 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
             if (g_Config.UseZstdCompression) {
                 InitSaveHelperHooks();
             }
+
             if (g_Config.DynamicLeagueRep) {
                 MH_CreateHook(
-                reinterpret_cast(ADDR_FINANCE_TICK),
-                reinterpret_cast(&Hooked_FinanceTick),
-                reinterpret_cast<LPVOID*>(&Original_FinanceTick)
+                    reinterpret_cast<LPVOID>(ADDR_FINANCE_TICK),
+                    reinterpret_cast<LPVOID>(&Hooked_FinanceTick),
+                    reinterpret_cast<LPVOID*>(&Original_FinanceTick)
                 );
             }
+
             if (g_Config.DynamicTVMoney) {
                 MH_CreateHook(
-                reinterpret_cast(ADDR_PROCESS_PAYMENT),
-                reinterpret_cast(&Hooked_ProcessPayment),
-                reinterpret_cast<LPVOID*>(&Original_ProcessPayment)
+                    reinterpret_cast<LPVOID>(ADDR_PROCESS_PAYMENT),
+                    reinterpret_cast<LPVOID>(&Hooked_ProcessPayment),
+                    reinterpret_cast<LPVOID*>(&Original_ProcessPayment)
                 );
             }
+
             InitMediaCrashGuard();
             if (g_Config.MediaHelper)                    InitMediaHelperHooks();
             if (g_Config.AutoSplitViewPlay)              InitMatchHelperHooks();
@@ -737,22 +740,23 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
             if (g_Config.DisableNegativeTrainingEffects) InitTrainingHelperHooks();
             MatchAI::InstallHooks();
             MH_EnableHook(MH_ALL_HOOKS);
-            }
-            } else if (reason == DLL_PROCESS_DETACH) {
-                MH_DisableHook(MH_ALL_HOOKS);
-            if (g_Config.UseZstdCompression) {
-                RemoveSaveHelperHooks();
-            }
-            if (g_Config.ForceContractExpiryRelease)     RemoveContractHelperHooks();
-            if (g_Config.DisableNegativeTrainingEffects) RemoveTrainingHelperHooks();
-            RemoveUIHelperHooks();
-            MatchAI::RemoveHooks();
-            StartupProfiler::Shutdown();
-            MH_Uninitialize();
-            if (g_VehHandle != nullptr) {
-                RemoveVectoredExceptionHandler(g_VehHandle);
-                g_VehHandle = nullptr;
-                }
         }
-            return TRUE;
+    } else if (reason == DLL_PROCESS_DETACH) {
+        MH_DisableHook(MH_ALL_HOOKS);
+        if (g_Config.UseZstdCompression) {
+            RemoveSaveHelperHooks();
+        }
+        if (g_Config.ForceContractExpiryRelease)     RemoveContractHelperHooks();
+        if (g_Config.DisableNegativeTrainingEffects) RemoveTrainingHelperHooks();
+        RemoveUIHelperHooks();
+        MatchAI::RemoveHooks();
+        StartupProfiler::Shutdown();
+        MH_Uninitialize();
+
+        if (g_VehHandle != nullptr) {
+            RemoveVectoredExceptionHandler(g_VehHandle);
+            g_VehHandle = nullptr;
+        }
+    }
+    return TRUE;
 }
