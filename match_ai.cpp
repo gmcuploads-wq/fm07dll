@@ -535,29 +535,24 @@ static uintptr_t ResolvePlayerClub(uintptr_t actualPlayer) {
 
 // ----------------------------------------------------------------------------
 // 5. YouthAcademyScaling (0x00B73DE0 + 0x00B582C0)
-//    Verified Ghidra ABI: uint32_t __thiscall FUN_00b73de0(int param_1, uint32_t param_2) -> RET 4
+//    Verified disassembly at 0x00B73DFA & 0x00B73E72: __thiscall with 2 stack args (club, role) -> RET 8
 // ----------------------------------------------------------------------------
-using RollPotentialAbility_t = uint32_t(__thiscall*)(void* actualPlayer, uint32_t param2);
+using RollPotentialAbility_t = uint32_t(__thiscall*)(void* actualPlayer, int club, char role);
 using GetYouthSetupRating_t  = int(__fastcall*)(int club);
 
 static RollPotentialAbility_t Original_RollPotentialAbility = nullptr;
 static const GetYouthSetupRating_t Native_GetYouthSetupRating =
     reinterpret_cast<GetYouthSetupRating_t>(ADDR_GET_YOUTH_SETUP_RATING);
 
-static uint32_t __fastcall Hooked_RollPotentialAbility(void* actualPlayer, void* /*edx*/, uint32_t param2) {
-    uint32_t ret = Original_RollPotentialAbility(actualPlayer, param2);
+static uint32_t __fastcall Hooked_RollPotentialAbility(void* actualPlayer, void* /*edx*/, int club, char role) {
+    uint32_t ret = Original_RollPotentialAbility(actualPlayer, club, role);
 
     uintptr_t ap = reinterpret_cast<uintptr_t>(actualPlayer);
-    if (!g_Config.YouthAcademyScaling || !IsValidPtr(ap, 0x20)) {
+    if (!g_Config.YouthAcademyScaling || !IsValidPtr(ap, 0x20) || !IsValidPtr(static_cast<uintptr_t>(club), 0xE8)) {
         return ret;
     }
 
-    uintptr_t club = ResolvePlayerClub(ap);
-    if (!IsValidPtr(club, 0xE8)) {
-        return ret;
-    }
-
-    int setupRating = Native_GetYouthSetupRating(static_cast<int>(club));
+    int setupRating = Native_GetYouthSetupRating(club);
     if (setupRating >= 75) {
         int16_t* paPtr = reinterpret_cast<int16_t*>(ap + 0x16);
         int16_t  ca    = *reinterpret_cast<int16_t*>(ap + 0x14);
