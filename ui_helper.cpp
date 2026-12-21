@@ -319,7 +319,7 @@ void RemoveUIHelperHooks() {
         Original_ActualPlayerGetProp = nullptr;
     }
     if (Original_DeserializeProfile) {
-        MH_RemoveHook(reinterpret_cast(ADDR_PROFILE_DESERIALIZE));
+        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_PROFILE_DESERIALIZE));
         Original_DeserializeProfile = nullptr;
     }
     RestoreHeightAndWeightUnitStrings();
