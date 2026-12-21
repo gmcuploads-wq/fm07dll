@@ -145,7 +145,9 @@ static MatchCounters& GetMatchCountersLocked(int matchPtr) {
 // ----------------------------------------------------------------------------
 // Helper: Freeze AI Tactical Sliders to Base Pre-Match Values
 // ----------------------------------------------------------------------------
+
 static void EnforceFrozenSliders(uintptr_t teamPtr, uintptr_t matchPtr) {
+    if (!g_Config.FreezeAITactics) return;
     if (!IsValidPtr(teamPtr) || !IsValidPtr(matchPtr)) return;
     if (((*(uint8_t*)(teamPtr + 0x970)) & 3) != 0) return; // skip human/assisted
 
