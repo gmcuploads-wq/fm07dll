@@ -1,3 +1,5 @@
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
 #include "contract_helper.h"
 #include "config.h"
 #include "MinHook.h"
@@ -63,7 +65,7 @@ inline void* GetPersonBaseSubobject(void* person) {
     uintptr_t vbptr = *reinterpret_cast<uintptr_t*>(p + 4);
     if (!IsReadableMemory(reinterpret_cast<void*>(vbptr), 8)) return nullptr;
 
-    int32_t offset  = *reinterpret_cast<int32_t*>(vbptr + 4);
+    int32_t offset = *reinterpret_cast<int32_t*>(vbptr + 4);
     if (offset < 0 || offset > 0x2000) return nullptr;
 
     void* baseObj = reinterpret_cast<void*>(p + 4 + offset);
@@ -78,8 +80,13 @@ inline void* PersonGetPlayer(void* person) {
     uintptr_t* vtable = *reinterpret_cast<uintptr_t**>(baseObj);
     if (!IsReadableMemory(vtable, 0x294)) return nullptr;
 
+    uintptr_t fnAddr = vtable[0x290 / 4];
+    if (fnAddr < 0x00400000 || fnAddr > 0x01800000 || !IsReadableMemory(reinterpret_cast<const void*>(fnAddr), 4)) {
+        return nullptr;
+    }
+
     using GetPlayer_t = void*(__thiscall*)(void*);
-    return reinterpret_cast<GetPlayer_t>(vtable[0x290 / 4])(baseObj);
+    return reinterpret_cast<GetPlayer_t>(fnAddr)(baseObj);
 }
 
 inline bool PersonIsHuman(void* person) {
@@ -89,8 +96,13 @@ inline bool PersonIsHuman(void* person) {
     uintptr_t* vtable = *reinterpret_cast<uintptr_t**>(baseObj);
     if (!IsReadableMemory(vtable, 0x64)) return false;
 
+    uintptr_t fnAddr = vtable[0x60 / 4];
+    if (fnAddr < 0x00400000 || fnAddr > 0x01800000 || !IsReadableMemory(reinterpret_cast<const void*>(fnAddr), 4)) {
+        return false;
+    }
+
     using IsHuman_t = char(__thiscall*)(void*);
-    return reinterpret_cast<IsHuman_t>(vtable[0x60 / 4])(baseObj) != 0;
+    return reinterpret_cast<IsHuman_t>(fnAddr)(baseObj) != 0;
 }
 
 void* __fastcall Hook_ClubGetManager(void* thisPtr, void* edx, char recursiveFallback) {
@@ -139,8 +151,10 @@ void __fastcall Hook_ProcessPersonContract(void* thisPtr, void* edx, void* perso
 
                 if (expired) {
                     fnReleaseExpiredContract(person, pContract);
-                    if (*pContract == nullptr && outHandled != nullptr) {
-                        *outHandled = 1;
+                    if (*pContract == nullptr) {
+                        if (outHandled != nullptr && IsReadableMemory(outHandled, sizeof(uint8_t))) {
+                            *outHandled = 1;
+                        }
                         return;
                     }
                 }
@@ -154,6 +168,10 @@ void __fastcall Hook_ProcessPersonContract(void* thisPtr, void* edx, void* perso
 } // namespace
 
 void InitContractHelperHooks() {
+    if (!g_Config.ForceContractExpiryRelease) {
+        return;
+    }
+
     MH_CreateHook(
         reinterpret_cast<LPVOID>(ADDR_PROCESS_PERSON_CONTRACT),
         reinterpret_cast<LPVOID>(&Hook_ProcessPersonContract),
