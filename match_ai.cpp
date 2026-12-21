@@ -696,6 +696,99 @@ static void __declspec(naked) Hooked_GenerateAttributes() {
     }
 }
 
+constexpr uintptr_t ADDR_CHECK_OFFSIDE = 0x00A62450; // __thiscall on BALL*, 8 stack args (RET 0x20)
+
+// Add passiveOffsideSuppressed to MatchCounters:
+// uint32_t passiveOffsideSuppressed = 0;
+
+using CheckOffside_t = void*(__thiscall*)(
+    void* ball,
+    void* team,
+    void* passer,
+    void* targetPlayer,
+    char p5,
+    uintptr_t trajectory,
+    char p7,
+    uint32_t* outFlags,
+    int* p9
+);
+
+static CheckOffside_t Original_CheckOffside = nullptr;
+
+static void* __fastcall Hooked_CheckOffside(
+    void* ball,
+    void* /*edx*/,
+    void* team,
+    void* passer,
+    void* targetPlayer,
+    char p5,
+    uintptr_t trajectory,
+    char p7,
+    uint32_t* outFlags,
+    int* p9
+) {
+    void* offsidePlayer = Original_CheckOffside(
+        ball, team, passer, targetPlayer, p5, trajectory, p7, outFlags, p9
+    );
+
+    if (!g_Config.FixPassiveOffside || offsidePlayer == nullptr || offsidePlayer == targetPlayer) {
+        return offsidePlayer;
+    }
+
+    uintptr_t ballPtr = reinterpret_cast<uintptr_t>(ball);
+    uintptr_t teamPtr = reinterpret_cast<uintptr_t>(team);
+    uintptr_t offPtr  = reinterpret_cast<uintptr_t>(offsidePlayer);
+
+    if (!IsValidPtr(ballPtr, 0x68) || !IsValidPtr(teamPtr, 0x974) || !IsValidPtr(offPtr, 0x88)) {
+        return offsidePlayer;
+    }
+
+    uintptr_t matchPtr = *reinterpret_cast<uintptr_t*>(ballPtr + 0x64);
+    if (!IsHumanInvolvedMatch(matchPtr, teamPtr)) {
+        return offsidePlayer;
+    }
+
+    int ox = *reinterpret_cast<int*>(offPtr + 0x44);
+    int oy = *reinterpret_cast<int*>(offPtr + 0x48);
+
+    // Distance from offside player to current ball position (95 units ~= 9.5m)
+    int bx = *reinterpret_cast<int*>(ballPtr + 0x44);
+    int by = *reinterpret_cast<int*>(ballPtr + 0x48);
+    int dxBall = ox - bx;
+    int dyBall = oy - by;
+    if (dxBall * dxBall + dyBall * dyBall <= 95 * 95) {
+        return offsidePlayer;
+    }
+
+    // Distance from offside player to pass/shot destination if trajectory is active
+    if (trajectory != 0 && IsValidPtr(trajectory, 0x40)) {
+        int tx = *reinterpret_cast<int*>(trajectory + 0x34);
+        int ty = *reinterpret_cast<int*>(trajectory + 0x38);
+        int dxDest = ox - tx;
+        int dyDest = oy - ty;
+        if (dxDest * dxDest + dyDest * dyDest <= 95 * 95) {
+            return offsidePlayer;
+        }
+    }
+
+    // Keep offside call if player is directly interfering in the 6-yard box near the goal
+    int goalCenterX = *reinterpret_cast<int*>(offPtr + 0x80);
+    int goalY = (*reinterpret_cast<int8_t*>(offPtr + 0x57) == 0)
+        ? 0
+        : *reinterpret_cast<int*>(offPtr + 0x78);
+    if (std::abs(ox - goalCenterX) < 60 && std::abs(oy - goalY) < 55) {
+        return offsidePlayer;
+    }
+
+    if (outFlags != nullptr && IsValidPtr(reinterpret_cast<uintptr_t>(outFlags), 4)) {
+        *outFlags = 0;
+    }
+
+    ScopedLock lock;
+    GetMatchCountersLocked(static_cast<int>(matchPtr)).passiveOffsideSuppressed++;
+    return nullptr;
+}
+
 // ----------------------------------------------------------------------------
 // Hook Registration
 // ----------------------------------------------------------------------------
