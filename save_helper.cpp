@@ -27,7 +27,7 @@ constexpr uintptr_t ADDR_READ_UINT32             = 0x00DDBEF0; // FUN_00ddbef0
 
 // Zstandard frame magic number (little-endian: 28 B5 2F FD)
 constexpr uint32_t ZSTD_MAGIC                    = 0xFD2FB528;
-constexpr int      ZSTD_COMPRESSION_LEVEL        = 3;
+constexpr int      ZSTD_DEFAULT_LEVEL            = 3;
 constexpr int      ZSTD_WORKER_THREADS           = 0;
 
 // ============================================================================
@@ -51,17 +51,30 @@ struct SI_Stream {
 };
 #pragma pack(pop)
 
-using WriteCompressed_t = uint32_t(__thiscall*)(SI_CompressorContext*, SI_Stream*, SI_Stream*);
-using ReadCompressed_t  = bool(__thiscall*)(SI_CompressorContext*, SI_Stream*, SI_Stream*);
-using CollectFiles_t    = void(__thiscall*)(void* thisPtr, void* dir, void* ext, void* list, int p4, int p5, int p6);
+using WriteCompressed_t  = uint32_t(__thiscall*)(SI_CompressorContext*, SI_Stream*, SI_Stream*);
+using ReadCompressed_t   = bool(__thiscall*)(SI_CompressorContext*, SI_Stream*, SI_Stream*);
+using CollectFiles_t     = void(__thiscall*)(void* thisPtr, void* dir, void* ext, void* list, int p4, int p5, int p6);
+using GetUncompSize_t    = int32_t(__thiscall*)(SI_Stream* srcStream);
+using WriteUint32_t      = uint8_t(__thiscall*)(void* writeSubObj, uint32_t value);
+using ReadUint32_t       = uint8_t(__thiscall*)(SI_Stream* srcStream, uint32_t* outValue);
 
 static WriteCompressed_t Original_WriteCompressed = nullptr;
 static ReadCompressed_t  Original_ReadCompressed  = nullptr;
 static CollectFiles_t    Original_CollectFiles    = nullptr;
 
+static const GetUncompSize_t Native_GetUncompressedSize = reinterpret_cast<GetUncompSize_t>(ADDR_GET_UNCOMP_SIZE);
+static const WriteUint32_t   Native_WriteUint32         = reinterpret_cast<WriteUint32_t>(ADDR_WRITE_UINT32);
+static const ReadUint32_t    Native_ReadUint32          = reinterpret_cast<ReadUint32_t>(ADDR_READ_UINT32);
+
 // ============================================================================
 // Stream & Native Call Helpers
 // ============================================================================
+static inline bool HasValidScratchBuffers(const SI_CompressorContext* ctx) {
+    return ctx != nullptr &&
+           ctx->inBuffer != nullptr && ctx->inBufSize > 0 &&
+           ctx->outBuffer != nullptr && ctx->outBufSize > 0;
+}
+
 static inline bool Stream_Read(SI_Stream* stream, void* dst, int32_t len) {
     using ReadFn = char(__thiscall*)(void*, void*, int32_t);
     auto fn = reinterpret_cast<ReadFn>(stream->vtable[2]);
@@ -97,40 +110,25 @@ static inline void Stream_Seek(SI_Stream* stream, uint32_t pos) {
     reinterpret_cast<SeekFn>(vbVtable[3])(baseObj, pos);
 }
 
-static int32_t Call_GetUncompressedSize(SI_Stream* srcStream) {
-    int32_t result = 0;
-    __asm {
-        mov ecx, srcStream
-        mov eax, ADDR_GET_UNCOMP_SIZE
-        call eax
-        mov result, eax
-    }
-    return result;
+static inline int32_t Call_GetUncompressedSize(SI_Stream* srcStream) {
+    return Native_GetUncompressedSize(srcStream);
 }
 
-static bool Call_WriteUint32(SI_Stream* dstStream, uint32_t value) {
-    uint8_t ok = 0;
+static inline bool Call_WriteUint32(SI_Stream* dstStream, uint32_t value) {
     void* writeSubObj = reinterpret_cast<uint8_t*>(dstStream) + 8;
-    __asm {
-        mov ecx, writeSubObj
-        push value
-        mov eax, ADDR_WRITE_UINT32
-        call eax
-        mov ok, al
-    }
-    return ok != 0;
+    return Native_WriteUint32(writeSubObj, value) != 0;
 }
 
-static bool Call_ReadUint32(SI_Stream* srcStream, uint32_t* outValue) {
-    uint8_t ok = 0;
-    __asm {
-        mov ecx, srcStream
-        push outValue
-        mov eax, ADDR_READ_UINT32
-        call eax
-        mov ok, al
+static inline bool Call_ReadUint32(SI_Stream* srcStream, uint32_t* outValue) {
+    return Native_ReadUint32(srcStream, outValue) != 0;
+}
+
+static inline int GetConfiguredCompressionLevel() {
+    int lvl = g_Config.ZstdCompressionLevel;
+    if (lvl < 1 || lvl > 22) {
+        return ZSTD_DEFAULT_LEVEL;
     }
-    return ok != 0;
+    return lvl;
 }
 
 // ============================================================================
@@ -165,12 +163,14 @@ static uint32_t __fastcall Hooked_WriteCompressed(
     SI_Stream* dstStream,
     SI_Stream* srcStream)
 {
-    if (thisPtr->isCompressed == 0) {
+    if (!thisPtr || !dstStream || !srcStream ||
+        thisPtr->isCompressed == 0 ||
+        !HasValidScratchBuffers(thisPtr))
+    {
         return Original_WriteCompressed(thisPtr, dstStream, srcStream);
     }
 
     int32_t totalUncompressed = Call_GetUncompressedSize(srcStream);
-
     if (totalUncompressed < 65536) {
         return Original_WriteCompressed(thisPtr, dstStream, srcStream);
     }
@@ -179,15 +179,12 @@ static uint32_t __fastcall Hooked_WriteCompressed(
     if (!Call_WriteUint32(dstStream, static_cast<uint32_t>(totalUncompressed))) {
         return 0;
     }
-    if (totalUncompressed == 0) {
-        return 1;
-    }
 
     ZSTD_CCtx* cctx = ZSTD_createCCtx();
     if (!cctx) {
         return 0;
     }
-    ZSTD_CCtx_setParameter(cctx, ZSTD_c_compressionLevel, ZSTD_COMPRESSION_LEVEL);
+    ZSTD_CCtx_setParameter(cctx, ZSTD_c_compressionLevel, GetConfiguredCompressionLevel());
     ZSTD_CCtx_setParameter(cctx, ZSTD_c_nbWorkers, ZSTD_WORKER_THREADS);
 
     int32_t remaining = totalUncompressed;
@@ -238,13 +235,20 @@ static uint32_t __fastcall Hooked_WriteCompressed(
     }
 
     uint32_t endPos = Stream_Tell(dstStream);
+    if (endPos < headerPos + 4) {
+        return 0;
+    }
+
     uint32_t compressedBytes = endPos - headerPos - 4;
     Stream_Seek(dstStream, headerPos);
-    Call_WriteUint32(dstStream, compressedBytes);
+    if (!Call_WriteUint32(dstStream, compressedBytes)) {
+        return 0;
+    }
     Stream_Seek(dstStream, endPos);
 
     return 1;
 }
+
 // ============================================================================
 // Hook 3: FUN_00e1b240 -> Zstandard Stream Decompression (with Zlib Fallback)
 // ============================================================================
@@ -254,7 +258,12 @@ static bool __fastcall Hooked_ReadCompressed(
     SI_Stream* srcStream,
     SI_Stream* dstStream)
 {
-    if (thisPtr->isCompressed == 0) {
+    if (!thisPtr || !srcStream || !dstStream ||
+        thisPtr->isCompressed == 0 ||
+        !HasValidScratchBuffers(thisPtr))
+    {
+        !HasValidScratchBuffers(thisPtr))
+    {
         return Original_ReadCompressed(thisPtr, srcStream, dstStream);
     }
 
@@ -295,6 +304,7 @@ static bool __fastcall Hooked_ReadCompressed(
     uint32_t remaining = compressedSize;
     int chunkCounter = 0;
     bool success = true;
+    size_t lastRet = 1;
 
     while (remaining > 0) {
         int32_t chunkLen = (remaining < static_cast<uint32_t>(thisPtr->inBufSize))
@@ -310,8 +320,9 @@ static bool __fastcall Hooked_ReadCompressed(
         ZSTD_inBuffer input = { thisPtr->inBuffer, static_cast<size_t>(chunkLen), 0 };
         while (input.pos < input.size) {
             ZSTD_outBuffer output = { thisPtr->outBuffer, static_cast<size_t>(thisPtr->outBufSize), 0 };
-            size_t ret = ZSTD_decompressStream(dctx, &output, &input);
-            if (ZSTD_isError(ret)) {
+            size_t prevInPos = input.pos;
+            lastRet = ZSTD_decompressStream(dctx, &output, &input);
+            if (ZSTD_isError(lastRet)) {
                 success = false;
                 break;
             }
@@ -320,6 +331,10 @@ static bool __fastcall Hooked_ReadCompressed(
                     success = false;
                     break;
                 }
+            }
+            if (input.pos == prevInPos && output.pos == 0) {
+                success = false; // Prevent infinite loop on stalled stream
+                break;
             }
         }
         if (!success) break;
@@ -330,7 +345,9 @@ static bool __fastcall Hooked_ReadCompressed(
     }
 
     ZSTD_freeDCtx(dctx);
-    return success;
+
+    // Ensure the Zstd frame actually reached its end-of-frame marker (lastRet == 0)
+    return success && (lastRet == 0);
 }
 
 // ============================================================================
@@ -355,7 +372,16 @@ void InitSaveHelperHooks() {
 }
 
 void RemoveSaveHelperHooks() {
-    MH_DisableHook(reinterpret_cast<LPVOID>(ADDR_COLLECT_FILES));
-    MH_DisableHook(reinterpret_cast<LPVOID>(ADDR_WRITE_COMPRESSED));
-    MH_DisableHook(reinterpret_cast<LPVOID>(ADDR_READ_COMPRESSED));
+    if (Original_CollectFiles) {
+        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_COLLECT_FILES));
+        Original_CollectFiles = nullptr;
+    }
+    if (Original_WriteCompressed) {
+        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_WRITE_COMPRESSED));
+        Original_WriteCompressed = nullptr;
+    }
+    if (Original_ReadCompressed) {
+        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_READ_COMPRESSED));
+        Original_ReadCompressed = nullptr;
+    }
 }
