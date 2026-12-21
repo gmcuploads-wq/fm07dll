@@ -315,11 +315,31 @@ static TacticalShift_t Original_TacticalShift = nullptr;
 
 static void __fastcall Hooked_TacticalShift(void* team, void* /*edx*/, int param) {
     uintptr_t t = reinterpret_cast<uintptr_t>(team);
-    if (!IsValidPtr(t, 0x68)) return;
+    if (!IsValidPtr(t, 0xF70)) return;
     uintptr_t matchPtr = *reinterpret_cast<uintptr_t*>(t + 0x64);
 
     EnforceFrozenSliders(t, matchPtr);
+
+    // When FreezeAITactics is active, block erratic score/clock-driven formation flips
+    // for AI teams unless forced by a red card or injury reshuffle.
+    if (g_Config.FreezeAITactics && (((*reinterpret_cast<uint8_t*>(t + 0x970)) & 3) == 0)) {
+        int8_t redCards      = *reinterpret_cast<int8_t*>(t + 0x974);
+        int8_t injuryFlag    = *reinterpret_cast<int8_t*>(t + 0x984);
+        int8_t emergencySub  = *reinterpret_cast<int8_t*>(t + 0x9A8);
+
+        bool forcedByCardOrInjury = (redCards > 0 || injuryFlag != 0 || emergencySub != 0);
+        if (!forcedByCardOrInjury) {
+            if (IsValidPtr(matchPtr, 0x653B0)) {
+                ScopedLock lock;
+                GetMatchCountersLocked(static_cast<int>(matchPtr)).rubberbandCapped++;
+            }
+            return;
+        }
+    }
+
     Original_TacticalShift(team, param);
+
+    // Ensure sliders remain frozen even after a red-card or injury formation reshuffle
     EnforceFrozenSliders(t, matchPtr);
 }
 
