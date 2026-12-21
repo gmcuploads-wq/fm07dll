@@ -19,6 +19,7 @@ constexpr uintptr_t ADDR_UPDATE_TACTICS         = 0x00A71F70; // __thiscall, 0 s
 constexpr uintptr_t ADDR_AI_SET_FORMATION       = 0x00A75E00; // __thiscall, 1 stack arg (RET 4)
 constexpr uintptr_t ADDR_EVAL_SUBS              = 0x00A83FB0; // __thiscall on MATCH_TEAM*, 1 stack arg (RET 4)
 constexpr uintptr_t ADDR_EVAL_PASS_OPTIONS      = 0x00AB60D0; // __thiscall on MATCH_PLAYER*, 2 stack args (RET 8)
+constexpr uintptr_t ADDR_CHECK_OFFSIDE          = 0x00A62450; // __thiscall on BALL*, 8 stack args (RET 0x20)
 constexpr uintptr_t ADDR_CONSTRUCT_NON_PLAYER   = 0x00823990; // __fastcall, 0 stack args
 constexpr uintptr_t ADDR_ROLL_POTENTIAL_ABILITY = 0x00B73DE0; // __thiscall, 2 stack args (RET 8)
 constexpr uintptr_t ADDR_GENERATE_ATTRIBUTES    = 0x009DA330; // custom __thiscall with AND ESP,-8 (RET 0)
@@ -109,7 +110,6 @@ struct MatchCounters {
     }
 };
 
-
 struct BaseSliders {
     int8_t mentality   = 0;
     int8_t directness  = 0;
@@ -125,6 +125,7 @@ struct BaseSliders {
 static std::unordered_map<int, MatchCounters> s_MatchTable;
 static std::deque<int> s_MatchOrder;
 static std::unordered_map<uint64_t, BaseSliders> s_BaseSliders;
+static std::unordered_map<uint64_t, int> s_LastSubNudgeTick;
 static uint32_t s_RegenStaffSeeded  = 0;
 static uint32_t s_NewgenPosBalanced = 0;
 static uint32_t s_YouthPABoosted    = 0;
@@ -173,7 +174,6 @@ static void WriteMatchLine(int matchPtr, const MatchCounters& c) {
             s_NewgenPosBalanced,
             s_YouthPABoosted
         );
-
         fclose(f);
     }
 }
@@ -202,8 +202,14 @@ static MatchCounters& GetMatchCountersLocked(int matchPtr) {
                 ++bIt;
             }
         }
+        for (auto nIt = s_LastSubNudgeTick.begin(); nIt != s_LastSubNudgeTick.end(); ) {
+            if (static_cast<uint32_t>(nIt->first >> 32) == oldHi) {
+                nIt = s_LastSubNudgeTick.erase(nIt);
+            } else {
+                ++nIt;
+            }
+        }
     }
-
     s_MatchOrder.push_back(matchPtr);
     return s_MatchTable[matchPtr];
 }
@@ -316,11 +322,22 @@ static void __fastcall Hooked_EvalSubs(void* matchTeam, void* /*edx*/, uint8_t f
             }
 
             if (hasTiredOutfielder) {
+                int currentClock = *reinterpret_cast<int*>(matchPtr + 0x5F250);
                 int* lastSubClock = reinterpret_cast<int*>(teamPtr + 0xA08);
-                if (*lastSubClock > 1200) {
-                    *lastSubClock -= 1200;
-                    ScopedLock lock;
-                    GetMatchCountersLocked(static_cast<int>(matchPtr)).subCooldownNudges++;
+
+                ScopedLock lock;
+                uint64_t teamKey = MakeTeamKey(static_cast<int>(matchPtr), teamPtr);
+                int& lastNudge = s_LastSubNudgeTick[teamKey];
+
+                // Enforce at least 5 match minutes (1200 ticks) between nudges so AI spaces out subs
+                if (currentClock - lastNudge >= 1200 && *lastSubClock > 1200) {
+                    int minAllowedClock = std::max(1200, currentClock - 3600);
+                    int nudgedClock = std::max(minAllowedClock, *lastSubClock - 1800);
+                    if (nudgedClock < *lastSubClock) {
+                        *lastSubClock = nudgedClock;
+                        lastNudge = currentClock;
+                        GetMatchCountersLocked(static_cast<int>(matchPtr)).subCooldownNudges++;
+                    }
                 }
             }
         }
@@ -393,7 +410,6 @@ static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/, int para
     Original_AISetFormation(team, param);
     EnforceFrozenSliders(t, matchPtr);
 }
-
 // ----------------------------------------------------------------------------
 // 3. Open-Play Pass, Cross, Long-Shot Discipline & Through-Ball Vision (0x00AB60D0)
 //    Verified from FUN_00ab60d0:
@@ -480,15 +496,15 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
         }
     }
 
-    // B. LongShotDiscipline
-    if (g_Config.LongShotDiscipline && distToGoalLine >= 200 && distToGoalLine <= 380) {
+    // B. LongShotDiscipline (proportional boost for viable progressive passes)
+    if (g_Config.LongShotDiscipline && distToGoalLine >= 200 && distToGoalLine <= 380 && passScore >= 40) {
         int longShotsAttr   = *reinterpret_cast<int*>(p + 0xF48);
         int longShotsSlider = *reinterpret_cast<int*>(p + 0x1014);
         if (longShotsAttr < 58 && longShotsSlider < 15 &&
             (targetDistToGoalLine + 15 < distToGoalLine || targetDistToGoalLine < 195) &&
             targetLateralOffset < 190) {
             int decisions = *reinterpret_cast<int*>(p + 0xF64);
-            int bonus = 120 + decisions * 2;
+            int bonus = std::max(120, passScore / 3) + decisions * 2;
             passScore += bonus;
             outBestPass[0x0C] = passScore;
             addLongShot++;
@@ -509,13 +525,18 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
         }
     }
 
-    // D. BetterCrossTargeting (0x69 = open-play cross)
+    // D. BetterCrossTargeting (0x69 = open-play cross, verifies onside & unmarked target)
     if (g_Config.BetterCrossTargeting && actionId == 0x69) {
         uintptr_t clubPtr    = *reinterpret_cast<uintptr_t*>(p + 0x70);
         uintptr_t oppTeamPtr = *reinterpret_cast<uintptr_t*>(p + 0x6C);
 
         if (IsValidPtr(clubPtr, 0x710) && IsValidPtr(oppTeamPtr, 0x720)) {
-            int offsideLineY  = *reinterpret_cast<int*>(oppTeamPtr + 0x718);
+            int offsideLineY    = *reinterpret_cast<int*>(oppTeamPtr + 0x718);
+            uintptr_t oppClub   = *reinterpret_cast<uintptr_t*>(oppTeamPtr + 0x68);
+            bool hasOppClub     = IsValidPtr(oppClub, 0x640);
+            uint8_t oppCount    = hasOppClub ? *reinterpret_cast<uint8_t*>(oppClub + 0x638) : 0;
+            int* oppPlayers     = hasOppClub ? reinterpret_cast<int*>(oppClub + 0x5DC) : nullptr;
+
             int currentAerial = GetAerialScore(targetPtr);
             int8_t squadCount = *reinterpret_cast<int8_t*>(clubPtr + 0x701);
             int* squadPlayers = reinterpret_cast<int*>(clubPtr + 0x53C);
@@ -530,7 +551,7 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
                 int tx = *reinterpret_cast<int*>(tmAddr + 0x44);
                 int ty = *reinterpret_cast<int*>(tmAddr + 0x48);
 
-                // Ensure target teammate is strictly onside (not past opponent's offside line)
+                // Ensure target teammate is strictly onside
                 bool isOnside = (attackDir == 0)
                     ? (ty >= offsideLineY)
                     : (ty <= offsideLineY);
@@ -540,8 +561,7 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
 
                 int dx = tx - px;
                 int dy = ty - py;
-                int distSq = dx * dx + dy * dy;
-                if (distSq > 450 * 450) {
+                if (dx * dx + dy * dy > 450 * 450) {
                     continue;
                 }
 
@@ -549,8 +569,31 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
                 if (tmDistToGoal < 180 && std::abs(tx - goalCenterX) < 155) {
                     int tmAerial = GetAerialScore(tmAddr);
                     if (tmAerial > currentAerial + 80) {
+                        // Verify no opposing defender is tightly marking/blocking within ~3.8m (38 units)
+                        bool tightlyMarked = false;
+                        for (uint8_t d = 0; d < oppCount && d < 11; ++d) {
+                            uintptr_t oppAddr = static_cast<uintptr_t>(oppPlayers[d]);
+                            if (!IsValidPtr(oppAddr, 0x50)) continue;
+                            int ox = *reinterpret_cast<int*>(oppAddr + 0x44);
+                            int oy = *reinterpret_cast<int*>(oppAddr + 0x48);
+                            int mdx = ox - tx;
+                            int mdy = oy - ty;
+                            if (mdx * mdx + mdy * mdy < 38 * 38) {
+                                tightlyMarked = true;
+                                break;
+                            }
+                        }
+                        if (tightlyMarked) {
+                            continue;
+                        }
+
+                        // Lead the target slightly toward goal while staying onside
+                        int leadY = (attackDir == 0)
+                            ? std::max(offsideLineY, ty - 12)
+                            : std::min(offsideLineY, ty + 12);
+
                         outBestPass[0x01] = tx;
-                        outBestPass[0x02] = ty;
+                        outBestPass[0x02] = leadY;
                         outBestPass[0x0E] = static_cast<int>(tmAddr);
                         passScore += 140;
                         outBestPass[0x0C] = passScore;
@@ -716,11 +759,9 @@ static void __declspec(naked) Hooked_GenerateAttributes() {
     }
 }
 
-constexpr uintptr_t ADDR_CHECK_OFFSIDE = 0x00A62450; // __thiscall on BALL*, 8 stack args (RET 0x20)
-
-// Add passiveOffsideSuppressed to MatchCounters:
-// uint32_t passiveOffsideSuppressed = 0;
-
+// ----------------------------------------------------------------------------
+// 7. FixPassiveOffside (0x00A62450 - __thiscall on BALL*, 8 stack args, RET 0x20)
+// ----------------------------------------------------------------------------
 using CheckOffside_t = void*(__thiscall*)(
     void* ball,
     void* team,
@@ -732,7 +773,6 @@ using CheckOffside_t = void*(__thiscall*)(
     uint32_t* outFlags,
     int* p9
 );
-
 static CheckOffside_t Original_CheckOffside = nullptr;
 
 static void* __fastcall Hooked_CheckOffside(
@@ -778,7 +818,6 @@ static void* __fastcall Hooked_CheckOffside(
         return offsidePlayer;
     }
 
-
     int ox = *reinterpret_cast<int*>(offPtr + 0x44);
     int oy = *reinterpret_cast<int*>(offPtr + 0x48);
 
@@ -791,7 +830,8 @@ static void* __fastcall Hooked_CheckOffside(
         return offsidePlayer;
     }
 
-    // Distance from offside player to pass/shot destination if trajectory is active
+    // Distance from offside player to pass/shot destination if trajectory is active,
+    // or to intended pass recipient when called at kick moment (trajectory == 0)
     if (trajectory != 0 && IsValidPtr(trajectory, 0x40)) {
         int tx = *reinterpret_cast<int*>(trajectory + 0x34);
         int ty = *reinterpret_cast<int*>(trajectory + 0x38);
@@ -799,6 +839,17 @@ static void* __fastcall Hooked_CheckOffside(
         int dyDest = oy - ty;
         if (dxDest * dxDest + dyDest * dyDest <= 95 * 95) {
             return offsidePlayer;
+        }
+    } else if (targetPlayer != nullptr) {
+        uintptr_t recvPtr = reinterpret_cast<uintptr_t>(targetPlayer);
+        if (IsValidPtr(recvPtr, 0x50)) {
+            int rx = *reinterpret_cast<int*>(recvPtr + 0x44);
+            int ry = *reinterpret_cast<int*>(recvPtr + 0x48);
+            int dxRecv = ox - rx;
+            int dyRecv = oy - ry;
+            if (dxRecv * dxRecv + dyRecv * dyRecv <= 95 * 95) {
+                return offsidePlayer;
+            }
         }
     }
 
@@ -852,6 +903,11 @@ void InstallHooks() {
         reinterpret_cast<LPVOID*>(&Original_EvalPassOptions)
     );
     MH_CreateHook(
+        reinterpret_cast<LPVOID>(ADDR_CHECK_OFFSIDE),
+        reinterpret_cast<LPVOID>(&Hooked_CheckOffside),
+        reinterpret_cast<LPVOID*>(&Original_CheckOffside)
+    );
+    MH_CreateHook(
         reinterpret_cast<LPVOID>(ADDR_CONSTRUCT_NON_PLAYER),
         reinterpret_cast<LPVOID>(&Hooked_ConstructNonPlayer),
         reinterpret_cast<LPVOID*>(&Original_ConstructNonPlayer)
@@ -885,6 +941,10 @@ void RemoveHooks() {
         MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_EVAL_PASS_OPTIONS));
         Original_EvalPassOptions = nullptr;
     }
+    if (Original_CheckOffside) {
+        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_CHECK_OFFSIDE));
+        Original_CheckOffside = nullptr;
+    }
     if (Original_ConstructNonPlayer) {
         MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_CONSTRUCT_NON_PLAYER));
         Original_ConstructNonPlayer = nullptr;
@@ -912,6 +972,7 @@ void RemoveHooks() {
         s_MatchTable.clear();
         s_MatchOrder.clear();
         s_BaseSliders.clear();
+        s_LastSubNudgeTick.clear();
         LeaveCriticalSection(&s_Lock);
         DeleteCriticalSection(&s_Lock);
         s_LockInit = false;
