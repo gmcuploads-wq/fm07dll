@@ -320,21 +320,32 @@ using AISetFormation_t = void(__thiscall*)(void* team, int param);
 static AISetFormation_t Original_AISetFormation = nullptr;
 
 static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/, int param) {
-    uintptr_t retAddr = reinterpret_cast<uintptr_t>(_ReturnAddress());
     uintptr_t t = reinterpret_cast<uintptr_t>(team);
 
-    // Block periodic in-match formation changes (called from 0x00A841B2 -> ret 0x00A841B7)
-    // for AI teams unless a red card forced a structural reshuffle, while allowing
-    // pre-match kickoff formation setup (0x006AC37D) and red-card reshuffles (0x00A7D7D8).
-    if (g_Config.FreezeAITactics && retAddr == ADDR_RET_INMATCH_FORMATION && IsValidPtr(t, 0x980)) {
-        if (((*reinterpret_cast<uint8_t*>(t + 0x970)) & 3) == 0 &&
-            *reinterpret_cast<int8_t*>(t + 0x974) == 0) {
-            uintptr_t matchPtr = *reinterpret_cast<uintptr_t*>(t + 0x64);
-            if (IsValidPtr(matchPtr, 0x653B0)) {
+    if (g_Config.FreezeAITactics && IsValidPtr(t, 0x980)) {
+        uintptr_t matchPtr = *reinterpret_cast<uintptr_t*>(t + 0x64);
+        uintptr_t clubPtr  = *reinterpret_cast<uintptr_t*>(t + 0x68);
+
+        if (IsValidPtr(matchPtr, 0x5F260) &&
+            ((*reinterpret_cast<uint8_t*>(t + 0x970)) & 3) == 0)
+        {
+            int currentTick = *reinterpret_cast<int*>(matchPtr + 0x5F254);
+
+            // Allow pre-kickoff formation setup (currentTick <= 0); once the match is underway,
+            // block AI formation changes unless a red card reduced on-pitch players below 11.
+            bool hasRedCard = false;
+            if (IsValidPtr(clubPtr, 0x708)) {
+                int onPitchCount = *reinterpret_cast<int*>(clubPtr + 0x704);
+                if (onPitchCount > 0 && onPitchCount < 11) {
+                    hasRedCard = true;
+                }
+            }
+
+            if (currentTick > 0 && !hasRedCard) {
                 ScopedLock lock;
                 GetMatchCountersLocked(static_cast<int>(matchPtr)).rubberbandCapped++;
+                return;
             }
-            return;
         }
     }
 
