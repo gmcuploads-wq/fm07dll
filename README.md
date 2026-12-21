@@ -55,7 +55,7 @@ DebugLogging=0
 
 ### 2. 2D Match-Engine AI Enhancements (`[MatchAI]`)
 * **`SmartSubstitutions`**: Reduces the AI substitution cooldown (`team + 0xA08`) when an on-pitch outfielder (`+0xAD4 == 1`) drops below `60%` condition after the 55th minute or `50%` after halftime, preventing late-game exhaustion collapses.
-* **`AdaptiveAIMentality`**: Adjusts AI tactical mentality (`+0x986`), tempo (`+0x989`), and closing down (`+0x98C`) in the closing stages—pushing `+2` mentality/pressing and `+1` tempo when trailing by 1 goal from the 70th minute (within `3500` reputation), and tightening `-2` mentality/tempo when protecting a 1-goal lead from the 80th minute.
+* **`FreezeAITactics`**: Hooks `0x00A71F70`, `0x00A6B3C0`, and `0x00A83FB0` to capture each AI club's pre-kickoff tactical sliders (`+0x986..+0x98C`) before the match engine modifies them, clamping both primary and shadow sliders (`+0xEB4..+0xEBB`) to those baseline values throughout the match to prevent AI rubberbanding.
 * **`SquarePassPriority`**: Rewards square cutbacks (`+420 + (Teamwork + Decisions) * 10`) when an attacker reaches the byline/wide box (`distToGoalLine < 180`, `lateralOffset > 125`) and a teammate is open centrally (`targetLateralOffset < 140`).
 * **`BetterCrossTargeting`**: Intercepts open-play crosses (`actionId == 0x69`) and redirects the target to an on-pitch teammate in the box (`tDistY < 180`, `tLatX < 155`) with a significantly higher aerial profile (`Heading*2 + Jumping*2 + Strength + OffTheBall`).
 * **`LongShotDiscipline`**: Encourages poor-to-average long shooters (`LongShots < 58` on the `0..100` match scale, `~12/20`, with slider `< 15`) in the `200..380` unit (`18m..35m`) zone to lay off progressive passes into space rather than taking low-percentage shots.
