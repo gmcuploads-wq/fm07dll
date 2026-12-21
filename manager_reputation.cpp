@@ -1,3 +1,4 @@
+#include "config.h"
 #include "manager_reputation.h"
 #include <MinHook.h>
 #include <algorithm>
@@ -25,7 +26,7 @@ namespace {
         void* targetNation
     ) {
         int origScore = orig_CalculateJobSuitabilityScore(thisPtr, targetClub, roleFlags, targetNation);
-        if (!thisPtr || !targetClub || origScore <= -2000) {
+        if (!g_Config.UnifiedManagerHiring || !thisPtr || !targetClub || origScore <= -2000) {
             return origScore;
         }
 
