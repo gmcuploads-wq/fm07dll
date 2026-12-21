@@ -10,35 +10,8 @@
 typedef int(__thiscall* tBuildLocalizedString)(void* pThis, const char* str, int arg3);
 static tBuildLocalizedString oBuildLocalizedString = nullptr;
 
-static bool IsSafePtr(uintptr_t addr, size_t size) {
-    if (addr < 0x10000 || addr > 0x7FFEFFFF || size == 0 || addr > UINTPTR_MAX - size) {
-        return false;
-    }
-
-    uintptr_t cur = addr;
-    uintptr_t end = addr + size;
-    while (cur < end) {
-        MEMORY_BASIC_INFORMATION mbi{};
-        if (VirtualQuery(reinterpret_cast<LPCVOID>(cur), &mbi, sizeof(mbi)) == 0) {
-            return false;
-        }
-        if (mbi.State != MEM_COMMIT) {
-            return false;
-        }
-        DWORD prot = mbi.Protect & 0xFF;
-        bool readable = (prot == PAGE_READONLY || prot == PAGE_READWRITE ||
-                         prot == PAGE_WRITECOPY || prot == PAGE_EXECUTE_READ ||
-                         prot == PAGE_EXECUTE_READWRITE || prot == PAGE_EXECUTE_WRITECOPY);
-        if (!readable) {
-            return false;
-        }
-        uintptr_t regionEnd = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
-        if (regionEnd <= cur) {
-            return false;
-        }
-        cur = regionEnd;
-    }
-    return true;
+static inline bool IsSafePtr(uintptr_t addr, size_t size) {
+    return (addr >= 0x00100000 && addr <= 0x7FFEFFFF && size > 0 && addr <= UINTPTR_MAX - size);
 }
 
 static bool PrefixMatchesWithWildcard(const char* str, const char* prefix) {
@@ -128,11 +101,16 @@ static bool IsValidCompObject(uintptr_t compPtr) {
     uintptr_t fnPtr = *reinterpret_cast<uintptr_t*>(vtable + 0x10);
     return IsSafePtr(fnPtr, 4);
 }
-
+static int16_t g_LastScannedNewsCount = -1;
 static void ScanAndLockMustRespond(void* pHumanMgr) {
     __try {
-        bool hasUnansweredMedia = false;
         int16_t count = fnGetNewsCount(pHumanMgr);
+        if (count == g_LastScannedNewsCount) {
+            return;
+        }
+        g_LastScannedNewsCount = count;
+
+        bool hasUnansweredMedia = false;
         int start = (count > 150) ? (count - 150) : 0;
         for (int i = start; i < count; ++i) {
             void* pNews = fnGetNewsItem(pHumanMgr, i);
