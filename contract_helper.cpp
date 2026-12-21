@@ -8,6 +8,7 @@ namespace {
 
 constexpr uintptr_t ADDR_PROCESS_PERSON_CONTRACT  = 0x00755FB0; // void __thiscall(CONTRACT_MANAGER*, void* person, void** pContract, uint8_t* outHandled)
 constexpr uintptr_t ADDR_RELEASE_EXPIRED_CONTRACT = 0x0074E320; // void __thiscall(CONTRACT_MANAGER*, void* person, void** pContract)
+constexpr uintptr_t ADDR_CLUB_GET_MANAGER         = 0x00B4DE50; // void* __thiscall(CLUB*, char recursiveFallback)
 
 constexpr uintptr_t ADDR_CURRENT_DAY_OF_YEAR      = 0x0183FFD8; // int16_t
 constexpr uintptr_t ADDR_CURRENT_YEAR             = 0x0183FFDA; // uint16_t
@@ -15,8 +16,10 @@ constexpr uint16_t  SENTINEL_ROLLING_YEAR         = 0x076C;     // 1900 = Month-
 
 using ProcessPersonContract_t  = void(__fastcall*)(void* thisPtr, void* edx, void* person, void** pContract, uint8_t* outHandled);
 using ReleaseExpiredContract_t = void(__thiscall*)(void* thisPtr, void* person, void** pContract);
+using ClubGetManager_t         = void*(__fastcall*)(void* thisPtr, void* edx, char recursiveFallback);
 
 ProcessPersonContract_t oProcessPersonContract   = nullptr;
+ClubGetManager_t        oClubGetManager          = nullptr;
 auto fnReleaseExpiredContract = reinterpret_cast<ReleaseExpiredContract_t>(ADDR_RELEASE_EXPIRED_CONTRACT);
 
 bool IsReadableMemory(const void* ptr, size_t size) {
@@ -90,19 +93,14 @@ inline bool PersonIsHuman(void* person) {
     return reinterpret_cast<IsHuman_t>(vtable[0x60 / 4])(baseObj) != 0;
 }
 
-constexpr uintptr_t ADDR_CLUB_GET_MANAGER = 0x00B4DE50; // void* __thiscall(CLUB*, char recursiveFallback)
-using ClubGetManager_t = void*(__fastcall*)(void* thisPtr, void* edx, char recursiveFallback);
-ClubGetManager_t oClubGetManager = nullptr;
-
 void* __fastcall Hook_ClubGetManager(void* thisPtr, void* edx, char recursiveFallback) {
-    // Guard against null CLUB* during recursive parent/affiliate lookup when *(club + 0x70) == nullptr
+    // Prevent 0x00B4DE58 null-deref when recursive parent/affiliate lookup passes a null CLUB*
     if (!IsReadableMemory(thisPtr, 0x74)) {
         return nullptr;
     }
 
     uintptr_t subObj = *reinterpret_cast<uintptr_t*>(reinterpret_cast<uintptr_t>(thisPtr) + 0x38);
     if (!IsReadableMemory(reinterpret_cast<void*>(subObj), 0x70)) {
-        // If the sub-struct at +0x38 is missing, return direct manager at +0x70 safely without crashing
         return *reinterpret_cast<void**>(reinterpret_cast<uintptr_t>(thisPtr) + 0x70);
     }
 
@@ -161,11 +159,20 @@ void InitContractHelperHooks() {
         reinterpret_cast<LPVOID>(&Hook_ProcessPersonContract),
         reinterpret_cast<LPVOID*>(&oProcessPersonContract)
     );
+    MH_CreateHook(
+        reinterpret_cast<LPVOID>(ADDR_CLUB_GET_MANAGER),
+        reinterpret_cast<LPVOID>(&Hook_ClubGetManager),
+        reinterpret_cast<LPVOID*>(&oClubGetManager)
+    );
 }
 
 void RemoveContractHelperHooks() {
     if (oProcessPersonContract != nullptr) {
         MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_PROCESS_PERSON_CONTRACT));
         oProcessPersonContract = nullptr;
+    }
+    if (oClubGetManager != nullptr) {
+        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_CLUB_GET_MANAGER));
+        oClubGetManager = nullptr;
     }
 }
