@@ -79,7 +79,7 @@ namespace {
 
         int unifiedScore = effectiveStanding + (gap < 0 ? (gap * 3) / 4 : gap / 2);
 
-        return std::clamp(unifiedScore, -10000, 10000);
+        return (std::max)(-10000, (std::min)(10000, unifiedScore));
     }
 
 } // namespace
