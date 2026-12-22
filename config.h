@@ -24,6 +24,9 @@ struct FM07Config {
 
     // [Training]
     bool DisableNegativeTrainingEffects = true;
+    bool FastPositionTraining = true;
+    int  PositionTrainingMultiplier = 3;
+    bool DisablePositionDecay = true;
 
     // [MatchAI]
     bool SmartSubstitutions             = true;
