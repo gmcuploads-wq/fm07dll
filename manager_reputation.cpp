@@ -1,20 +1,29 @@
 #include "manager_reputation.h"
 #include "config.h"
 #include <MinHook.h>
+#include <windows.h>
 #include <algorithm>
 #include <cstdint>
 
 namespace {
 
     // 0x00984F70: void __thiscall NON_PLAYER::AddCurrentReputation(void* nonPlayerPtr, int16_t delta)
-    // Standard __thiscall (ECX = nonPlayerPtr, [ESP+4] = int16_t delta) — verified LTCG-safe
     constexpr uintptr_t ADDR_ADD_CURRENT_REP = 0x00984F70;
 
     using AddCurrentReputation_t = void(__thiscall*)(void* nonPlayerPtr, int16_t delta);
     AddCurrentReputation_t orig_AddCurrentReputation = nullptr;
 
+    inline bool IsValidPtr(const void* ptr, size_t size = 8) {
+        uintptr_t addr = reinterpret_cast<uintptr_t>(ptr);
+        return (addr >= 0x00100000 && addr <= 0x7FFEFFFF && size > 0 && addr <= UINTPTR_MAX - size);
+    }
+
+    inline bool IsCodePtr(uintptr_t addr) {
+        return (addr >= 0x00400000 && addr <= 0x01800000);
+    }
+
     void __fastcall Hook_AddCurrentReputation(void* nonPlayerPtr, void* /*edx*/, int16_t delta) {
-        if (!nonPlayerPtr) {
+        if (!IsValidPtr(nonPlayerPtr, 0x10)) {
             return;
         }
 
@@ -29,41 +38,64 @@ namespace {
             return;
         }
 
-        // Resolve PERSON virtual base from NON_PLAYER subobject to check IsHuman()
+        // Resolve PERSON virtual base from NON_PLAYER subobject safely
         uintptr_t vbtable = *reinterpret_cast<uintptr_t*>(static_cast<char*>(nonPlayerPtr) + 4);
+        if (!IsValidPtr(reinterpret_cast<void*>(vbtable), 8)) {
+            return;
+        }
+
         int32_t vbOffset = *reinterpret_cast<int32_t*>(vbtable + 4);
+        if (vbOffset < 0 || vbOffset > 0x2000) {
+            return;
+        }
+
         void* personBase = static_cast<char*>(nonPlayerPtr) + vbOffset + 4;
+        if (!IsValidPtr(personBase, 8)) {
+            return;
+        }
+
         uintptr_t* personVtable = *reinterpret_cast<uintptr_t**>(personBase);
+        if (!IsValidPtr(personVtable, 0x104)) {
+            return;
+        }
+
+        // PERSON::is_human() is vtable slot 0x60 / 4 (0x1E0 is get_weight!)
+        uintptr_t isHumanFn = personVtable[0x60 / 4];
+        if (!IsCodePtr(isHumanFn)) {
+            return;
+        }
 
         using IsHuman_t = char(__thiscall*)(void*);
-        bool isHuman = reinterpret_cast<IsHuman_t>(personVtable[0x1E0 / 4])(personBase) != 0;
+        bool isHuman = reinterpret_cast<IsHuman_t>(isHumanFn)(personBase) != 0;
 
         if (delta > 0) {
-            // 1. Lift the artificial 7999 first-year human cap when a positive gain pushed CurrentRep higher
             if (isHuman) {
+                // 1. Lift the artificial 7999 first-year human cap when a positive gain pushed CurrentRep higher
                 int expected = (std::min)(10000, beforeCurrent + static_cast<int>(delta));
                 if (*currentRepPtr == 7999 && expected > 7999) {
                     *currentRepPtr = static_cast<int16_t>(expected);
                 }
 
-                // Credit career trophies from PERSON_RECORD (+0x124 domestic, +0x125 continental)
-                // to compensate for human managers having CA = 0 in 0x009BD970
-                using GetRecord_t = void*(__thiscall*)(void*, int);
-                void* record = reinterpret_cast<GetRecord_t>(personVtable[0x100 / 4])(personBase, 1);
-                if (record) {
-                    uint8_t domesticTitles    = *reinterpret_cast<uint8_t*>(static_cast<char*>(record) + 0x124);
-                    uint8_t continentalTitles = *reinterpret_cast<uint8_t*>(static_cast<char*>(record) + 0x125);
-                    int trophyFloor = (std::min)(9500, 4500 + (domesticTitles * 450) + (continentalTitles * 800));
-                    if (*currentRepPtr < trophyFloor) {
-                        *currentRepPtr = static_cast<int16_t>(trophyFloor);
-                    }
-                    if (*homeRepPtr < trophyFloor) {
-                        *homeRepPtr = static_cast<int16_t>(trophyFloor);
+                // 2. Credit career trophies from PERSON_RECORD (+0x124 domestic, +0x125 continental)
+                uintptr_t getRecordFn = personVtable[0x100 / 4];
+                if (IsCodePtr(getRecordFn)) {
+                    using GetRecord_t = void*(__thiscall*)(void*, int);
+                    void* record = reinterpret_cast<GetRecord_t>(getRecordFn)(personBase, 1);
+                    if (IsValidPtr(record, 0x128)) {
+                        uint8_t domesticTitles    = *reinterpret_cast<uint8_t*>(static_cast<char*>(record) + 0x124);
+                        uint8_t continentalTitles = *reinterpret_cast<uint8_t*>(static_cast<char*>(record) + 0x125);
+                        int trophyFloor = (std::min)(9500, 4500 + (domesticTitles * 450) + (continentalTitles * 800));
+                        if (*currentRepPtr < trophyFloor) {
+                            *currentRepPtr = static_cast<int16_t>(trophyFloor);
+                        }
+                        if (*homeRepPtr < trophyFloor) {
+                            *homeRepPtr = static_cast<int16_t>(trophyFloor);
+                        }
                     }
                 }
             }
 
-            // 2. Keep WorldReputation progressing realistically alongside domestic/current success for all managers
+            // 3. Keep WorldReputation progressing realistically alongside domestic/current success for all managers
             int peakLocal = (std::max)(static_cast<int>(*currentRepPtr), static_cast<int>(*homeRepPtr));
             int minWorld  = (peakLocal * 80) / 100;
             if (*worldRepPtr < minWorld) {
@@ -85,7 +117,8 @@ namespace ManagerReputation {
     }
 
     void RemoveHooks() {
-        MH_DisableHook(reinterpret_cast<LPVOID>(ADDR_ADD_CURRENT_REP));
+        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_ADD_CURRENT_REP));
+        orig_AddCurrentReputation = nullptr;
     }
 
 } // namespace ManagerReputation
