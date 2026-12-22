@@ -125,7 +125,14 @@ void LoadFM07Config() {
     g_Config.NewgenPositionBalance          = GetPrivateProfileIntA("Newgens",     "NewgenPositionBalance",          1, p) != 0;
     g_Config.YouthAcademyScaling            = GetPrivateProfileIntA("Newgens",     "YouthAcademyScaling",            1, p) != 0;
 
-    g_Config.DisableNegativeTrainingEffects = GetPrivateProfileIntA("Training",    "DisableNegativeTrainingEffects", 1, p) != 0;
+    g_Config.DisableNegativeTrainingEffects =
+        GetPrivateProfileIntA("Training", "DisableNegativeTrainingEffects", 1, iniPath) != 0;
+    g_Config.FastPositionTraining =
+        GetPrivateProfileIntA("Training", "FastPositionTraining", 1, iniPath) != 0;
+    g_Config.PositionTrainingMultiplier =
+        GetPrivateProfileIntA("Training", "PositionTrainingMultiplier", 3, iniPath);
+    g_Config.DisablePositionDecay =
+        GetPrivateProfileIntA("Training", "DisablePositionDecay", 1, iniPath) != 0;
 
     g_Config.RegenStaffAttributes           = GetPrivateProfileIntA("BugFixes",    "RegenStaffAttributes",           1, p) != 0;
     g_Config.UnifiedManagerHiring           = GetPrivateProfileIntA("BugFixes",    "UnifiedManagerHiring",           1, p) != 0;
