@@ -6,6 +6,8 @@
 #include <cstdio>
 #include <cstdarg>
 #include <cstring>
+#include <unordered_map>
+#include <vector>
 
 namespace {
 
@@ -37,9 +39,21 @@ const VariantSetInt16_t VariantSetInt16 = reinterpret_cast<VariantSetInt16_t>(AD
 const VariantAssign_t   VariantAssign   = reinterpret_cast<VariantAssign_t>(ADDR_VARIANT_ASSIGN);
 const VariantDtor_t     VariantDtor     = reinterpret_cast<VariantDtor_t>(ADDR_VARIANT_DTOR);
 
-bool s_PatchedHeightStr = false;
-bool s_PatchedWeightStr = false;
-int  s_DebugLogCount    = 0;
+struct PlayerInfo {
+    int32_t uid08;
+    int32_t uid18;
+    int16_t ca;
+    int16_t pa;
+    int16_t height;
+};
+
+// Key: (uint32_t(uint16_t(height)) << 16) | uint16_t(pa)
+std::unordered_map<uint32_t, std::vector<PlayerInfo>> s_HeightPaIndex;
+void** s_TrackedPersonArray = nullptr;
+int    s_TrackedPersonCount = 0;
+bool   s_PatchedHeightStr   = false;
+bool   s_PatchedWeightStr   = false;
+int    s_DebugLogCount      = 0;
 
 void LogUIDebug(const char* fmt, ...) {
     if (s_DebugLogCount >= 25) return;
@@ -154,38 +168,131 @@ bool TryReadActualPlayerCA(uintptr_t actualPlayer, int16_t* outCA, int16_t* outP
     return true;
 }
 
-int16_t FindCAFromPersonPtr(uintptr_t personPtr, int16_t expectedHeight, int16_t expectedPA) {
-    if (!IsReadablePtr(reinterpret_cast<const void*>(personPtr), 0x40)) {
+bool TryResolvePersonArray(uintptr_t tableBase, void*** outPersons, int* outCount) {
+    if (!IsReadablePtr(reinterpret_cast<void*>(tableBase), 8)) return false;
+
+    uintptr_t personArray = *reinterpret_cast<uintptr_t*>(tableBase + 0x04);
+    if (!IsReadablePtr(reinterpret_cast<void*>(personArray), 12)) return false;
+
+    void** rawPersons = *reinterpret_cast<void***>(personArray + 0x04);
+    int    personCnt  = *reinterpret_cast<int*>(personArray + 0x08);
+    if (personCnt <= 0 || personCnt > 500000 ||
+        !IsReadablePtr(rawPersons, static_cast<size_t>(personCnt) * sizeof(void*))) {
+        return false;
+    }
+
+    *outPersons = rawPersons;
+    *outCount   = personCnt;
+    return true;
+}
+
+uint32_t MakeHeightPaKey(int16_t height, int16_t pa) {
+    return (static_cast<uint32_t>(static_cast<uint16_t>(height)) << 16) |
+           static_cast<uint32_t>(static_cast<uint16_t>(pa));
+}
+
+bool ExtractPlayerFromPerson(uint8_t* person, PlayerInfo* outInfo) {
+    if (!IsReadablePtr(person, 0x30)) return false;
+
+    int32_t uid08 = *reinterpret_cast<int32_t*>(person + 0x08);
+    int32_t uid18 = *reinterpret_cast<int32_t*>(person + 0x18);
+
+    // 1) Direct pointer fields on PERSON (+0x04..+0xB0)
+    for (int off = 0x04; off <= 0xB0; off += 4) {
+        if (!IsReadablePtr(person + off, 4)) break;
+        uintptr_t candPtr = *reinterpret_cast<uintptr_t*>(person + off);
+        int16_t ca = 0, pa = 0, height = 0;
+        if (TryReadActualPlayerCA(candPtr, &ca, &pa, &height)) {
+            *outInfo = { uid08, uid18, ca, pa, height };
+            return true;
+        }
+    }
+
+    // 2) Inline embedded ACTUAL_PLAYER subobject (+0x40..+0x160)
+    for (int off = 0x40; off <= 0x160; off += 4) {
+        uintptr_t candInline = reinterpret_cast<uintptr_t>(person) + off;
+        int16_t ca = 0, pa = 0, height = 0;
+        if (TryReadActualPlayerCA(candInline, &ca, &pa, &height)) {
+            *outInfo = { uid08, uid18, ca, pa, height };
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void EnsureDatabaseIndexBuilt() {
+    if (*reinterpret_cast<uint8_t*>(ADDR_DB_INITIALIZED) == 0) return;
+
+    void** rawPersons = nullptr;
+    int    personCnt  = 0;
+
+    uintptr_t dbPtr = *reinterpret_cast<uintptr_t*>(ADDR_G_DATABASE);
+    bool foundArray = false;
+    if (IsReadablePtr(reinterpret_cast<void*>(dbPtr), 0x14)) {
+        uintptr_t personTable = *reinterpret_cast<uintptr_t*>(dbPtr + 0x0C);
+        foundArray = TryResolvePersonArray(personTable, &rawPersons, &personCnt);
+    }
+    if (!foundArray) {
+        uintptr_t personTable = *reinterpret_cast<uintptr_t*>(ADDR_G_DATABASE + 0x0C);
+        foundArray = TryResolvePersonArray(personTable, &rawPersons, &personCnt);
+    }
+
+    if (!foundArray) {
+        LogUIDebug("DBIndex: failed to resolve personArray (dbPtr=0x%08X)", dbPtr);
+        return;
+    }
+
+    if (rawPersons == s_TrackedPersonArray && personCnt == s_TrackedPersonCount && !s_HeightPaIndex.empty()) {
+        return;
+    }
+
+    s_HeightPaIndex.clear();
+    s_TrackedPersonArray = rawPersons;
+    s_TrackedPersonCount = personCnt;
+
+    int indexedCount = 0;
+    for (int i = 0; i < personCnt; ++i) {
+        uint8_t* person = reinterpret_cast<uint8_t*>(rawPersons[i]);
+        PlayerInfo info{};
+        if (ExtractPlayerFromPerson(person, &info)) {
+            s_HeightPaIndex[MakeHeightPaKey(info.height, info.pa)].push_back(info);
+            ++indexedCount;
+        }
+    }
+    LogUIDebug("DBIndex: built index for %d / %d persons", indexedCount, personCnt);
+}
+
+int16_t ResolveCAForPanel(uintptr_t panelAddr, int16_t height, int16_t pa) {
+    EnsureDatabaseIndexBuilt();
+
+    auto it = s_HeightPaIndex.find(MakeHeightPaKey(height, pa));
+    if (it == s_HeightPaIndex.end() || it->second.empty()) {
+        LogUIDebug("ResolveCA: no DB entry for h=%d pa=%d (indexSize=%u)",
+                   height, pa, static_cast<unsigned>(s_HeightPaIndex.size()));
         return 0;
     }
 
-    // 1. Direct ACTUAL_PLAYER pointer itself
-    int16_t ca = 0, pa = 0, height = 0;
-    if (TryReadActualPlayerCA(personPtr, &ca, &pa, &height) &&
-        pa == expectedPA && height == expectedHeight) {
-        return ca;
+    const auto& matches = it->second;
+    if (matches.size() == 1) {
+        return matches[0].ca;
     }
 
-    // 2. Direct pointer fields on PERSON (+0x04..+0xB0)
-    for (int off = 0x04; off <= 0xB0; off += 4) {
-        if (!IsReadablePtr(reinterpret_cast<const void*>(personPtr + off), 4)) break;
-        uintptr_t subPtr = *reinterpret_cast<uintptr_t*>(personPtr + off);
-        if (TryReadActualPlayerCA(subPtr, &ca, &pa, &height) &&
-            pa == expectedPA && height == expectedHeight) {
-            return ca;
+    // Multiple players share exact (height, pa): check if any int32 on panel (+0x0000..+0x1450) matches one candidate's UID
+    for (int off = 0x0000; off <= 0x1450; off += 4) {
+        if (!IsReadablePtr(reinterpret_cast<const void*>(panelAddr + off), 4)) continue;
+        int32_t val = *reinterpret_cast<int32_t*>(panelAddr + off);
+        if (val <= 0) continue;
+        for (const auto& m : matches) {
+            if ((m.uid08 > 0 && val == m.uid08) || (m.uid18 > 0 && val == m.uid18)) {
+                LogUIDebug("ResolveCA: disambiguated via panel+0x%04X uid=%d -> ca=%d", off, val, m.ca);
+                return m.ca;
+            }
         }
     }
 
-    // 3. Inline embedded ACTUAL_PLAYER subobject (+0x40..+0x160)
-    for (int off = 0x40; off <= 0x160; off += 4) {
-        uintptr_t candInline = personPtr + off;
-        if (TryReadActualPlayerCA(candInline, &ca, &pa, &height) &&
-            pa == expectedPA && height == expectedHeight) {
-            return ca;
-        }
-    }
-
-    return 0;
+    // Fallback to first matching (height, pa) candidate
+    return matches[0].ca;
 }
 
 // 1. Squad View & Search Tables (0x009D4BB0)
@@ -218,23 +325,13 @@ void __fastcall Hooked_DeserializeProfile(void* panel, void* /*edx*/, int msg) {
     int16_t  height    = *heightPtr;
     int16_t  pa        = *reinterpret_cast<int16_t*>(p + 0x1438);
 
-    if (height < 120 || height > 230 || pa == 0 || pa < -10 || pa > 200) {
-        return;
-    }
-
-    // Scan panel fields (+0x0000..+0x1450) for any pointer that leads to this player's ACTUAL_PLAYER
-    for (int off = 0x0000; off <= 0x1450; off += 4) {
-        if (!IsReadablePtr(reinterpret_cast<const void*>(p + off), 4)) continue;
-        uintptr_t candPtr = *reinterpret_cast<uintptr_t*>(p + off);
-        int16_t ca = FindCAFromPersonPtr(candPtr, height, pa);
+    if (height >= 120 && height <= 230 && pa != 0 && pa >= -10 && pa <= 200) {
+        int16_t ca = ResolveCAForPanel(p, height, pa);
         if (ca > 0 && ca <= 200) {
-            LogUIDebug("MATCH at panel+0x%04X -> ptr=0x%08X ca=%d (h=%d pa=%d)", off, candPtr, ca, height, pa);
+            LogUIDebug("ProfileSetCA: h=%d pa=%d -> ca=%d", height, pa, ca);
             *heightPtr = ca;
-            return;
         }
     }
-
-    LogUIDebug("NO MATCH on panel (h=%d pa=%d)", height, pa);
 }
 
 } // namespace
@@ -267,4 +364,7 @@ void RemoveUIHelperHooks() {
         Original_DeserializeProfile = nullptr;
     }
     RestoreHeightAndWeightUnitStrings();
+    s_HeightPaIndex.clear();
+    s_TrackedPersonArray = nullptr;
+    s_TrackedPersonCount = 0;
 }
