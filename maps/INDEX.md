@@ -59,6 +59,8 @@
 | `0x0093B900` | `FUN_0093b900` | `__thiscall` | `PlayerTrainingPanel::UpdateWidgets` | Reference |
 | `0x009BF4F0` | `FUN_009bf4f0` | `__thiscall` | `NON_PLAYER` fourCC UI property resolver (`0x4E70xxxx`) | Reference |
 | `0x009DA330` | `FUN_009da330` | `__cdecl` | `ACTUAL_PLAYER::generate_attributes_from_ca_and_pos` | Reference |
+| `0x0053C540` | `FUN_0053c540` | `__cdecl` (5 args) | `SerializePlayerProfile` (server-side profile packet builder) | `ui_helper.cpp` |
+| `0x00546760` | `FUN_00546760` | `__thiscall` (1 arg) | `PlayerProfilePanel::DeserializeProfile` (`+0x1436` Height, `+0x1438` PA) | `ui_helper.cpp` |
 | `0x00A65B90` | `FUN_00a65b90` | `__cdecl` | `MATCH_TEAM::swap_player_positions` | Reference |
 | `0x00A6B3C0` | `FUN_00a6b3c0` | `__thiscall` | `MATCH_TEAM::evaluate_in_match_adjustments` | Reference |
 | `0x00A70CD0` | `FUN_00a70cd0` | `__thiscall` | `MATCH_TEAM::get_formation_name_string` | Reference |
