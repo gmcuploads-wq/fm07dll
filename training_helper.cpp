@@ -141,9 +141,10 @@ void __stdcall ProcessFastPositionGain(uintptr_t pos_entry_addr, uint16_t force_
         abs_counter = 1;
     }
 
-    int rolls = g_Config.FastPositionTraining
-        ? std::clamp(g_Config.PositionTrainingMultiplier, 1, 20)
-        : 1;
+    int rolls = 1;
+    if (g_Config.FastPositionTraining) {
+        rolls = std::max(1, std::min(20, g_Config.PositionTrainingMultiplier));
+    }
 
     int8_t rating = *reinterpret_cast<int8_t*>(pos_entry_addr + 0x08);
     constexpr int8_t MAX_POSITION_RATING = 20;
