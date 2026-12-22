@@ -9,6 +9,7 @@ namespace {
 
 constexpr uintptr_t ADDR_ACTUAL_PLAYER_GET_PROP = 0x009D4BB0; // Squad View & tables (__thiscall, RET 8)
 constexpr uintptr_t ADDR_SERIALIZE_PROFILE      = 0x0053C540; // Server-side profile serializer (__cdecl)
+constexpr uintptr_t ADDR_PROFILE_DESERIALIZE    = 0x00546760; // Client-side profile packet reader (__thiscall, RET 4)
 constexpr uintptr_t ADDR_VARIANT_SET_INT16      = 0x00DF43B0; // __thiscall, 1 stack arg (RET 4)
 constexpr uintptr_t ADDR_VARIANT_ASSIGN         = 0x00DF1C80; // __thiscall, 1 stack arg (RET 4)
 constexpr uintptr_t ADDR_VARIANT_DTOR           = 0x00DF1C70; // __thiscall, 0 stack args (RET)
@@ -20,19 +21,28 @@ constexpr const char* PATCH_STR_HEIGHT_CM = "<%number#1>[COMMENT - height of a p
 constexpr const char* ORIG_STR_WEIGHT_KG  = "<%number#1> kg[COMMENT - weight of a player in kgs]";
 constexpr const char* PATCH_STR_WEIGHT_KG = "<%number#1>[COMMENT - weight of a player in kgs]";
 
-using GetProperty_t      = bool(__thiscall*)(int* propObj, uint32_t fourCC, void* outVariant);
-using SerializeProfile_t = uint8_t(__cdecl*)(uint32_t param_1, int* person, uint32_t param_3, int param_4, uint32_t param_5);
-using VariantSetInt16_t  = void(__thiscall*)(void* variant, int value);
-using VariantAssign_t    = void(__thiscall*)(void* dstVariant, const void* srcVariant);
-using VariantDtor_t      = void(__thiscall*)(void* variant);
+using GetProperty_t        = bool(__thiscall*)(int* propObj, uint32_t fourCC, void* outVariant);
+using SerializeProfile_t   = uint8_t(__cdecl*)(uint32_t param_1, int* person, uint32_t param_3, int param_4, uint32_t param_5);
+using DeserializeProfile_t = void(__thiscall*)(void* panel, int msg);
+using VariantSetInt16_t    = void(__thiscall*)(void* variant, int value);
+using VariantAssign_t      = void(__thiscall*)(void* dstVariant, const void* srcVariant);
+using VariantDtor_t        = void(__thiscall*)(void* variant);
 
-GetProperty_t      Original_ActualPlayerGetProp = nullptr;
-SerializeProfile_t Original_SerializeProfile    = nullptr;
+GetProperty_t        Original_ActualPlayerGetProp = nullptr;
+SerializeProfile_t   Original_SerializeProfile    = nullptr;
+DeserializeProfile_t Original_DeserializeProfile  = nullptr;
 
 const VariantSetInt16_t VariantSetInt16 = reinterpret_cast<VariantSetInt16_t>(ADDR_VARIANT_SET_INT16);
 const VariantAssign_t   VariantAssign   = reinterpret_cast<VariantAssign_t>(ADDR_VARIANT_ASSIGN);
 const VariantDtor_t     VariantDtor     = reinterpret_cast<VariantDtor_t>(ADDR_VARIANT_DTOR);
 
+struct LastProfileSnapshot {
+    int16_t height = 0;
+    int16_t pa     = 0;
+    int16_t ca     = 0;
+};
+
+LastProfileSnapshot s_LastSerializedPlayer{};
 bool s_PatchedHeightStr = false;
 bool s_PatchedWeightStr = false;
 
@@ -100,7 +110,7 @@ void WriteCAIntoVariant(void* outVariant, int16_t ca) {
     VariantDtor(tempVariant);
 }
 
-bool TryReadActualPlayerCA(uintptr_t actualPlayer, int16_t* outCA) {
+bool TryReadActualPlayerStats(uintptr_t actualPlayer, int16_t* outCA, int16_t* outPA = nullptr, int16_t* outHeight = nullptr) {
     if (!IsReadablePtr(reinterpret_cast<const void*>(actualPlayer), 0x22)) return false;
     uintptr_t vtable = *reinterpret_cast<uintptr_t*>(actualPlayer);
     if (vtable < 0x00400000 || vtable > 0x01800000) return false;
@@ -113,7 +123,9 @@ bool TryReadActualPlayerCA(uintptr_t actualPlayer, int16_t* outCA) {
         return false;
     }
 
-    if (outCA) *outCA = ca;
+    if (outCA)     *outCA     = ca;
+    if (outPA)     *outPA     = pa;
+    if (outHeight) *outHeight = height;
     return true;
 }
 
@@ -122,7 +134,7 @@ bool __fastcall Hooked_ActualPlayerGetProp(int* propObj, void* /*edx*/, uint32_t
     if (propObj) {
         uintptr_t actualPlayer = reinterpret_cast<uintptr_t>(propObj) - 0x10;
         int16_t ca = 0;
-        if (TryReadActualPlayerCA(actualPlayer, &ca)) {
+        if (TryReadActualPlayerStats(actualPlayer, &ca)) {
             if (fourCC == 0x50686569 && outVariant) { // 'Phei' -> replace Height with CA
                 WriteCAIntoVariant(outVariant, ca);
                 return true;
@@ -133,36 +145,46 @@ bool __fastcall Hooked_ActualPlayerGetProp(int* propObj, void* /*edx*/, uint32_t
     return Original_ActualPlayerGetProp(propObj, fourCC, outVariant);
 }
 
-// 2. Player Profile Serializer (0x0053C540)
-// Temporarily swaps ACTUAL_PLAYER.height (+0x1E) with ACTUAL_PLAYER.ca (+0x14) while packing the profile packet,
-// then restores the player's true physical height immediately afterward.
+// 2. Server-Side Profile Serializer (0x0053C540)
+// Captures the live player's (height, pa, ca) right as the profile packet is serialized.
 uint8_t __cdecl Hooked_SerializeProfile(uint32_t param_1, int* person, uint32_t param_3, int param_4, uint32_t param_5) {
     using GetPtr_t = void*(__thiscall*)(void*);
-
-    int16_t* heightPtr  = nullptr;
-    int16_t  origHeight = 0;
 
     if (IsReadablePtr(person, 0x08)) {
         uintptr_t vtable = *reinterpret_cast<uintptr_t*>(person);
         if (IsReadablePtr(reinterpret_cast<const void*>(vtable + 0x284), 4)) {
             auto getActualPlayer = *reinterpret_cast<GetPtr_t*>(vtable + 0x284);
             uintptr_t actualPlayer = reinterpret_cast<uintptr_t>(getActualPlayer(person));
-            int16_t ca = 0;
-            if (TryReadActualPlayerCA(actualPlayer, &ca)) {
-                heightPtr  = reinterpret_cast<int16_t*>(actualPlayer + 0x1E);
-                origHeight = *heightPtr;
-                *heightPtr = ca;
+            int16_t ca = 0, pa = 0, height = 0;
+            if (TryReadActualPlayerStats(actualPlayer, &ca, &pa, &height)) {
+                s_LastSerializedPlayer = { height, pa, ca };
             }
         }
     }
 
-    uint8_t res = Original_SerializeProfile(param_1, person, param_3, param_4, param_5);
+    return Original_SerializeProfile(param_1, person, param_3, param_4, param_5);
+}
 
-    if (heightPtr) {
-        *heightPtr = origHeight;
+// 3. Client-Side Profile Panel Deserializer (0x00546760)
+// Replaces panel Height (+0x1436) with the captured live CA when (height, pa) matches.
+void __fastcall Hooked_DeserializeProfile(void* panel, void* /*edx*/, int msg) {
+    Original_DeserializeProfile(panel, msg);
+
+    if (!IsReadablePtr(panel, 0x143A)) return;
+
+    uintptr_t p = reinterpret_cast<uintptr_t>(panel);
+    uint8_t isPlayer = *reinterpret_cast<uint8_t*>(p + 0x1364);
+    if (isPlayer == 0) return;
+
+    int16_t* heightPtr = reinterpret_cast<int16_t*>(p + 0x1436);
+    int16_t  height    = *heightPtr;
+    int16_t  pa        = *reinterpret_cast<int16_t*>(p + 0x1438);
+
+    if (s_LastSerializedPlayer.ca > 0 &&
+        s_LastSerializedPlayer.height == height &&
+        s_LastSerializedPlayer.pa == pa) {
+        *heightPtr = s_LastSerializedPlayer.ca;
     }
-
-    return res;
 }
 
 } // namespace
@@ -183,6 +205,11 @@ void InitUIHelperHooks() {
         reinterpret_cast<LPVOID>(&Hooked_SerializeProfile),
         reinterpret_cast<LPVOID*>(&Original_SerializeProfile)
     );
+    MH_CreateHook(
+        reinterpret_cast<LPVOID>(ADDR_PROFILE_DESERIALIZE),
+        reinterpret_cast<LPVOID>(&Hooked_DeserializeProfile),
+        reinterpret_cast<LPVOID*>(&Original_DeserializeProfile)
+    );
 }
 
 void RemoveUIHelperHooks() {
@@ -194,5 +221,10 @@ void RemoveUIHelperHooks() {
         MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SERIALIZE_PROFILE));
         Original_SerializeProfile = nullptr;
     }
+    if (Original_DeserializeProfile) {
+        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_PROFILE_DESERIALIZE));
+        Original_DeserializeProfile = nullptr;
+    }
     RestoreHeightAndWeightUnitStrings();
+    s_LastSerializedPlayer = {};
 }
