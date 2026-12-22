@@ -89,6 +89,43 @@ void* __fastcall Hook_ClubGetManager(void* thisPtr, void* edx, char recursiveFal
     return oClubGetManager(thisPtr, edx, recursiveFallback);
 }
 
+inline void* PersonGetNonPlayer(void* person) {
+    void* baseObj = GetPersonBaseSubobject(person);
+    if (!baseObj) return nullptr;
+
+    uintptr_t* vtable = *reinterpret_cast<uintptr_t**>(baseObj);
+    if (!IsReadableMemory(vtable, 0x28C)) return nullptr;
+
+    uintptr_t fnAddr = vtable[0x288 / 4];
+    if (fnAddr < 0x00400000 || fnAddr > 0x01800000) {
+        return nullptr;
+    }
+
+    using GetNonPlayer_t = void*(__thiscall*)(void*);
+    return reinterpret_cast<GetNonPlayer_t>(fnAddr)(baseObj);
+}
+
+inline bool PersonCanReleaseContract(void* person, void* employer) {
+    if (!employer) return true;
+    void* nonPlayer = PersonGetNonPlayer(person);
+    if (!nonPlayer) return true;
+
+    void* npBase = GetPersonBaseSubobject(nonPlayer);
+    if (!npBase) return false;
+
+    uintptr_t* vtable = *reinterpret_cast<uintptr_t**>(npBase);
+    if (!IsReadableMemory(vtable, 0x150)) return false;
+
+    uintptr_t fnAddr = vtable[0x14C / 4];
+    if (fnAddr < 0x00400000 || fnAddr > 0x01800000) {
+        return false;
+    }
+
+    using CheckBusy_t = int(__thiscall*)(void*, void*, int, int, int);
+    return reinterpret_cast<CheckBusy_t>(fnAddr)(npBase, employer, 0, 0, 0) == 0;
+}
+
+
 void __fastcall Hook_ProcessPersonContract(void* thisPtr, void* edx, void* person, void** pContract, uint8_t* outHandled) {
     if (g_Config.ForceContractExpiryRelease &&
         thisPtr != nullptr &&
@@ -116,7 +153,8 @@ void __fastcall Hook_ProcessPersonContract(void* thisPtr, void* edx, void* perso
                 (flags27 & 0x20) == 0 &&
                 state46 == 0 &&
                 state47 == 0 &&
-                PersonGetPlayer(person) == nullptr)
+                PersonGetPlayer(person) == nullptr &&
+                PersonCanReleaseContract(person, employer))
             {
                 const bool isHuman = PersonIsHuman(person);
                 if (!isHuman || g_Config.ApplyContractExpiryToHuman) {
