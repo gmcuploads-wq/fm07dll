@@ -386,9 +386,10 @@ static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/, int para
         return;
     }
 
-    if (g_Config.FreezeAITactics && IsValidPtr(matchPtr, 0x5F260) &&
+    if (g_Config.FreezeAITactics && IsValidPtr(matchPtr, 0x653B0) &&
         ((*reinterpret_cast<uint8_t*>(t + 0x970)) & 3) == 0) {
 
+        int matchPhase  = *reinterpret_cast<int*>(matchPtr + 0x653A4);
         int currentTick = *reinterpret_cast<int*>(matchPtr + 0x5F254);
 
         bool hasRedCard = false;
@@ -400,7 +401,7 @@ static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/, int para
             }
         }
 
-        if (currentTick > 0 && !hasRedCard) {
+        if (matchPhase == 0 && currentTick > 0 && !hasRedCard) {
             ScopedLock lock;
             GetMatchCountersLocked(static_cast<int>(matchPtr)).rubberbandCapped++;
             return;
@@ -410,6 +411,7 @@ static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/, int para
     Original_AISetFormation(team, param);
     EnforceFrozenSliders(t, matchPtr);
 }
+
 // ----------------------------------------------------------------------------
 // 3. Open-Play Pass, Cross, Long-Shot Discipline & Through-Ball Vision (0x00AB60D0)
 //    Verified from FUN_00ab60d0:
@@ -806,7 +808,8 @@ static void* __fastcall Hooked_CheckOffside(
         ball, team, passer, targetPlayer, p5, trajectory, p7, outFlags, p9
     );
 
-    if (!g_Config.FixPassiveOffside || offsidePlayer == nullptr || offsidePlayer == targetPlayer) {
+    if (!g_Config.FixPassiveOffside || offsidePlayer == nullptr ||
+        targetPlayer == nullptr || offsidePlayer == targetPlayer) {
         return offsidePlayer;
     }
 
@@ -819,7 +822,13 @@ static void* __fastcall Hooked_CheckOffside(
     }
 
     uintptr_t matchPtr = *reinterpret_cast<uintptr_t*>(ballPtr + 0x64);
-    if (!IsValidPtr(matchPtr, 0x5F238)) {
+    if (!IsValidPtr(matchPtr, 0x653B0)) {
+        return offsidePlayer;
+    }
+
+    // Only suppress passive offside during live open play (deadBall == 0 && matchPhase == 0)
+    if (*reinterpret_cast<int*>(matchPtr + 0x653A0) != 0 ||
+        *reinterpret_cast<int*>(matchPtr + 0x653A4) != 0) {
         return offsidePlayer;
     }
 
@@ -855,7 +864,7 @@ static void* __fastcall Hooked_CheckOffside(
         if (dxDest * dxDest + dyDest * dyDest <= 95 * 95) {
             return offsidePlayer;
         }
-    } else if (targetPlayer != nullptr) {
+    } else {
         uintptr_t recvPtr = reinterpret_cast<uintptr_t>(targetPlayer);
         if (IsValidPtr(recvPtr, 0x50)) {
             int rx = *reinterpret_cast<int*>(recvPtr + 0x44);
