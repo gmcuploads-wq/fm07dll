@@ -699,7 +699,13 @@ static void __cdecl PreGenerateAttributes(void* actualPlayer, uintptr_t callerRe
     }
 
     uintptr_t ap = reinterpret_cast<uintptr_t>(actualPlayer);
-    if (!IsValidPtr(ap, 0x2C)) {
+    if (!IsValidPtr(ap, 0x6C)) {
+        return;
+    }
+
+    // Verify vtable pointer on the 0x6C-byte ACTUAL_PLAYER block so we never touch an uninitialized pointer
+    uintptr_t vtable = *reinterpret_cast<uintptr_t*>(ap);
+    if (vtable < 0x00400000 || vtable > 0x01800000) {
         return;
     }
 
@@ -759,7 +765,7 @@ static void __declspec(naked) Hooked_GenerateAttributes() {
         push ecx
         push edx
         push dword ptr [esp + 8]  // caller return address
-        push dword ptr [esp + 16] // arg1: actualPlayer (__cdecl [esp+4] before 3 pushes)
+        push ecx                  // arg1: this (actualPlayer in ECX for __thiscall FUN_009da330)
         call PreGenerateAttributes
         add  esp, 8
         pop  edx
