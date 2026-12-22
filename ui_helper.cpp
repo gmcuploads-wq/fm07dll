@@ -238,16 +238,18 @@ void InitUIHelperHooks() {
     StripHeightAndWeightUnitStrings();
     PatchSerializeProfileHeightCall();
     MH_CreateHook(
-        reinterpret_cast(ADDR_ACTUAL_PLAYER_GET_PROP),
-        reinterpret_cast(&Hooked_ActualPlayerGetProp),
+        reinterpret_cast<LPVOID>(ADDR_ACTUAL_PLAYER_GET_PROP),
+        reinterpret_cast<LPVOID>(&Hooked_ActualPlayerGetProp),
         reinterpret_cast<LPVOID*>(&Original_ActualPlayerGetProp)
     );
- }
+}
+
 void RemoveUIHelperHooks() {
     if (Original_ActualPlayerGetProp) {
-        MH_RemoveHook(reinterpret_cast(ADDR_ACTUAL_PLAYER_GET_PROP));
+        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_ACTUAL_PLAYER_GET_PROP));
         Original_ActualPlayerGetProp = nullptr;
     }
     RestoreSerializeProfileHeightCall();
     RestoreHeightAndWeightUnitStrings();
 }
+
