@@ -51,6 +51,12 @@ static void WriteDefaultIniIfMissing(const std::string& iniPath) {
         "[Training]\n"
         "; Disables negative training effects and morale/progression penalties\n"
         "DisableNegativeTrainingEffects=1\n"
+        "; Multiplies positive position-training familiarity rolls per training tick\n"
+        "FastPositionTraining=1\n"
+        "; Number of familiarity gain rolls per training tick (1..20, default = 3)\n"
+        "PositionTrainingMultiplier=3\n"
+        "; Prevents retrained positions from decaying when position training stops\n"
+        "DisablePositionDecay=1\n"
         "\n"
         "[MatchAI]\n"
         "; Allows AI managers to react earlier when outfield players become heavily fatigued\n"
@@ -114,6 +120,12 @@ void LoadFM07Config() {
     g_Config.PromotedBoardFix               = GetPrivateProfileIntA("Helpers",     "PromotedBoardFix",               1, p) != 0;
     g_Config.ShowCAAndPAInProfile           = GetPrivateProfileIntA("Helpers",     "ShowCAAndPAInProfile",           1, p) != 0;
 
+    g_Config.DisableNegativeTrainingEffects = GetPrivateProfileIntA("Training",    "DisableNegativeTrainingEffects", 1, p) != 0;
+    g_Config.FastPositionTraining           = GetPrivateProfileIntA("Training",    "FastPositionTraining",           1, p) != 0;
+    int posMult = static_cast<int>(GetPrivateProfileIntA("Training", "PositionTrainingMultiplier", 3, p));
+    g_Config.PositionTrainingMultiplier     = (posMult >= 1 && posMult <= 20) ? posMult : 3;
+    g_Config.DisablePositionDecay           = GetPrivateProfileIntA("Training",    "DisablePositionDecay",           1, p) != 0;
+
     g_Config.SmartSubstitutions             = GetPrivateProfileIntA("MatchAI",     "SmartSubstitutions",             1, p) != 0;
     g_Config.FreezeAITactics                = GetPrivateProfileIntA("MatchAI",     "FreezeAITactics",                1, p) != 0;
     g_Config.BetterCrossTargeting           = GetPrivateProfileIntA("MatchAI",     "BetterCrossTargeting",           1, p) != 0;
@@ -124,15 +136,6 @@ void LoadFM07Config() {
 
     g_Config.NewgenPositionBalance          = GetPrivateProfileIntA("Newgens",     "NewgenPositionBalance",          1, p) != 0;
     g_Config.YouthAcademyScaling            = GetPrivateProfileIntA("Newgens",     "YouthAcademyScaling",            1, p) != 0;
-
-    g_Config.DisableNegativeTrainingEffects =
-        GetPrivateProfileIntA("Training", "DisableNegativeTrainingEffects", 1, iniPath) != 0;
-    g_Config.FastPositionTraining =
-        GetPrivateProfileIntA("Training", "FastPositionTraining", 1, iniPath) != 0;
-    g_Config.PositionTrainingMultiplier =
-        GetPrivateProfileIntA("Training", "PositionTrainingMultiplier", 3, iniPath);
-    g_Config.DisablePositionDecay =
-        GetPrivateProfileIntA("Training", "DisablePositionDecay", 1, iniPath) != 0;
 
     g_Config.RegenStaffAttributes           = GetPrivateProfileIntA("BugFixes",    "RegenStaffAttributes",           1, p) != 0;
     g_Config.UnifiedManagerHiring           = GetPrivateProfileIntA("BugFixes",    "UnifiedManagerHiring",           1, p) != 0;
