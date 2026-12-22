@@ -38,7 +38,12 @@ namespace {
             return;
         }
 
-        // Resolve PERSON virtual base from NON_PLAYER subobject safely
+        uintptr_t* nonPlayerVtable = *reinterpret_cast<uintptr_t**>(nonPlayerPtr);
+        if (!IsValidPtr(nonPlayerVtable, 0x104)) {
+            return;
+        }
+
+        // Resolve PERSON virtual base from NON_PLAYER subobject (matches FUN_00984f70 line 99)
         uintptr_t vbtable = *reinterpret_cast<uintptr_t*>(static_cast<char*>(nonPlayerPtr) + 4);
         if (!IsValidPtr(reinterpret_cast<void*>(vbtable), 8)) {
             return;
@@ -55,12 +60,11 @@ namespace {
         }
 
         uintptr_t* personVtable = *reinterpret_cast<uintptr_t**>(personBase);
-        if (!IsValidPtr(personVtable, 0x104)) {
+        if (!IsValidPtr(personVtable, 0x1E4)) {
             return;
         }
 
-        // PERSON::is_human() is vtable slot 0x60 / 4 (0x1E0 is get_weight!)
-        uintptr_t isHumanFn = personVtable[0x60 / 4];
+        uintptr_t isHumanFn = personVtable[0x1E0 / 4];
         if (!IsCodePtr(isHumanFn)) {
             return;
         }
@@ -77,10 +81,11 @@ namespace {
                 }
 
                 // 2. Credit career trophies from PERSON_RECORD (+0x124 domestic, +0x125 continental)
-                uintptr_t getRecordFn = personVtable[0x100 / 4];
+                //    NOTE: GetRecord(1) (+0x100) is on nonPlayerPtr's vtable (matches FUN_00984f70 line 61)
+                uintptr_t getRecordFn = nonPlayerVtable[0x100 / 4];
                 if (IsCodePtr(getRecordFn)) {
                     using GetRecord_t = void*(__thiscall*)(void*, int);
-                    void* record = reinterpret_cast<GetRecord_t>(getRecordFn)(personBase, 1);
+                    void* record = reinterpret_cast<GetRecord_t>(getRecordFn)(nonPlayerPtr, 1);
                     if (IsValidPtr(record, 0x128)) {
                         uint8_t domesticTitles    = *reinterpret_cast<uint8_t*>(static_cast<char*>(record) + 0x124);
                         uint8_t continentalTitles = *reinterpret_cast<uint8_t*>(static_cast<char*>(record) + 0x125);
