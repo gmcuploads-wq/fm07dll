@@ -3,6 +3,8 @@
 #include "MinHook.h"
 #include <windows.h>
 #include <cstdint>
+#include <cstdio>
+#include <cstdarg>
 #include <cstring>
 
 namespace {
@@ -31,10 +33,25 @@ const VariantSetInt16_t VariantSetInt16 = reinterpret_cast<VariantSetInt16_t>(AD
 const VariantAssign_t   VariantAssign   = reinterpret_cast<VariantAssign_t>(ADDR_VARIANT_ASSIGN);
 const VariantDtor_t     VariantDtor     = reinterpret_cast<VariantDtor_t>(ADDR_VARIANT_DTOR);
 
-bool    s_PatchedHeightStr    = false;
-bool    s_PatchedWeightStr    = false;
-bool    s_PatchedSerializeCall = false;
+bool    s_PatchedHeightStr      = false;
+bool    s_PatchedWeightStr      = false;
+bool    s_PatchedSerializeCall  = false;
 uint8_t s_OrigSerializeBytes[6] = { 0xFF, 0x90, 0xE4, 0x01, 0x00, 0x00 };
+int     s_SerLogCount           = 0;
+
+void LogSerDebug(const char* fmt, ...) {
+    if (s_SerLogCount >= 15) return;
+    FILE* f = nullptr;
+    if (fopen_s(&f, "fm07_ui_debug.log", "a") == 0 && f) {
+        va_list args;
+        va_start(args, fmt);
+        std::vfprintf(f, fmt, args);
+        va_end(args);
+        std::fprintf(f, "\n");
+        std::fclose(f);
+        ++s_SerLogCount;
+    }
+}
 
 bool IsReadablePtr(const void* ptr, size_t size) {
     uintptr_t addr = reinterpret_cast<uintptr_t>(ptr);
@@ -126,10 +143,14 @@ uint8_t __fastcall GetPlayerProfileHeightOrCA(void* person) {
     auto origGetHeight = *reinterpret_cast<GetByte_t*>(vtable + 0x1E4);
     uint8_t height = origGetHeight(person);
 
-    // Call virtual method +0x284 on PERSON to get the outer PLAYER object (EBX in 0x0053c883)
     auto getPlayerObj = *reinterpret_cast<GetPtr_t*>(vtable + 0x284);
     uintptr_t playerObj = reinterpret_cast<uintptr_t>(getPlayerObj(person));
-    if (IsReadablePtr(reinterpret_cast<const void*>(playerObj), 0x40)) {
+
+    if (IsReadablePtr(reinterpret_cast<const void*>(playerObj), 0x30)) {
+        const uint32_t* d = reinterpret_cast<const uint32_t*>(playerObj);
+        LogSerDebug("SerHeight: person=0x%p h=%u playerObj=0x%08X [0]=0x%08X [1]=0x%08X [2]=0x%08X [3]=0x%08X [4]=0x%08X [5]=0x%08X [6]=0x%08X [7]=0x%08X",
+                    person, height, playerObj, d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]);
+
         // 1. Check inline subobjects inside PLAYER (playerObj + 0x00..+0x40) for ACTUAL_PLAYER
         for (int off = 0x00; off <= 0x40; off += 4) {
             int16_t ca = 0;
@@ -145,16 +166,26 @@ uint8_t __fastcall GetPlayerProfileHeightOrCA(void* person) {
                 return static_cast<uint8_t>(ca);
             }
         }
+    } else {
+        LogSerDebug("SerHeight: person=0x%p h=%u playerObj=0x%08X (unreadable)", person, height, playerObj);
     }
 
     return height;
 }
 
-
 void PatchSerializeProfileHeightCall() {
     uint8_t* site = reinterpret_cast<uint8_t*>(ADDR_SERIALIZE_HEIGHT_CALL);
-    if (!IsReadablePtr(site, 6)) return;
-    if (std::memcmp(site, s_OrigSerializeBytes, 6) != 0) return;
+    if (!IsReadablePtr(site, 6)) {
+        LogSerDebug("PatchSite: site 0x%08X unreadable", ADDR_SERIALIZE_HEIGHT_CALL);
+        return;
+    }
+
+    uint8_t b0 = site[0], b1 = site[1];
+    if (std::memcmp(site, s_OrigSerializeBytes, 6) != 0) {
+        LogSerDebug("PatchSite: mismatch at 0x%08X (%02X %02X %02X %02X %02X %02X)",
+                    ADDR_SERIALIZE_HEIGHT_CALL, site[0], site[1], site[2], site[3], site[4], site[5]);
+        return;
+    }
 
     DWORD oldProtect = 0;
     if (VirtualProtect(site, 6, PAGE_EXECUTE_READWRITE, &oldProtect)) {
@@ -166,6 +197,8 @@ void PatchSerializeProfileHeightCall() {
         VirtualProtect(site, 6, oldProtect, &oldProtect);
         s_PatchedSerializeCall = true;
     }
+
+    LogSerDebug("PatchSite: patched=%d orig=%02X %02X", s_PatchedSerializeCall ? 1 : 0, b0, b1);
 }
 
 void RestoreSerializeProfileHeightCall() {
@@ -205,15 +238,14 @@ void InitUIHelperHooks() {
     StripHeightAndWeightUnitStrings();
     PatchSerializeProfileHeightCall();
     MH_CreateHook(
-        reinterpret_cast<LPVOID>(ADDR_ACTUAL_PLAYER_GET_PROP),
-        reinterpret_cast<LPVOID>(&Hooked_ActualPlayerGetProp),
+        reinterpret_cast(ADDR_ACTUAL_PLAYER_GET_PROP),
+        reinterpret_cast(&Hooked_ActualPlayerGetProp),
         reinterpret_cast<LPVOID*>(&Original_ActualPlayerGetProp)
     );
-}
-
+ }
 void RemoveUIHelperHooks() {
     if (Original_ActualPlayerGetProp) {
-        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_ACTUAL_PLAYER_GET_PROP));
+        MH_RemoveHook(reinterpret_cast(ADDR_ACTUAL_PLAYER_GET_PROP));
         Original_ActualPlayerGetProp = nullptr;
     }
     RestoreSerializeProfileHeightCall();
