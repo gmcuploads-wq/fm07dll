@@ -15,6 +15,7 @@
 | [`REGEN_DATABASE_MAP.md`](REGEN_DATABASE_MAP.md) | Newgen player & staff generation, PA/CA rolling, position weights, attributes, club/nation structs | `REGENERATION_MANAGER`, `PERSON`, `ACTUAL_PLAYER`, `ACTUAL_NON_PLAYER`, `CLUB`, `NATION` |
 | [`ECONOMY_FINANCE_MAP.md`](ECONOMY_FINANCE_MAP.md) | Save/load compression streams, annual June 25 finance tick, TV/prize scaling, calendar globals | `SI_CompressorContext`, `FINANCE_MANAGER`, `REAL_COMP`, `COMP` |
 | [`UI_MEDIA_BOARD_MAP.md`](UI_MEDIA_BOARD_MAP.md) | Match screen UI automation, journalist media responses, inbox locking, season board expectations | `HumanMatchScreen`, `SI_StringData`, `NEWS_ITEM`, `CLUB_CONFIDENCE`, `TRAINING_MANAGER` |
+| [`UI_PROFILE_MAP.md`](UI_PROFILE_MAP.md) | Player profile CA/PA display, `ACTUAL_PLAYER` property resolution, and 2D match-engine pass evaluation constants | `ACTUAL_PLAYER`, `PLAYER_PROFILE_PANEL`, `MATCH_PLAYER` |
 | [`CONTRACTS.md`](CONTRACTS.md) | Hard contract expiry enforcement for staff and managers | `CONTRACT_MANAGER` |
 | [`TRAINING_MAP.md`](TRAINING_MAP.md) | Training update tick, training happiness evaluation, concern enums, and UI strings | `TRAINING_MANAGER`, `PERSON`, `PlayerTrainingPanel` |
 | [`MANAGER_REPUTATION.md`](MANAGER_REPUTATION.md) | Live manager reputation progression hook (`0x00984F70`), job market closing/selection (`0x00787A40`), LTCG job suitability scoring (`0x009BD970`), `NON_PLAYER` reputation offsets (`+0x08..+0x0C`), and `PERSON_RECORD` trophy counters (`+0x124..+0x125`) |
@@ -58,7 +59,10 @@
 | `0x008D09B0` | `FUN_008d09b0` | `__fastcall` | `NEWS_ITEM::build_media_packet` (`+0x94` national-team null-ptr guard) | `media_helper.cpp` |
 | `0x0093B900` | `FUN_0093b900` | `__thiscall` | `PlayerTrainingPanel::UpdateWidgets` | Reference |
 | `0x009BF4F0` | `FUN_009bf4f0` | `__thiscall` | `NON_PLAYER` fourCC UI property resolver (`0x4E70xxxx`) | Reference |
+| `0x009D4BB0` | `FUN_009d4bb0` | `__thiscall` (2 args) | `ACTUAL_PLAYER::get_property` (`'Phei'` = `0x50686569` Height -> CA override) | `ui_helper.cpp` |
 | `0x009DA330` | `FUN_009da330` | `__cdecl` | `ACTUAL_PLAYER::generate_attributes_from_ca_and_pos` | Reference |
+| `0x0053C540` | `FUN_0053c540` | `__cdecl` (5 args) | `SerializePlayerProfile` (server-side profile packet builder) | `ui_helper.cpp` |
+| `0x00546760` | `FUN_00546760` | `__thiscall` (1 arg) | `PlayerProfilePanel::DeserializeProfile` (`+0x1436` Height, `+0x1438` PA) | `ui_helper.cpp` |
 | `0x0053C540` | `FUN_0053c540` | `__cdecl` (5 args) | `SerializePlayerProfile` (server-side profile packet builder) | `ui_helper.cpp` |
 | `0x00546760` | `FUN_00546760` | `__thiscall` (1 arg) | `PlayerProfilePanel::DeserializeProfile` (`+0x1436` Height, `+0x1438` PA) | `ui_helper.cpp` |
 | `0x00A65B90` | `FUN_00a65b90` | `__cdecl` | `MATCH_TEAM::swap_player_positions` | Reference |
