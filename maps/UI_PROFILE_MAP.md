@@ -1,4 +1,4 @@
-# FM 2007 (v7.0.2) — UI Profile & Match AI Reverse-Engineering Reference
+UI Profile & Match AI Reverse-Engineering Reference
 
 **Target Binary**: `fm_patched.exe` (x86, Image Base `0x00400000`)
 
