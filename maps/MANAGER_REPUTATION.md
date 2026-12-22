@@ -54,6 +54,19 @@ Reverse-engineered the FM 2007 manager reputation, job vacancy, and candidate su
 - `+0x14` (`int16_t`) : `CurrentAbility` (`CA`, `1..200`; `0` for human managers)
 - `+0x16` (`int16_t`) : `PotentialAbility` (`PA`, `1..200`)
 
+### `NON_PLAYER::AddCurrentReputation` (`0x00984F70`)
+* **Signature**: `void __thiscall(void* nonPlayerPtr, int16_t delta)` (`RET 4`)
+* **Critical Vtable Distinction**:
+  * `nonPlayerVtable[0x100 / 4](nonPlayerPtr, 1)` (`GetRecord(1)`) **must** be invoked with `this = nonPlayerPtr` (`NON_PLAYER*`), **not** `personBase`—calling `personVtable[0x100 / 4]` jumps into an unrelated virtual method and causes a `0x000005DA` access violation.
+  * `personVtable[0x1E0 / 4](personBase)` (`is_human()`) **is** invoked on the resolved virtual base (`personBase = nonPlayerPtr + vbOffset + 4`).
+* **Reputation Offsets (`NON_PLAYER`)**:
+  * `+0x08` (`int16_t`): World Reputation (`1..10000`)
+  * `+0x0A` (`int16_t`): Current Reputation (`1..10000`, capped at `7999` during first `365` days for humans in vanilla)
+  * `+0x0C` (`int16_t`): Home Reputation (`1..10000`)
+* **`PERSON_RECORD` Trophy Counters**:
+  * `+0x124` (`uint8_t`): Domestic titles won
+  * `+0x125` (`uint8_t`): Continental titles won
+
 ### `PERSON` (Virtual Base at `person + 4 + *(int32_t*)(*(uintptr_t*)(person + 4) + 4)`)
 - `vtable + 0x58`  : `int GetEffectiveReputation(void* targetNationOrClub, char param_3)` (`0x00B65990`)
 - `vtable + 0x100` : `PERSON_RECORD* GetRecord(int createIfMissing)`
