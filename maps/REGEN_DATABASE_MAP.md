@@ -82,6 +82,10 @@ Verified from the attribute name-to-offset resolver at `0x00C03A50`:
 | `+0x14` | `int32_t` | Unique person/staff database UID (`DAT_0183ffa4`) |
 | `+0x1C`–`+0x23` | `uint8_t[8]` | Staff coaching & physiotherapy attributes (`0..20`, initialized to `0` in vanilla `0x00823990`) |
 
+### `ACTUAL_PLAYER::generate_attributes_from_ca_and_pos` (`0x009DA330`)
+* **Signature**: `void __thiscall(void* actualPlayer6C, PERSON* person)`
+* **Calling Convention Note**: `ECX` passes the `0x6C`-byte `ACTUAL_PLAYER` attribute block (`+0x1C..+0x6A` = 79 attribute/position bytes), while `[ESP+4]` passes `PERSON*`. Do **not** read `[ESP+4]` as `ACTUAL_PLAYER*`.
+
 ### `CLUB` (Outer Struct, `0x1E4` Stride)
 
 | Offset | Type | Field / Description |
