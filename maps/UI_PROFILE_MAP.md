@@ -9,18 +9,25 @@
 ### `ACTUAL_PLAYER::get_property` (`0x009D4BB0`)
 * **Calling Convention**: `bool __thiscall(int* propObj, uint32_t fourCC, void* outVariant)` (`RET 8`)
 * **Object Layout** (`actualPlayer = (uintptr_t)propObj - 0x10`):
-  * `+0x00`: `vtable`
+  * `+0x00`: `vtable` (`0x0133EC44`)
+  * `+0x04`: `vbptr` (`0x0133F1A8`)
   * `+0x14` (`int16_t`): **Current Ability (`CA`)** (`1..200`)
-  * `+0x16` (`int16_t`): **Potential Ability (`PA`)** (`1..200`)
+  * `+0x16` (`int16_t`): **Potential Ability (`PA`)** (`-10..-1` or `1..200`)
+  * `+0x1C` (`int16_t`): **Weight (kg)**
   * `+0x1E` (`int16_t`): **Height (cm)** (`120..230`)
 * **FourCC Property Codes**:
   * `0x50686569` (`'Phei'`): Height (replaced with `CA` in `outVariant` via `VariantSetInt16` at `0x00DF43B0`, `VariantAssign` at `0x00DF1C80`, `VariantDtor` at `0x00DF1C70`)
   * `0x50776569` (`'Pwei'`): Weight (displays `PA` in `fm_patched.exe`)
 
-### Player Profile Packet Deserializer (`0x00546760`) & Renderer (`0x00540B60`)
+### Server-Side Profile Serializer (`0x0053C540`) & Client Deserializer (`0x00546760`)
+* **`0x0053C540` Signature**: `uint8_t __cdecl(uint32_t param_1, int* person, uint32_t param_3, int param_4, uint32_t param_5)`
+  * `person` (`ESI`) is `PERSON*`; calling `PERSON` vtable `+0x284` (`void* __thiscall(void*)`) returns `ACTUAL_PLAYER*`.
+  * Captures `{ height, pa, ca }` from `ACTUAL_PLAYER` right before the profile packet is serialized (since `CA` is not transmitted in the vanilla network packet).
 * **`0x00546760` Signature**: `void __thiscall(void* panel, int msg)` (`RET 4`)
+  * Overwrites `panel + 0x1436` with the captured `CA` when `is_player` (`+0x1364`) is non-zero and `(height, pa)` matches.
 * **`PLAYER_PROFILE_PANEL` Layout**:
-  * `+0x1436` (`int16_t`): Cached **Height** (read by `0x00540B60` at `0x005412B1`: `mov dx, [edi+0x1436]`)
+  * `+0x1364` (`uint8_t`): `is_player` flag (`0` for non-playing staff)
+  * `+0x1436` (`int16_t`): Cached **Height** (read by renderer `0x00540B60` at `0x005412B1`: `mov dx, [edi+0x1436]`; replaced with `CA`)
   * `+0x1438` (`int16_t`): Cached **Weight (`PA`)** (read by `0x00540B60` immediately after `+0x1436`)
 * **Note on `0x00540B60`**: Compiled with custom LTCG register conventions; hook `0x00546760` (`RET 4`) instead of `0x00540B60` to avoid register clobbering.
 
