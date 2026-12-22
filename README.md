@@ -36,8 +36,11 @@ A modular x86 DirectSound proxy DLL (`dsound.dll`) for **Football Manager 2007 (
 * **Media Interaction Helper & Crash Guard (`MediaHelper`)**: Prefixes positive journalist responses with `[+]` (`0x00DD5BB0`), locks unanswered media questions as *Must Respond* (`0x004EF160`), and sanitizes invalid competition pointers on media news packets (`0x008D09B0`) to prevent crashes.
 - **Show CA in Player Profiles ( ShowCAAndPAInProfile )**: Displays live **Current Ability (CA)** instead of Height in player profiles (`0x0053C540` / `0x00546760`) and squad/search tables (`0x009D4BB0`) by capturing `ACTUAL_PLAYER` stats during profile serialization and stripping `cm` / `kg` unit suffixes (`0x012BDBBC` / `0x012C3FE4`).
 * **Promoted Board Expectations Fix (`PromotedBoardFix`)**: Prevents newly promoted clubs and heavy relegation underdogs from being handed unrealistic mid-table board expectations (`0x00440000`).
-* **Disable Negative Training Effects (`DisableNegativeTrainingEffects`)**: Prevents negative training happiness evaluations (`0x0086BC80`) from applying progression penalties or persisting negative training concerns.
 * **Auto Split View & Play (`AutoSplitViewPlay`)**: Automatically switches human match screens (`0x006E10B0`) to Split View and presses Play once per match day.
+
+### Training
+* **Disable Negative Training Effects (`DisableNegativeTrainingEffects`)**: Prevents negative training happiness evaluations (`0x0086BC80`) from applying progression penalties or persisting negative training concerns.
+* **Fast Position Training (`FastPositionTraining`, `PositionTrainingMultiplier`, `DisablePositionDecay`)**: Multiplies positive position-familiarity rolls (`0x0086D98A`) inside `TRAINING_MANAGER::update_player` (`0x0086D2B0`) up to rating `20` (Natural) and optionally bypasses position familiarity decay (`0x0086D9D0`) when retraining stops.
 
 ---
 
