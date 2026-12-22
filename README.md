@@ -30,6 +30,7 @@ A modular x86 DirectSound proxy DLL (`dsound.dll`) for **Football Manager 2007 (
 * **Youth Academy Scaling (`YouthAcademyScaling`)**: Grants a Potential Ability (`PA`) ceiling bonus (`0x00B73DE0`) to youth intakes at clubs with top-tier youth setups (`>= 75` rating via `0x00B582C0`).
 * **Regen Staff Attributes (`RegenStaffAttributes`)**: Seeds uninitialized `0` coaching and judging attributes (`+0x1C..+0x23`) on newly generated staff (`0x00823990`) with realistic starting values (`6..13`).
 * **Hard Contract Expiry (`ForceContractExpiryRelease`, `ApplyToHuman`)**: Forces fixed-term staff and manager contracts (`0x00755FB0`) to expire on their end date (`0x0074E320`) rather than rolling over indefinitely, and guards `CLUB::GetManager` (`0x00B4DE50`) against null-pointer crashes.
+- **Unified Manager Reputation & Hiring ( UnifiedManagerHiring )**: Removes the artificial `7999` first-year reputation ceiling on human managers (`0x00984F70`), credits domestic/continental trophy wins from `PERSON_RECORD` (`+0x124`/`+0x125`), and keeps World Reputation (`+0x08`) aligned with domestic/home reputation.
 
 ### Quality-of-Life & UI Helpers
 * **Media Interaction Helper & Crash Guard (`MediaHelper`)**: Prefixes positive journalist responses with `[+]` (`0x00DD5BB0`), locks unanswered media questions as *Must Respond* (`0x004EF160`), and sanitizes invalid competition pointers on media news packets (`0x008D09B0`) to prevent crashes.
