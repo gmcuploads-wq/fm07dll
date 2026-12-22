@@ -129,14 +129,19 @@ uint8_t __fastcall GetPlayerProfileHeightOrCA(void* person) {
     // Call virtual method +0x284 on PERSON to get the outer PLAYER object (EBX in 0x0053c883)
     auto getPlayerObj = *reinterpret_cast<GetPtr_t*>(vtable + 0x284);
     uintptr_t playerObj = reinterpret_cast<uintptr_t>(getPlayerObj(person));
-    if (IsReadablePtr(reinterpret_cast<const void*>(playerObj), 0x08)) {
-        // Resolve virtual base ACTUAL_PLAYER subobject: *( *(playerObj + 4) + 4 ) + playerObj + 4
-        uintptr_t vbptr = *reinterpret_cast<uintptr_t*>(playerObj + 0x04);
-        if (IsReadablePtr(reinterpret_cast<const void*>(vbptr), 0x08)) {
-            int32_t vbOffset = *reinterpret_cast<int32_t*>(vbptr + 0x04);
-            uintptr_t actualPlayer = playerObj + 0x04 + vbOffset;
+    if (IsReadablePtr(reinterpret_cast<const void*>(playerObj), 0x40)) {
+        // 1. Check inline subobjects inside PLAYER (playerObj + 0x00..+0x40) for ACTUAL_PLAYER
+        for (int off = 0x00; off <= 0x40; off += 4) {
             int16_t ca = 0;
-            if (TryReadActualPlayerCA(actualPlayer, &ca)) {
+            if (TryReadActualPlayerCA(playerObj + off, &ca)) {
+                return static_cast<uint8_t>(ca);
+            }
+        }
+        // 2. Check direct pointer fields on PLAYER (playerObj + 0x00..+0x20) -> ACTUAL_PLAYER*
+        for (int off = 0x00; off <= 0x20; off += 4) {
+            uintptr_t subPtr = *reinterpret_cast<uintptr_t*>(playerObj + off);
+            int16_t ca = 0;
+            if (TryReadActualPlayerCA(subPtr, &ca)) {
                 return static_cast<uint8_t>(ca);
             }
         }
@@ -144,6 +149,7 @@ uint8_t __fastcall GetPlayerProfileHeightOrCA(void* person) {
 
     return height;
 }
+
 
 void PatchSerializeProfileHeightCall() {
     uint8_t* site = reinterpret_cast<uint8_t*>(ADDR_SERIALIZE_HEIGHT_CALL);
