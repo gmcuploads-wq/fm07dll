@@ -11,6 +11,10 @@ namespace {
     constexpr uintptr_t ADDR_COMP_GET_DETAIL_LVL  = 0x00C1FF10; // __thiscall uint8_t GetDetailLevel(void* thisPtr, char checkTmdl, char flag)
     constexpr uintptr_t ADDR_ADD_PLAYABLE_COMP    = 0x00C3A060; // __thiscall void AddPlayableComp(void* settings, uint32_t uid, int tier, int flags)
 
+    // Call sites inside FUN_00c3b240 that call FUN_00c1ff10 on top-level competitions:
+    constexpr uintptr_t CALLSITE_DETAIL_LVL_1     = 0x00C3B2BC; // E8 4F 4C FE FF -> CALL 0x00C1FF10
+    constexpr uintptr_t CALLSITE_DETAIL_LVL_2     = 0x00C3B2CC; // E8 3F 4C FE FF -> CALL 0x00C1FF10
+
     // Stage promotion/relegation rule helpers inside 0x00D109D0
     constexpr uintptr_t ADDR_STAGE_ADD_PROMO      = 0x00C7C1F0; // __thiscall void AddPromoRule(void* stageDef, uint32_t targetUid, int spots, int flags)
     constexpr uintptr_t ADDR_STAGE_ADD_RELEG      = 0x00C7C250; // __thiscall void AddRelegRule(void* stageDef, uint32_t targetUid, int spots, int flags)
@@ -42,15 +46,15 @@ namespace {
     using StageAddPlayoff_t   = void (__thiscall*)(void* stageDef, int pos, void* playoffDef);
 
     auto Native_CompSetPlayable   = reinterpret_cast<CompSetPlayable_t>(ADDR_COMP_SET_PLAYABLE);
+    auto Native_CompGetDetailLvl  = reinterpret_cast<CompGetDetailLvl_t>(ADDR_COMP_GET_DETAIL_LVL);
     auto Native_AddPlayableComp   = reinterpret_cast<AddPlayableComp_t>(ADDR_ADD_PLAYABLE_COMP);
     auto Native_SwiLoadGroupTeams = reinterpret_cast<SwiLoadGroupTeams_t>(ADDR_SWI_LOAD_GROUP_TEAMS);
 
-    GetSettings_t      Original_SwiGetSettings   = nullptr;
-    ContainerCtor_t    Original_SwiFirstLeague   = nullptr;
-    CompGetDetailLvl_t Original_CompGetDetailLvl = nullptr;
-    StageAddPromo_t    Original_StageAddPromo    = nullptr;
-    StageAddReleg_t    Original_StageAddReleg    = nullptr;
-    StageAddPlayoff_t  Original_StageAddPlayoff  = nullptr;
+    GetSettings_t     Original_SwiGetSettings   = nullptr;
+    ContainerCtor_t   Original_SwiFirstLeague   = nullptr;
+    StageAddPromo_t   Original_StageAddPromo    = nullptr;
+    StageAddReleg_t   Original_StageAddReleg    = nullptr;
+    StageAddPlayoff_t Original_StageAddPlayoff  = nullptr;
 
     void* g_SwiFirstLeagueParentPtr = nullptr;
     thread_local bool g_BuildingSwiGroupStage = false;
@@ -64,11 +68,16 @@ namespace {
         }
     }
 
-    uint8_t __fastcall Hooked_CompGetDetailLvl(void* thisPtr, void* /*edx*/, char checkTmdl, char flag) {
+    void PatchRel32Call(uintptr_t callSiteAddr, uintptr_t targetAddr) {
+        int32_t rel32 = static_cast<int32_t>(targetAddr - (callSiteAddr + 5));
+        WriteProtectedBytes(callSiteAddr + 1, &rel32, sizeof(rel32));
+    }
+
+    uint8_t __fastcall Safe_CompGetDetailLvl(void* thisPtr, void* /*edx*/, char checkTmdl, char flag) {
         if (thisPtr != nullptr && thisPtr == g_SwiFirstLeagueParentPtr) {
             return 1;
         }
-        return Original_CompGetDetailLvl(thisPtr, checkTmdl, flag);
+        return Native_CompGetDetailLvl(thisPtr, checkTmdl, flag);
     }
 
     void __fastcall Hooked_StageAddPromo(void* stageDef, void* /*edx*/, uint32_t targetUid, int spots, int flags) {
@@ -114,9 +123,12 @@ namespace {
     void PatchSwissVtable(bool enable) {
         uintptr_t initFn     = enable ? reinterpret_cast<uintptr_t>(&SwiFirstLeague_InitTeams) : ORIG_SWI_PARENT_INIT;
         uintptr_t stageDefFn = enable ? ADDR_SWI_BUILD_STAGE_DEF : ORIG_SWI_GROUP_STAGEDEF;
+        uintptr_t detailTarget = enable ? reinterpret_cast<uintptr_t>(&Safe_CompGetDetailLvl) : ADDR_COMP_GET_DETAIL_LVL;
 
         WriteProtectedBytes(VTABLE_SWI_PARENT_INIT,    &initFn,     sizeof(initFn));
         WriteProtectedBytes(VTABLE_SWI_GROUP_STAGEDEF, &stageDefFn, sizeof(stageDefFn));
+        PatchRel32Call(CALLSITE_DETAIL_LVL_1, detailTarget);
+        PatchRel32Call(CALLSITE_DETAIL_LVL_2, detailTarget);
     }
 
     void PatchSwissMinTeamsBytes(bool enable) {
@@ -162,23 +174,20 @@ namespace LeagueHelper {
         if (g_Config.EnableSwissFirstLeague) {
             PatchSwissMinTeamsBytes(true);
             PatchSwissVtable(true);
-            MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_SWI_GET_SETTINGS),   reinterpret_cast<LPVOID>(&Hooked_SwiGetSettings),   reinterpret_cast<LPVOID*>(&Original_SwiGetSettings));
-            MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_SWI_FIRST_LEAGUE),   reinterpret_cast<LPVOID>(&Hooked_SwiFirstLeague),   reinterpret_cast<LPVOID*>(&Original_SwiFirstLeague));
-            MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_COMP_GET_DETAIL_LVL), reinterpret_cast<LPVOID>(&Hooked_CompGetDetailLvl), reinterpret_cast<LPVOID*>(&Original_CompGetDetailLvl));
-            MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_PROMO),    reinterpret_cast<LPVOID>(&Hooked_StageAddPromo),    reinterpret_cast<LPVOID*>(&Original_StageAddPromo));
-            MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_RELEG),    reinterpret_cast<LPVOID>(&Hooked_StageAddReleg),    reinterpret_cast<LPVOID*>(&Original_StageAddReleg));
-            MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_PLAYOFF),  reinterpret_cast<LPVOID>(&Hooked_StageAddPlayoff),  reinterpret_cast<LPVOID*>(&Original_StageAddPlayoff));
-        }
-    }
-
-    void RemoveHooks() {
-        if (g_Config.EnableSwissFirstLeague) {
+            MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_SWI_GET_SETTINGS),  reinterpret_cast<LPVOID>(&Hooked_SwiGetSettings),  reinterpret_cast<LPVOID*>(&Original_SwiGetSettings));
+            MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_SWI_FIRST_LEAGUE),  reinterpret_cast<LPVOID>(&Hooked_SwiFirstLeague),  reinterpret_cast<LPVOID*>(&Original_SwiFirstLeague));
+            MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_PROMO),   reinterpret_cast<LPVOID>(&Hooked_StageAddPromo),   reinterpret_cast<LPVOID*>(&Original_StageAddPromo));
+            MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_RELEG),   reinterpret_cast<LPVOID>(&Hooked_StageAddReleg),   reinterpret_cast<LPVOID*>(&Original_StageAddReleg));
+            MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_PLAYOFF), reinterpret_cast<LPVOID>(&Hooked_StageAddPlayoff), reinterpret_cast<LPVOID*>(&Original_StageAddPlayoff));
+            }
+         }
+            void RemoveHooks() {
+            if (g_Config.EnableSwissFirstLeague) {
             PatchSwissVtable(false);
             PatchSwissMinTeamsBytes(false);
             g_SwiFirstLeagueParentPtr = nullptr;
             MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SWI_GET_SETTINGS));
             MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SWI_FIRST_LEAGUE));
-            MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_COMP_GET_DETAIL_LVL));
             MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_PROMO));
             MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_RELEG));
             MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_PLAYOFF));
