@@ -49,7 +49,10 @@ namespace {
     constexpr uintptr_t ORIG_GER_PARENT_INIT      = 0x00C97020;
     constexpr uintptr_t VTABLE_GER_GROUP_STAGEDEF = 0x013B76FC; // +0x140 (vanilla: 0x00EB3990 returns 0)
     constexpr uintptr_t ORIG_GER_GROUP_STAGEDEF   = 0x00EB3990;
+    constexpr uintptr_t ADDR_SET_CONTAINER_MODE   = 0x00DCC010; // __thiscall void SetContainerMode(void* container, uint32_t mode)
 
+    using SetContainerMode_t = void (__thiscall*)(void* container, uint32_t mode);
+    auto Native_SetContainerMode = reinterpret_cast<SetContainerMode_t>(ADDR_SET_CONTAINER_MODE);
     using CompSetPlayable_t   = void (__thiscall*)(void* thisPtr, uint8_t playable);
     using CompGetDetailLvl_t  = uint8_t (__thiscall*)(void* thisPtr, char checkTmdl, char flag);
     using AddPlayableComp_t   = void (__thiscall*)(void* settings, uint32_t uid, int tier, int flags);
@@ -195,7 +198,7 @@ namespace {
         }
     }
 
-    // Virtual slot +0x138 on PTR_FUN_013b7f54 (German Oberliga Parent Container 0x84C2F4):
+       // Virtual slot +0x138 on PTR_FUN_013b7f54 (German Oberliga Parent Container 0x84C2F4):
     void __fastcall GerOberliga_InitTeams(void* parentPtr, void* /*edx*/, uint32_t /*flag*/) {
         if (parentPtr == nullptr) return;
         uintptr_t base   = reinterpret_cast<uintptr_t>(parentPtr);
@@ -217,8 +220,9 @@ namespace {
                 }
 
                 uintptr_t grpBase = reinterpret_cast<uintptr_t>(groups[i]);
-                *reinterpret_cast<uint8_t*>(grpBase + 0x7D) = 2;
+                *reinterpret_cast<uint8_t*>(grpBase + 0x7D) = 3;
                 *reinterpret_cast<uint8_t*>(grpBase + 0x84) = 1;
+                *reinterpret_cast<int16_t*>(grpBase + 0xB0) = -2;
                 Native_CompSetPlayable(groups[i], 1);
                 Native_GerLoadGroupTeams(groups[i]);
             }
@@ -308,13 +312,14 @@ namespace {
         return settings;
     }
 
-    void* __fastcall Hooked_GerOberligaCtor(void* thisPtr) {
+        void* __fastcall Hooked_GerOberligaCtor(void* thisPtr) {
         g_InGerOberligaCtor = true;
         void* obj = Original_GerOberligaCtor(thisPtr);
         g_InGerOberligaCtor = false;
 
         if (obj != nullptr && g_Config.EnableGermanOberliga) {
-            *reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(obj) + 0x7D) = 2;
+            Native_SetContainerMode(obj, 0xFFFFFFFE);
+            *reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(obj) + 0x7D) = 3;
             Native_CompSetPlayable(obj, 1);
         }
         return obj;
