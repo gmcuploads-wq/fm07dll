@@ -148,11 +148,11 @@ namespace {
     }
 
     void __fastcall Hooked_StageAddPromo(void* stageDef, void* /*edx*/, uint32_t targetUid, int spots, int flags) {
-        if (g_BuildingSwiGroupStage) {
+        if (g_BuildingSwiGroupStage && targetUid == 0x21AA1) {
             Original_StageAddPromo(stageDef, 0x21AA2, 1, flags);
             return;
         }
-        if (g_BuildingGerGroupStage) {
+        if (g_BuildingGerGroupStage && targetUid == 0x17) {
             Original_StageAddPromo(stageDef, 0x23E0D, 1, flags);
             return;
         }
