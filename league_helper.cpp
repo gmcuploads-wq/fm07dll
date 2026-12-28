@@ -220,8 +220,8 @@ namespace {
                 uintptr_t grpVtable = *reinterpret_cast<uintptr_t*>(groups[i]);
                 uint32_t uid = (*reinterpret_cast<GetUid_t*>(grpVtable + 0x10))(groups[i]);
 
-                // Skip empty legacy/playoff containers (0x84c064, 0x84f90a) that have 0 clubs in DB
-                if (uid == 0x84C064 || uid == 0x84F90A) {
+                // Skip inactive/legacy Oberliga UIDs not in DB (0x84c064, 0x84c069, 0x84c06a, 0x84f90a)
+                if (uid == 0x84C064 || uid == 0x84C069 || uid == 0x84C06A || uid == 0x84F90A) {
                     continue;
                 }
 
@@ -308,12 +308,10 @@ namespace {
     void __cdecl Hooked_GerGetMinTeams(void* arg1, void* mgr) {
         Original_GerGetMinTeams(arg1, mgr);
         if (mgr != nullptr && g_Config.EnableGermanOberliga) {
-            static constexpr uint32_t kActiveOberligaUids[9] = {
+            static constexpr uint32_t kActiveOberligaUids[7] = {
                 0x84C062, // Nordrhein
                 0x84C061, // Nord
                 0x84C063, // Westfalen
-                0x84C069, // NOFV-Nord
-                0x84C06A, // NOFV-Süd
                 0x84C068, // Hessen
                 0x84C067, // Südwest
                 0x84C066, // Baden-Württemberg
@@ -324,6 +322,7 @@ namespace {
             }
         }
     }
+
 
     void* __fastcall Hooked_GerOberligaCtor(void* thisPtr) {
         g_InGerOberligaCtor = true;
