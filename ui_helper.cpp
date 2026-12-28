@@ -291,10 +291,6 @@ bool __fastcall Hooked_ActualPlayerGetProp(int* propObj, void* /*edx*/, uint32_t
                 WriteInt16IntoVariant(outVariant, ca);
                 return true;
             }
-            if (fourCC == 0x50776569) { // 'Pwei' -> replace Weight with PA
-                WriteInt16IntoVariant(outVariant, pa);
-                return true;
-            }
         }
     }
 
