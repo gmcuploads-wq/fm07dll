@@ -10,7 +10,6 @@ namespace {
     constexpr uintptr_t ADDR_COMP_SET_PLAYABLE    = 0x00C1B440; // __thiscall void SetPlayable(void* thisPtr, uint8_t playable)
     constexpr uintptr_t ADDR_COMP_GET_DETAIL_LVL  = 0x00C1FF10; // __thiscall uint8_t GetDetailLevel(void* thisPtr, char checkTmdl, char flag)
     constexpr uintptr_t ADDR_ADD_PLAYABLE_COMP    = 0x00C3A060; // __thiscall void AddPlayableComp(void* settings, uint32_t uid, int tier, int flags)
-    constexpr uintptr_t ADDR_SET_MIN_DIV_TEAMS    = 0x00BFA6A0; // __thiscall void SetMinDivTeams(void* mgr, uint32_t uid, uint32_t parent, int16_t minT, int16_t maxT, char sec)
     constexpr uintptr_t ADDR_COMP_ALLOC           = 0x00B862D0; // __cdecl void* CompAlloc(size_t bytes)
 
     // Call sites inside FUN_00c3b240 that call FUN_00c1ff10 on top-level competitions:
@@ -40,7 +39,6 @@ namespace {
 
     // Germany hooks & vtable addresses
     constexpr uintptr_t ADDR_GER_GET_SETTINGS     = 0x00D5DDC0; // __cdecl void* ger_get_settings()
-    constexpr uintptr_t ADDR_GER_GET_MIN_TEAMS    = 0x00D5DEC0; // __cdecl void ger_get_minimum_division_teams()
     constexpr uintptr_t ADDR_GER_OBERLIGA_CTOR    = 0x00D5F3A0; // __fastcall void* ctor(void* thisPtr)
     constexpr uintptr_t ADDR_GER_LOAD_GROUP_TEAMS = 0x00D5EFE0; // __fastcall uint32_t LoadTeamsAndStage(void* thisPtr)
     constexpr uintptr_t ADDR_GER_BUILD_STAGE_DEF  = 0x00D60400; // __thiscall void* BuildStageDef(void* thisPtr, char stageId, int16_t* numTeams)
@@ -55,12 +53,10 @@ namespace {
     using CompSetPlayable_t   = void (__thiscall*)(void* thisPtr, uint8_t playable);
     using CompGetDetailLvl_t  = uint8_t (__thiscall*)(void* thisPtr, char checkTmdl, char flag);
     using AddPlayableComp_t   = void (__thiscall*)(void* settings, uint32_t uid, int tier, int flags);
-    using SetMinDivTeams_t    = void (__thiscall*)(void* mgr, uint32_t uid, uint32_t parent, int16_t minT, int16_t maxT, char sec);
     using CompAlloc_t         = void* (__cdecl*)(size_t bytes);
     using SwiLoadGroupTeams_t = uint32_t (__thiscall*)(void* thisPtr, uint32_t stageId);
     using GerLoadGroupTeams_t = uint32_t (__fastcall*)(void* thisPtr);
     using GetSettings_t       = void* (__cdecl*)();
-    using GetMinTeams_t = void (__cdecl*)(void* arg1, void* mgr);
     using ContainerCtor_t     = void* (__fastcall*)(void* thisPtr);
 
     using StageAddPromo_t     = void (__thiscall*)(void* stageDef, uint32_t targetUid, int spots, int flags);
@@ -70,7 +66,6 @@ namespace {
     auto Native_CompSetPlayable   = reinterpret_cast<CompSetPlayable_t>(ADDR_COMP_SET_PLAYABLE);
     auto Native_CompGetDetailLvl  = reinterpret_cast<CompGetDetailLvl_t>(ADDR_COMP_GET_DETAIL_LVL);
     auto Native_AddPlayableComp   = reinterpret_cast<AddPlayableComp_t>(ADDR_ADD_PLAYABLE_COMP);
-    auto Native_SetMinDivTeams    = reinterpret_cast<SetMinDivTeams_t>(ADDR_SET_MIN_DIV_TEAMS);
     auto Native_SwiLoadGroupTeams = reinterpret_cast<SwiLoadGroupTeams_t>(ADDR_SWI_LOAD_GROUP_TEAMS);
     auto Native_GerLoadGroupTeams = reinterpret_cast<GerLoadGroupTeams_t>(ADDR_GER_LOAD_GROUP_TEAMS);
 
@@ -78,7 +73,6 @@ namespace {
     ContainerCtor_t   Original_SwiFirstLeague   = nullptr;
 
     GetSettings_t     Original_GerGetSettings   = nullptr;
-    GetMinTeams_t     Original_GerGetMinTeams   = nullptr;
     ContainerCtor_t   Original_GerOberligaCtor  = nullptr;
 
     CompAlloc_t       Original_CompAlloc        = nullptr;
@@ -105,14 +99,12 @@ namespace {
     }
 
     void* __cdecl Hooked_CompAlloc(size_t bytes) {
-        // Expand 0x1D8-byte Oberliga child groups to 0x1E0 so 0x00D60400's write at +0x1D8 stays inside heap bounds
         if (g_InGerOberligaCtor && bytes == 0x1D8) {
             bytes = 0x1E0;
         }
         return Original_CompAlloc(bytes);
     }
 
-    // Safe wrapper for 0x00C3E96C ([vtable + 0x2C4]): skips SUB_COMP objects whose vtable ends at +0x2C0
     void __fastcall Safe_PostInit2C4(void* compPtr) {
         if (compPtr == nullptr) return;
         uintptr_t vtable = *reinterpret_cast<uintptr_t*>(compPtr);
@@ -158,7 +150,6 @@ namespace {
             return;
         }
         if (g_BuildingGerGroupStage) {
-            // Promote 1st place per Oberliga division toward Regionalliga (0x23E0D) instead of 2. Bundesliga (0x17)
             Original_StageAddPromo(stageDef, 0x23E0D, 1, flags);
             return;
         }
@@ -274,6 +265,18 @@ namespace {
         }
     }
 
+    void PatchGermanMinTeamsBytes(bool enable) {
+        // ger_get_minimum_division_teams (0x00D5DEC0):
+        // Each Oberliga block is 0x16 bytes apart starting at 0x00D5DF15 (6a ff -> 6a 16 = 22 max teams, keeping 6a 0a = 10 min teams)
+        constexpr uintptr_t kFirstMaxImmAddr = 0x00D5DF16;
+        constexpr uintptr_t kBlockStride     = 0x16;
+        uint8_t maxByte = enable ? 0x16 : 0xFF;
+
+        for (int i = 0; i < 8; ++i) {
+            WriteProtectedBytes(kFirstMaxImmAddr + i * kBlockStride, &maxByte, sizeof(maxByte));
+        }
+    }
+
     // ========================================================================
     // Switzerland (Tier 3: Swiss First League Groups 1-3)
     // ========================================================================
@@ -304,25 +307,6 @@ namespace {
         }
         return settings;
     }
-
-    void __cdecl Hooked_GerGetMinTeams(void* arg1, void* mgr) {
-        Original_GerGetMinTeams(arg1, mgr);
-        if (mgr != nullptr && g_Config.EnableGermanOberliga) {
-            static constexpr uint32_t kActiveOberligaUids[7] = {
-                0x84C062, // Nordrhein
-                0x84C061, // Nord
-                0x84C063, // Westfalen
-                0x84C068, // Hessen
-                0x84C067, // Südwest
-                0x84C066, // Baden-Württemberg
-                0x84C065  // Bayern
-            };
-            for (uint32_t uid : kActiveOberligaUids) {
-                Native_SetMinDivTeams(mgr, uid, 0, 10, 22, 0);
-            }
-        }
-    }
-
 
     void* __fastcall Hooked_GerOberligaCtor(void* thisPtr) {
         g_InGerOberligaCtor = true;
@@ -355,10 +339,10 @@ namespace LeagueHelper {
         }
 
         if (g_Config.EnableGermanOberliga) {
+            PatchGermanMinTeamsBytes(true);
             PatchGermanVtable(true);
             MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_COMP_ALLOC),        reinterpret_cast<LPVOID>(&Hooked_CompAlloc),        reinterpret_cast<LPVOID*>(&Original_CompAlloc));
             MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_GER_GET_SETTINGS),  reinterpret_cast<LPVOID>(&Hooked_GerGetSettings),  reinterpret_cast<LPVOID*>(&Original_GerGetSettings));
-            MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_GER_GET_MIN_TEAMS), reinterpret_cast<LPVOID>(&Hooked_GerGetMinTeams), reinterpret_cast<LPVOID*>(&Original_GerGetMinTeams));
             MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_GER_OBERLIGA_CTOR), reinterpret_cast<LPVOID>(&Hooked_GerOberligaCtor), reinterpret_cast<LPVOID*>(&Original_GerOberligaCtor));
         }
     }
@@ -366,21 +350,24 @@ namespace LeagueHelper {
     void RemoveHooks() {
         bool anyEnabled = g_Config.EnableSwissFirstLeague || g_Config.EnableGermanOberliga;
         if (!anyEnabled) return;
-            PatchSharedCallSites(false);
-            MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_PROMO));
-            MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_RELEG));
-            MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_PLAYOFF));
+
+        PatchSharedCallSites(false);
+        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_PROMO));
+        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_RELEG));
+        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_PLAYOFF));
+
         if (g_Config.EnableSwissFirstLeague) {
             PatchSwissVtable(false);
             PatchSwissMinTeamsBytes(false);
             MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SWI_GET_SETTINGS));
             MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SWI_FIRST_LEAGUE));
-            }
+        }
+
         if (g_Config.EnableGermanOberliga) {
             PatchGermanVtable(false);
+            PatchGermanMinTeamsBytes(false);
             MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_COMP_ALLOC));
             MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_GER_GET_SETTINGS));
-            MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_GER_GET_MIN_TEAMS));
             MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_GER_OBERLIGA_CTOR));
         }
     }
