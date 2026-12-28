@@ -423,7 +423,7 @@ void RemoveUIHelperHooks() {
         Original_FilterWeightMatches = nullptr;
     }
     if (Original_FilterWeightProp) {
-        MH_RemoveHook(reinterpret_cast(ADDR_FILTER_WEIGHT_PROP));
+        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_FILTER_WEIGHT_PROP));
         Original_FilterWeightProp = nullptr;
     }
     RestoreHeightAndWeightUnitStrings();
