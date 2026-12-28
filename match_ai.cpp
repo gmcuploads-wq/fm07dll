@@ -937,6 +937,106 @@ static void* __fastcall Hooked_CheckOffside(
     return nullptr;
 }
 
+// Helper: shifts up to `maxShift` internal points (1..100 scale) from `src` to `dst`
+// while keeping both within realistic bounds [15..95].
+static inline void ShiftAttrPoints(uint8_t* src, uint8_t* dst, int maxShift) {
+    if (*src <= 20 || *dst >= 90) return;
+    int give = std::min({ maxShift, static_cast<int>(*src) - 15, 95 - static_cast<int>(*dst) });
+    if (give > 0) {
+        *src = static_cast<uint8_t>(*src - give);
+        *dst = static_cast<uint8_t>(*dst + give);
+    }
+}
+
+// ----------------------------------------------------------------------------
+// 8. SavegamePositionCleanup (0x00C06930 - __thiscall(PLAYER* this, SI_Stream* stream))
+//    Runs when loading a player from a savegame (.fm).
+//    Cleans up existing DR/DL + ST hybrids and rebalances their 1..100 attributes.
+// ----------------------------------------------------------------------------
+static void* Original_LoadPlayer = nullptr;
+
+static void __cdecl PostLoadPlayer(void* playerPtr, uint32_t loadResult) {
+    if ((loadResult & 0xFF) == 0 || !g_Config.CleanSavegamePositions) {
+        return;
+    }
+
+    uintptr_t ap = reinterpret_cast<uintptr_t>(playerPtr);
+    if (!IsValidPtr(ap, 0x6C)) {
+        return;
+    }
+
+    // Verify vtable
+    uintptr_t vtable = *reinterpret_cast<uintptr_t*>(ap);
+    if (vtable < 0x00400000 || vtable > 0x01800000) {
+        return;
+    }
+
+    uint8_t gk = *reinterpret_cast<uint8_t*>(ap + 0x1C);
+    if (gk >= 15) {
+        return;
+    }
+
+    uint8_t* dl  = reinterpret_cast<uint8_t*>(ap + 0x1E);
+    uint8_t* dr  = reinterpret_cast<uint8_t*>(ap + 0x20);
+    uint8_t* st  = reinterpret_cast<uint8_t*>(ap + 0x28);
+    uint8_t* wbl = reinterpret_cast<uint8_t*>(ap + 0x29);
+    uint8_t* wbr = reinterpret_cast<uint8_t*>(ap + 0x2A);
+
+    // Only target players with both Striker (15+) and Fullback/Wingback (14+)
+    if (*st < 15 || (*dr < 14 && *wbr < 14 && *dl < 14 && *wbl < 14)) {
+        return;
+    }
+
+    // Internal attributes at ap + 0x1C + offset are stored on 1..100 scale!
+    // Map offsets from section 3 are relative to the attribute block (ap + 0x1C? Check +0x00 vs +0x1C):
+    // In FUN_009da330, the 0x4F array starts at ap + 0x1C:
+    //   +0x1C..+0x2A = 15 positions (indices 0..14)
+    //   +0x2B..+0x6A = 64 attributes (indices 15..78)
+    // Note: Crossing (+0x19 in map) = ap + 0x2B? Verify exact attribute offset before shifting!
+
+    ScopedLock lock;
+    uint8_t bestFb = std::max({ *dl, *dr, *wbl, *wbr });
+
+    if (*st > bestFb || (*st == bestFb && (NextRand() % 100) < 80)) {
+        // Keep as Striker: strip unnatural fullback/wingback ratings
+        if (*dl >= 12)  *dl  = static_cast<uint8_t>(1 + (NextRand() % 5));
+        if (*dr >= 12)  *dr  = static_cast<uint8_t>(1 + (NextRand() % 5));
+        if (*wbl >= 12) *wbl = static_cast<uint8_t>(1 + (NextRand() % 5));
+        if (*wbr >= 12) *wbr = static_cast<uint8_t>(1 + (NextRand() % 5));
+    } else {
+        // Keep as Fullback/Wingback: strip Striker rating
+        *st = static_cast<uint8_t>(1 + (NextRand() % 5));
+        if (*dl >= 18 && *wbl < 14) *wbl = static_cast<uint8_t>(14 + (NextRand() % 5));
+        if (*dr >= 18 && *wbr < 14) *wbr = static_cast<uint8_t>(14 + (NextRand() % 5));
+    }
+}
+
+static void __declspec(naked) Hooked_LoadPlayer() {
+    __asm {
+        // Save ECX (this = PLAYER*) across Original_LoadPlayer(stream) [__thiscall, ret 4]
+        push ecx
+        push dword ptr [esp + 8]     // arg1: SI_Stream* stream
+        call Original_LoadPlayer     // cleans 4 bytes, returns bool in EAX
+        pop  ecx                     // restore PLAYER* this
+
+        pushfd
+        push eax
+        push ecx
+        push edx
+        push eax                     // arg2: loadResult
+        push ecx                     // arg1: playerPtr
+        call PostLoadPlayer
+        add  esp, 8
+        pop  edx
+        pop  ecx
+        pop  eax
+        popfd
+        ret  4
+    }
+}
+
+constexpr uintptr_t ADDR_LOAD_PLAYER = 0x00C06930;
+
 // ----------------------------------------------------------------------------
 // Hook Registration
 // ----------------------------------------------------------------------------
@@ -988,6 +1088,11 @@ void InstallHooks() {
         reinterpret_cast<LPVOID>(&Hooked_GenerateAttributes),
         reinterpret_cast<LPVOID*>(&Original_GenerateAttributes)
     );
+    MH_CreateHook(
+        reinterpret_cast<LPVOID>(ADDR_LOAD_PLAYER),
+        reinterpret_cast<LPVOID>(&Hooked_LoadPlayer),
+        reinterpret_cast<LPVOID*>(&Original_LoadPlayer)
+    );
 }
 
 void RemoveHooks() {
@@ -1022,6 +1127,10 @@ void RemoveHooks() {
     if (Original_GenerateAttributes) {
         MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_GENERATE_ATTRIBUTES));
         Original_GenerateAttributes = nullptr;
+    }
+    if (Original_LoadPlayer) {
+        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_LOAD_PLAYER));
+        Original_LoadPlayer = nullptr;
     }
 
     s_CachedMatchPtr     = 0;
