@@ -23,6 +23,7 @@
 #include "startup_profiler.h"
 #include "match_ai.h"
 #include "ui_helper.h"
+#include "league_helper.h"
 #include "contract_helper.h"
 #include "manager_reputation.h"
 #include "config.h"
@@ -688,7 +689,6 @@ static void __fastcall Hooked_FinanceTick(void* thisPtr, void* edx, void* msgArg
 
     g_LastHookStage = "Idle";
 }
-
 // ============================================================================
 // DLL Entry Point
 // ============================================================================
@@ -740,6 +740,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
             if (g_Config.ForceContractExpiryRelease)     InitContractHelperHooks();
             if (g_Config.DisableNegativeTrainingEffects) InitTrainingHelperHooks();
             if (g_Config.UnifiedManagerHiring)           ManagerReputation::InstallHooks();
+            LeagueHelper::InstallHooks();
             MatchAI::InstallHooks();
             MH_EnableHook(MH_ALL_HOOKS);
         }
@@ -751,6 +752,8 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
         if (g_Config.ForceContractExpiryRelease)     RemoveContractHelperHooks();
         if (g_Config.DisableNegativeTrainingEffects) RemoveTrainingHelperHooks();
         if (g_Config.UnifiedManagerHiring)           ManagerReputation::RemoveHooks();
+        LeagueHelper::RemoveHooks();
+
         RemoveUIHelperHooks();
         MatchAI::RemoveHooks();
         StartupProfiler::Shutdown();
