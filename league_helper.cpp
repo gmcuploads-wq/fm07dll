@@ -50,7 +50,7 @@ namespace {
     }
 
     void PatchSwissMinTeamsBytes(bool enable) {
-        // Verified exact instruction addresses from swi_get_minimum_division_teams (0x00D0FBE0):
+        // swi_get_minimum_division_teams (0x00D0FBE0):
         // +0x01 of PUSH imm8 (0x6A 0xFF -> 0x6A 0x14 = max_teams 20)
         // +0x01 of PUSH imm32 (0x68 1E 03 00 00 -> 0x68 00 00 00 00 = parent 0)
         constexpr uintptr_t kMaxTeamImmAddrs[3] = { 0x00D0FC16, 0x00D0FC2F, 0x00D0FC48 };
@@ -62,6 +62,20 @@ namespace {
         for (int i = 0; i < 3; ++i) {
             WriteProtectedBytes(kMaxTeamImmAddrs[i], &maxByte, sizeof(maxByte));
             WriteProtectedBytes(kParentImmAddrs[i],  &parentVal, sizeof(parentVal));
+        }
+    }
+
+    void PatchGermanMinTeamsBytes(bool enable) {
+        // ger_get_minimum_division_teams (0x00D5DEC0):
+        // +0x01 of PUSH imm8 (0x6A 0xFF -> 0x6A 0x16 = max_teams 22) for the 8 Oberliga divisions
+        constexpr uintptr_t kMaxTeamImmAddrs[8] = {
+            0x00D5DF16, 0x00D5DF2C, 0x00D5DF42, 0x00D5DF58,
+            0x00D5DF6E, 0x00D5DF84, 0x00D5DF9A, 0x00D5DFB0
+        };
+
+        uint8_t maxByte = enable ? 0x16 : 0xFF;
+        for (uintptr_t addr : kMaxTeamImmAddrs) {
+            WriteProtectedBytes(addr, &maxByte, sizeof(maxByte));
         }
     }
 
@@ -140,6 +154,7 @@ namespace LeagueHelper {
         }
 
         if (g_Config.EnableGermanOberliga) {
+            PatchGermanMinTeamsBytes(true);
             MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_GER_GET_SETTINGS),   reinterpret_cast<LPVOID>(&Hooked_GerGetSettings),   reinterpret_cast<LPVOID*>(&Original_GerGetSettings));
             MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_GER_OBERLIGA_CTOR),  reinterpret_cast<LPVOID>(&Hooked_GerOberligaCtor),  reinterpret_cast<LPVOID*>(&Original_GerOberligaCtor));
             MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_GER_OBERLIGA_GROUP), reinterpret_cast<LPVOID>(&Hooked_GerOberligaGroup), reinterpret_cast<LPVOID*>(&Original_GerOberligaGroup));
@@ -154,6 +169,7 @@ namespace LeagueHelper {
             MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SWI_FIRST_GROUP));
         }
         if (g_Config.EnableGermanOberliga) {
+            PatchGermanMinTeamsBytes(false);
             MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_GER_GET_SETTINGS));
             MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_GER_OBERLIGA_CTOR));
             MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_GER_OBERLIGA_GROUP));
