@@ -312,14 +312,15 @@ namespace {
         return settings;
     }
 
-        void* __fastcall Hooked_GerOberligaCtor(void* thisPtr) {
+    void* __fastcall Hooked_GerOberligaCtor(void* thisPtr) {
         g_InGerOberligaCtor = true;
         void* obj = Original_GerOberligaCtor(thisPtr);
         g_InGerOberligaCtor = false;
 
         if (obj != nullptr && g_Config.EnableGermanOberliga) {
-            Native_SetContainerMode(obj, 0xFFFFFFFE);
-            *reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(obj) + 0x7D) = 3;
+            uintptr_t base = reinterpret_cast<uintptr_t>(obj);
+            *reinterpret_cast<int16_t*>(base + 0xB0) = -1;
+            *reinterpret_cast<uint8_t*>(base + 0x7D) = 3;
             Native_CompSetPlayable(obj, 1);
         }
         return obj;
