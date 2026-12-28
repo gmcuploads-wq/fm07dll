@@ -91,6 +91,12 @@ static void WriteDefaultIniIfMissing(const std::string& iniPath) {
         "RegenStaffAttributes=1\n"
         "; Evaluates AI and human managers by identical reputation and trophy rules instead of static AI CA floors\n"
         "UnifiedManagerHiring=1\n"
+         "\n"
+        "[Competitions]\n"
+        "; Unlocks Swiss First League (Groups 1-3) as playable Tier 3 in Switzerland (1 = on, 0 = off)\n"
+        "EnableSwissFirstLeague=1\n"
+        "; Unlocks German Oberliga (9 regional divisions) as playable Tier 4 in Germany (1 = on, 0 = off)\n"
+        "EnableGermanOberliga=1\n"
         "\n"
         "[Diagnostics]\n"
         "; Logs per-match AI trigger counts and newgen/regen telemetry to fm07_match_ai.log (1 = on, 0 = off)\n"
@@ -140,6 +146,9 @@ void LoadFM07Config() {
     g_Config.RegenStaffAttributes           = GetPrivateProfileIntA("BugFixes",    "RegenStaffAttributes",           1, p) != 0;
     g_Config.UnifiedManagerHiring           = GetPrivateProfileIntA("BugFixes",    "UnifiedManagerHiring",           1, p) != 0;
 
+    g_Config.EnableSwissFirstLeague         = GetPrivateProfileIntA("Leagues",     "EnableSwissFirstLeague",         1, p) != 0;
+    g_Config.EnableGermanOberliga           = GetPrivateProfileIntA("Leagues",     "EnableGermanOberliga",           1, p) != 0;
+    
     g_Config.ForceContractExpiryRelease     = GetPrivateProfileIntA("Contracts",   "ForceContractExpiryRelease",     1, p) != 0;
     g_Config.ApplyContractExpiryToHuman     = GetPrivateProfileIntA("Contracts",   "ApplyToHuman",                   1, p) != 0;
 
