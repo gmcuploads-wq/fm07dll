@@ -39,7 +39,7 @@ constexpr uintptr_t ADDR_CREATE_ITEM_LIST       = 0x00E663E0; // __thiscall(int 
 constexpr uintptr_t ADDR_ADD_DROPDOWN_ITEM      = 0x00E641C0; // __thiscall(void* str, int val, uint32_t tag1, uint32_t tag2)
 constexpr uintptr_t ADDR_STRING_CTOR            = 0x00DD4490; // __thiscall()
 constexpr uintptr_t ADDR_STRING_DTOR            = 0x00DD44D0; // __thiscall()
-constexpr uintptr_t ADDR_INT_TO_STRING          = 0x00DCFAF0; // __cdecl(int val, void* outStr, int base)
+constexpr uintptr_t ADDR_FORMAT_HEIGHT_STR      = 0x006808A0; // __cdecl(void* outStr, int16_t val) -> formats plain integer when cm is stripped
 constexpr uintptr_t ADDR_VARIANT_SET_OBJ        = 0x00DF45A0; // __thiscall(void* obj)
 
 constexpr uint32_t FOURCC_ITMS = 0x69746D73; // 'itms'
@@ -60,7 +60,7 @@ using CreateItemList_t     = void*(__thiscall*)(void* alloc, int count, uint32_t
 using AddDropdownItem_t    = void(__thiscall*)(void* list, void* str, int val, uint32_t tag1, uint32_t tag2);
 using StringCtor_t         = void(__thiscall*)(void* str);
 using StringDtor_t         = void(__thiscall*)(void* str);
-using IntToString_t        = void(__cdecl*)(int val, void* outStr, int base);
+using FormatHeightStr_t    = void(__cdecl*)(void* outStr, int16_t val);
 using VariantSetObj_t      = void(__thiscall*)(void* variant, void* obj);
 
 GetProperty_t        Original_ActualPlayerGetProp = nullptr;
@@ -78,7 +78,7 @@ const CreateItemList_t  CreateItemList   = reinterpret_cast<CreateItemList_t>(AD
 const AddDropdownItem_t AddDropdownItem  = reinterpret_cast<AddDropdownItem_t>(ADDR_ADD_DROPDOWN_ITEM);
 const StringCtor_t      StringCtor       = reinterpret_cast<StringCtor_t>(ADDR_STRING_CTOR);
 const StringDtor_t      StringDtor       = reinterpret_cast<StringDtor_t>(ADDR_STRING_DTOR);
-const IntToString_t     IntToString      = reinterpret_cast<IntToString_t>(ADDR_INT_TO_STRING);
+const FormatHeightStr_t FormatHeightStr  = reinterpret_cast<FormatHeightStr_t>(ADDR_FORMAT_HEIGHT_STR);
 const VariantSetObj_t   VariantSetObj    = reinterpret_cast<VariantSetObj_t>(ADDR_VARIANT_SET_OBJ);
 
 struct LastProfileSnapshot {
@@ -195,7 +195,7 @@ uint32_t BuildNumericFilterDropdown(void* outVariant, int minVal, int maxVal) {
     StringCtor(strBuf);
 
     for (int val = minVal; val <= maxVal; ++val) {
-        IntToString(val, strBuf, 10);
+        FormatHeightStr(strBuf, static_cast<int16_t>(val));
         if (list) {
             AddDropdownItem(list, strBuf, val, FOURCC_NONE, FOURCC_NULL);
         }
