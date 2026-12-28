@@ -1,11 +1,12 @@
 #include "league_helper.h"
 #include "config.h"
 #include "MinHook.h"
+#include <windows.h>
 #include <cstdint>
+#include <cstring>
 
 namespace {
     // Shared engine functions (0x00400000 base)
-    constexpr uintptr_t ADDR_REGISTER_MIN_TEAMS   = 0x00BFA6A0; // __thiscall void RegisterMinTeams(void* thisPtr, uint32_t uid, uint32_t parent, int16_t minTeams, int16_t maxTeams, char secondary)
     constexpr uintptr_t ADDR_COMP_SET_PLAYABLE    = 0x00C1B440; // __thiscall void SetPlayable(void* thisPtr, uint8_t playable)
     constexpr uintptr_t ADDR_ADD_PLAYABLE_COMP    = 0x00C3A060; // __thiscall void AddPlayableComp(void* settings, uint32_t uid, int tier, int flags)
     constexpr uintptr_t ADDR_SET_CONTAINER_MODE   = 0x00DCC010; // __thiscall void SetContainerMode(void* container, uint32_t mode)
@@ -20,7 +21,6 @@ namespace {
     constexpr uintptr_t ADDR_GER_OBERLIGA_CTOR    = 0x00D5F3A0; // __fastcall void* ctor(void* thisPtr)
     constexpr uintptr_t ADDR_GER_OBERLIGA_GROUP   = 0x00D5E850; // __thiscall void* ctor(void* thisPtr, uint32_t uid)
 
-    using RegisterMinTeams_t  = void (__thiscall*)(void* thisPtr, uint32_t uid, uint32_t parent, int16_t minTeams, int16_t maxTeams, char secondary);
     using CompSetPlayable_t   = void (__thiscall*)(void* thisPtr, uint8_t playable);
     using AddPlayableComp_t   = void (__thiscall*)(void* settings, uint32_t uid, int tier, int flags);
     using SetContainerMode_t  = void (__thiscall*)(void* container, uint32_t mode);
@@ -28,7 +28,6 @@ namespace {
     using ContainerCtor_t     = void* (__fastcall*)(void* thisPtr);
     using SubGroupCtor_t      = void* (__thiscall*)(void* thisPtr, uint32_t compUid);
 
-    RegisterMinTeams_t Original_RegisterMinTeams  = nullptr;
     auto Native_CompSetPlayable  = reinterpret_cast<CompSetPlayable_t>(ADDR_COMP_SET_PLAYABLE);
     auto Native_AddPlayableComp  = reinterpret_cast<AddPlayableComp_t>(ADDR_ADD_PLAYABLE_COMP);
     auto Native_SetContainerMode = reinterpret_cast<SetContainerMode_t>(ADDR_SET_CONTAINER_MODE);
@@ -41,34 +40,29 @@ namespace {
     ContainerCtor_t Original_GerOberligaCtor   = nullptr;
     SubGroupCtor_t  Original_GerOberligaGroup  = nullptr;
 
-    bool IsTargetSwissGroup(uint32_t uid) {
-        return uid == 0x575B24 || uid == 0x575B25 || uid == 0x575B26;
-    }
-
-    bool IsTargetGermanOberliga(uint32_t uid) {
-        switch (uid) {
-            case 0x84C061: case 0x84C062: case 0x84C063: case 0x84C064:
-            case 0x84C065: case 0x84C066: case 0x84C067: case 0x84C068:
-                return true;
-            default:
-                return false;
+    void WriteProtectedBytes(uintptr_t addr, const void* src, size_t len) {
+        DWORD oldProt = 0;
+        if (VirtualProtect(reinterpret_cast<LPVOID>(addr), len, PAGE_EXECUTE_READWRITE, &oldProt)) {
+            std::memcpy(reinterpret_cast<void*>(addr), src, len);
+            VirtualProtect(reinterpret_cast<LPVOID>(addr), len, oldProt, &oldProt);
+            FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<LPCVOID>(addr), len);
         }
     }
 
-    void __fastcall Hooked_RegisterMinTeams(
-        void* thisPtr, void* /*edx*/,
-        uint32_t uid, uint32_t parent, int16_t minTeams, int16_t maxTeams, char secondary)
-    {
-        if (g_Config.EnableSwissFirstLeague && IsTargetSwissGroup(uid)) {
-            parent   = 0;
-            minTeams = 4;
-            maxTeams = 30;
-        } else if (g_Config.EnableGermanOberliga && IsTargetGermanOberliga(uid)) {
-            parent   = 0;
-            minTeams = 4;
-            maxTeams = 30;
+    void PatchSwissMinTeamsBytes(bool enable) {
+        // Verified exact instruction addresses from swi_get_minimum_division_teams (0x00D0FBE0):
+        // +0x01 of PUSH imm8 (0x6A 0xFF -> 0x6A 0x14 = max_teams 20)
+        // +0x01 of PUSH imm32 (0x68 1E 03 00 00 -> 0x68 00 00 00 00 = parent 0)
+        constexpr uintptr_t kMaxTeamImmAddrs[3] = { 0x00D0FC16, 0x00D0FC2F, 0x00D0FC48 };
+        constexpr uintptr_t kParentImmAddrs[3]  = { 0x00D0FC1A, 0x00D0FC33, 0x00D0FC4C };
+
+        uint8_t  maxByte   = enable ? 0x14 : 0xFF;
+        uint32_t parentVal = enable ? 0x00000000 : 0x0000031E;
+
+        for (int i = 0; i < 3; ++i) {
+            WriteProtectedBytes(kMaxTeamImmAddrs[i], &maxByte, sizeof(maxByte));
+            WriteProtectedBytes(kParentImmAddrs[i],  &parentVal, sizeof(parentVal));
         }
-        Original_RegisterMinTeams(thisPtr, uid, parent, minTeams, maxTeams, secondary);
     }
 
     // ========================================================================
@@ -138,15 +132,8 @@ namespace {
 
 namespace LeagueHelper {
     void InstallHooks() {
-        if (g_Config.EnableSwissFirstLeague || g_Config.EnableGermanOberliga) {
-            MH_CreateHook(
-                reinterpret_cast<LPVOID>(ADDR_REGISTER_MIN_TEAMS),
-                reinterpret_cast<LPVOID>(&Hooked_RegisterMinTeams),
-                reinterpret_cast<LPVOID*>(&Original_RegisterMinTeams)
-            );
-        }
-
         if (g_Config.EnableSwissFirstLeague) {
+            PatchSwissMinTeamsBytes(true);
             MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_SWI_GET_SETTINGS), reinterpret_cast<LPVOID>(&Hooked_SwiGetSettings), reinterpret_cast<LPVOID*>(&Original_SwiGetSettings));
             MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_SWI_FIRST_LEAGUE), reinterpret_cast<LPVOID>(&Hooked_SwiFirstLeague), reinterpret_cast<LPVOID*>(&Original_SwiFirstLeague));
             MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_SWI_FIRST_GROUP),  reinterpret_cast<LPVOID>(&Hooked_SwiFirstGroup),  reinterpret_cast<LPVOID*>(&Original_SwiFirstGroup));
@@ -160,10 +147,8 @@ namespace LeagueHelper {
     }
 
     void RemoveHooks() {
-        if (g_Config.EnableSwissFirstLeague || g_Config.EnableGermanOberliga) {
-            MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_REGISTER_MIN_TEAMS));
-        }
         if (g_Config.EnableSwissFirstLeague) {
+            PatchSwissMinTeamsBytes(false);
             MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SWI_GET_SETTINGS));
             MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SWI_FIRST_LEAGUE));
             MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SWI_FIRST_GROUP));
