@@ -14,10 +14,15 @@ namespace {
     constexpr uintptr_t ADDR_SWI_GET_SETTINGS     = 0x00D0FA70; // __cdecl void* swi_get_settings()
     constexpr uintptr_t ADDR_SWI_FIRST_LEAGUE     = 0x00D106E0; // __fastcall void* ctor(void* thisPtr)
     constexpr uintptr_t ADDR_SWI_LOAD_GROUP_TEAMS = 0x00D10490; // __thiscall uint32_t LoadTeamsAndStage(void* thisPtr, uint32_t stageId)
+    constexpr uintptr_t ADDR_SWI_BUILD_STAGE_DEF  = 0x00D109D0; // __thiscall void* BuildStageDef(void* thisPtr, char stageId, int16_t* numTeams)
 
     // PTR_FUN_0139c654 (Swiss 1. Liga Parent 0x24734 vtable) slot +0x138:
     constexpr uintptr_t VTABLE_SWI_PARENT_INIT    = 0x0139C78C; // +0x138 (vanilla: 0x00C97020 stub)
     constexpr uintptr_t ORIG_SWI_PARENT_INIT      = 0x00C97020;
+
+    // PTR_FUN_0139c324 (Swiss 1. Liga Child Group 0x575b24..26 vtable) slot +0x140:
+    constexpr uintptr_t VTABLE_SWI_GROUP_STAGEDEF = 0x0139C464; // +0x140 (vanilla: 0x00EB3990 returns 0)
+    constexpr uintptr_t ORIG_SWI_GROUP_STAGEDEF   = 0x00EB3990;
 
     using CompSetPlayable_t   = void (__thiscall*)(void* thisPtr, uint8_t playable);
     using AddPlayableComp_t   = void (__thiscall*)(void* settings, uint32_t uid, int tier, int flags);
@@ -60,8 +65,11 @@ namespace {
     }
 
     void PatchSwissVtable(bool enable) {
-        uintptr_t initFn = enable ? reinterpret_cast<uintptr_t>(&SwiFirstLeague_InitTeams) : ORIG_SWI_PARENT_INIT;
-        WriteProtectedBytes(VTABLE_SWI_PARENT_INIT, &initFn, sizeof(initFn));
+        uintptr_t initFn     = enable ? reinterpret_cast<uintptr_t>(&SwiFirstLeague_InitTeams) : ORIG_SWI_PARENT_INIT;
+        uintptr_t stageDefFn = enable ? ADDR_SWI_BUILD_STAGE_DEF : ORIG_SWI_GROUP_STAGEDEF;
+
+        WriteProtectedBytes(VTABLE_SWI_PARENT_INIT,    &initFn,     sizeof(initFn));
+        WriteProtectedBytes(VTABLE_SWI_GROUP_STAGEDEF, &stageDefFn, sizeof(stageDefFn));
     }
 
     void PatchSwissMinTeamsBytes(bool enable) {
