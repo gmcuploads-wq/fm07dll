@@ -10,31 +10,76 @@ namespace {
 constexpr uintptr_t ADDR_ACTUAL_PLAYER_GET_PROP = 0x009D4BB0; // Squad View & tables (__thiscall, RET 8)
 constexpr uintptr_t ADDR_SERIALIZE_PROFILE      = 0x0053C540; // Server-side profile serializer (__cdecl)
 constexpr uintptr_t ADDR_PROFILE_DESERIALIZE    = 0x00546760; // Client-side profile packet reader (__thiscall, RET 4)
+constexpr uintptr_t ADDR_FILTER_HEIGHT_PROP     = 0x008AC540; // Height ('phei') filter rule property getter (__thiscall, RET 8)
+constexpr uintptr_t ADDR_FILTER_WEIGHT_PROP     = 0x008AFC10; // Weight ('pwei') filter rule property getter (__thiscall, RET 8)
+
 constexpr uintptr_t ADDR_VARIANT_SET_INT16      = 0x00DF43B0; // __thiscall, 1 stack arg (RET 4)
 constexpr uintptr_t ADDR_VARIANT_ASSIGN         = 0x00DF1C80; // __thiscall, 1 stack arg (RET 4)
 constexpr uintptr_t ADDR_VARIANT_DTOR           = 0x00DF1C70; // __thiscall, 0 stack args (RET)
+
 constexpr uintptr_t ADDR_STR_HEIGHT_CM          = 0x012BDBBC; // "<%number#1> cm[COMMENT..."
 constexpr uintptr_t ADDR_STR_WEIGHT_KG          = 0x012C3FE4; // "<%number#1> kg[COMMENT..."
+constexpr uintptr_t ADDR_STR_LABEL_HEIGHT       = 0x0133BB4C; // "Height[COMMENT - label for showing a player's height]"
+constexpr uintptr_t ADDR_STR_LABEL_WEIGHT       = 0x0133AF4C; // "Weight[COMMENT - label for showing a player's weight]"
 
-constexpr const char* ORIG_STR_HEIGHT_CM  = "<%number#1> cm[COMMENT - height of a player in centimetres]";
-constexpr const char* PATCH_STR_HEIGHT_CM = "<%number#1>[COMMENT - height of a player in centimetres]";
-constexpr const char* ORIG_STR_WEIGHT_KG  = "<%number#1> kg[COMMENT - weight of a player in kgs]";
-constexpr const char* PATCH_STR_WEIGHT_KG = "<%number#1>[COMMENT - weight of a player in kgs]";
+constexpr const char* ORIG_STR_HEIGHT_CM    = "<%number#1> cm[COMMENT - height of a player in centimetres]";
+constexpr const char* PATCH_STR_HEIGHT_CM   = "<%number#1>[COMMENT - height of a player in centimetres]";
+constexpr const char* ORIG_STR_WEIGHT_KG    = "<%number#1> kg[COMMENT - weight of a player in kgs]";
+constexpr const char* PATCH_STR_WEIGHT_KG   = "<%number#1>[COMMENT - weight of a player in kgs]";
+
+constexpr const char* ORIG_STR_LABEL_HEIGHT  = "Height[COMMENT - label for showing a player's height]";
+constexpr const char* PATCH_STR_LABEL_HEIGHT = "CA[COMMENT - label for showing a player's height]";
+constexpr const char* ORIG_STR_LABEL_WEIGHT  = "Weight[COMMENT - label for showing a player's weight]";
+constexpr const char* PATCH_STR_LABEL_WEIGHT = "PA[COMMENT - label for showing a player's weight]";
+
+// Filter dropdown ('itms') item list builder helpers
+constexpr uintptr_t ADDR_GLOBAL_ALLOC_CTX       = 0x004C8E50; // __cdecl -> void*
+constexpr uintptr_t ADDR_GET_ALLOCATOR          = 0x00DE1EB0; // __thiscall -> void*
+constexpr uintptr_t ADDR_CREATE_ITEM_LIST       = 0x00E663E0; // __thiscall(int count, uint32_t tag) -> void*
+constexpr uintptr_t ADDR_ADD_DROPDOWN_ITEM      = 0x00E641C0; // __thiscall(void* str, int val, uint32_t tag1, uint32_t tag2)
+constexpr uintptr_t ADDR_STRING_CTOR            = 0x00DD4490; // __thiscall()
+constexpr uintptr_t ADDR_STRING_DTOR            = 0x00DD44D0; // __thiscall()
+constexpr uintptr_t ADDR_INT_TO_STRING          = 0x00DCFAF0; // __cdecl(int val, void* outStr, int base)
+constexpr uintptr_t ADDR_VARIANT_SET_OBJ        = 0x00DF45A0; // __thiscall(void* obj)
+
+constexpr uint32_t FOURCC_ITMS = 0x69746D73; // 'itms'
+constexpr uint32_t FOURCC_NONE = 0x4E4F4E45; // 'NONE'
+constexpr uint32_t FOURCC_NULL = 0x4E554C4C; // 'NULL'
 
 using GetProperty_t        = bool(__thiscall*)(int* propObj, uint32_t fourCC, void* outVariant);
 using SerializeProfile_t   = uint8_t(__cdecl*)(uint32_t param_1, int* person, uint32_t param_3, int param_4, uint32_t param_5);
 using DeserializeProfile_t = void(__thiscall*)(void* panel, int msg);
+using FilterRuleGetProp_t  = uint32_t(__thiscall*)(void* ruleObj, uint32_t fourCC, void* outVariant);
+
 using VariantSetInt16_t    = void(__thiscall*)(void* variant, int value);
 using VariantAssign_t      = void(__thiscall*)(void* dstVariant, const void* srcVariant);
 using VariantDtor_t        = void(__thiscall*)(void* variant);
+using GlobalAllocCtx_t     = void*(__cdecl*)();
+using GetAllocator_t       = void*(__thiscall*)(void* ctx);
+using CreateItemList_t     = void*(__thiscall*)(void* alloc, int count, uint32_t tag);
+using AddDropdownItem_t    = void(__thiscall*)(void* list, void* str, int val, uint32_t tag1, uint32_t tag2);
+using StringCtor_t         = void(__thiscall*)(void* str);
+using StringDtor_t         = void(__thiscall*)(void* str);
+using IntToString_t        = void(__cdecl*)(int val, void* outStr, int base);
+using VariantSetObj_t      = void(__thiscall*)(void* variant, void* obj);
 
 GetProperty_t        Original_ActualPlayerGetProp = nullptr;
 SerializeProfile_t   Original_SerializeProfile    = nullptr;
 DeserializeProfile_t Original_DeserializeProfile  = nullptr;
+FilterRuleGetProp_t  Original_FilterHeightProp    = nullptr;
+FilterRuleGetProp_t  Original_FilterWeightProp    = nullptr;
 
-const VariantSetInt16_t VariantSetInt16 = reinterpret_cast<VariantSetInt16_t>(ADDR_VARIANT_SET_INT16);
-const VariantAssign_t   VariantAssign   = reinterpret_cast<VariantAssign_t>(ADDR_VARIANT_ASSIGN);
-const VariantDtor_t     VariantDtor     = reinterpret_cast<VariantDtor_t>(ADDR_VARIANT_DTOR);
+const VariantSetInt16_t VariantSetInt16  = reinterpret_cast<VariantSetInt16_t>(ADDR_VARIANT_SET_INT16);
+const VariantAssign_t   VariantAssign    = reinterpret_cast<VariantAssign_t>(ADDR_VARIANT_ASSIGN);
+const VariantDtor_t     VariantDtor      = reinterpret_cast<VariantDtor_t>(ADDR_VARIANT_DTOR);
+const GlobalAllocCtx_t  GlobalAllocCtx   = reinterpret_cast<GlobalAllocCtx_t>(ADDR_GLOBAL_ALLOC_CTX);
+const GetAllocator_t    GetAllocator     = reinterpret_cast<GetAllocator_t>(ADDR_GET_ALLOCATOR);
+const CreateItemList_t  CreateItemList   = reinterpret_cast<CreateItemList_t>(ADDR_CREATE_ITEM_LIST);
+const AddDropdownItem_t AddDropdownItem  = reinterpret_cast<AddDropdownItem_t>(ADDR_ADD_DROPDOWN_ITEM);
+const StringCtor_t      StringCtor       = reinterpret_cast<StringCtor_t>(ADDR_STRING_CTOR);
+const StringDtor_t      StringDtor       = reinterpret_cast<StringDtor_t>(ADDR_STRING_DTOR);
+const IntToString_t     IntToString      = reinterpret_cast<IntToString_t>(ADDR_INT_TO_STRING);
+const VariantSetObj_t   VariantSetObj    = reinterpret_cast<VariantSetObj_t>(ADDR_VARIANT_SET_OBJ);
 
 struct LastProfileSnapshot {
     int16_t height = 0;
@@ -43,8 +88,10 @@ struct LastProfileSnapshot {
 };
 
 LastProfileSnapshot s_LastSerializedPlayer{};
-bool s_PatchedHeightStr = false;
-bool s_PatchedWeightStr = false;
+bool s_PatchedHeightStr   = false;
+bool s_PatchedWeightStr   = false;
+bool s_PatchedHeightLabel = false;
+bool s_PatchedWeightLabel = false;
 
 bool IsReadablePtr(const void* ptr, size_t size) {
     uintptr_t addr = reinterpret_cast<uintptr_t>(ptr);
@@ -88,8 +135,10 @@ bool PatchStringChecked(uintptr_t addr, const char* expectedPrefix, const char* 
 }
 
 void StripHeightAndWeightUnitStrings() {
-    s_PatchedHeightStr = PatchStringChecked(ADDR_STR_HEIGHT_CM, "<%number#1> cm", PATCH_STR_HEIGHT_CM);
-    s_PatchedWeightStr = PatchStringChecked(ADDR_STR_WEIGHT_KG, "<%number#1> kg", PATCH_STR_WEIGHT_KG);
+    s_PatchedHeightStr   = PatchStringChecked(ADDR_STR_HEIGHT_CM,    "<%number#1> cm", PATCH_STR_HEIGHT_CM);
+    s_PatchedWeightStr   = PatchStringChecked(ADDR_STR_WEIGHT_KG,    "<%number#1> kg", PATCH_STR_WEIGHT_KG);
+    s_PatchedHeightLabel = PatchStringChecked(ADDR_STR_LABEL_HEIGHT, "Height[",        PATCH_STR_LABEL_HEIGHT);
+    s_PatchedWeightLabel = PatchStringChecked(ADDR_STR_LABEL_WEIGHT, "Weight[",        PATCH_STR_LABEL_WEIGHT);
 }
 
 void RestoreHeightAndWeightUnitStrings() {
@@ -100,6 +149,14 @@ void RestoreHeightAndWeightUnitStrings() {
     if (s_PatchedWeightStr) {
         PatchStringChecked(ADDR_STR_WEIGHT_KG, "<%number#1>[COMMENT", ORIG_STR_WEIGHT_KG);
         s_PatchedWeightStr = false;
+    }
+    if (s_PatchedHeightLabel) {
+        PatchStringChecked(ADDR_STR_LABEL_HEIGHT, "CA[", ORIG_STR_LABEL_HEIGHT);
+        s_PatchedHeightLabel = false;
+    }
+    if (s_PatchedWeightLabel) {
+        PatchStringChecked(ADDR_STR_LABEL_WEIGHT, "PA[", ORIG_STR_LABEL_WEIGHT);
+        s_PatchedWeightLabel = false;
     }
 }
 
@@ -127,6 +184,29 @@ bool TryReadActualPlayerStats(uintptr_t actualPlayer, int16_t* outCA, int16_t* o
     if (outPA)     *outPA     = pa;
     if (outHeight) *outHeight = height;
     return true;
+}
+
+uint32_t BuildNumericFilterDropdown(void* outVariant, int minVal, int maxVal) {
+    void* ctx   = GlobalAllocCtx();
+    void* alloc = ctx ? GetAllocator(ctx) : nullptr;
+    void* list  = alloc ? CreateItemList(alloc, 0, FOURCC_NULL) : nullptr;
+
+    uint8_t strBuf[32] = { 0 };
+    StringCtor(strBuf);
+
+    for (int val = minVal; val <= maxVal; ++val) {
+        IntToString(val, strBuf, 10);
+        if (list) {
+            AddDropdownItem(list, strBuf, val, FOURCC_NONE, FOURCC_NULL);
+        }
+    }
+
+    uint8_t tempVariant[32] = { 0 };
+    VariantSetObj(tempVariant, list);
+    VariantAssign(outVariant, tempVariant);
+    VariantDtor(tempVariant);
+    StringDtor(strBuf);
+    return 1;
 }
 
 // 1. Squad View & Search Tables (0x009D4BB0)
@@ -187,6 +267,22 @@ void __fastcall Hooked_DeserializeProfile(void* panel, void* /*edx*/, int msg) {
     }
 }
 
+// 4. Filter Rule Dropdown Items ('phei' = 0x008AC540, 'pwei' = 0x008AFC10)
+// Replaces hardcoded 157..198 cm and 60..100 kg dropdown bounds with full 1..200 CA/PA ranges.
+uint32_t __fastcall Hooked_FilterHeightProp(void* ruleObj, void* /*edx*/, uint32_t fourCC, void* outVariant) {
+    if (fourCC == FOURCC_ITMS && outVariant) {
+        return BuildNumericFilterDropdown(outVariant, 1, 200);
+    }
+    return Original_FilterHeightProp(ruleObj, fourCC, outVariant);
+}
+
+uint32_t __fastcall Hooked_FilterWeightProp(void* ruleObj, void* /*edx*/, uint32_t fourCC, void* outVariant) {
+    if (fourCC == FOURCC_ITMS && outVariant) {
+        return BuildNumericFilterDropdown(outVariant, 1, 200);
+    }
+    return Original_FilterWeightProp(ruleObj, fourCC, outVariant);
+}
+
 } // namespace
 
 void InitUIHelperHooks() {
@@ -210,6 +306,16 @@ void InitUIHelperHooks() {
         reinterpret_cast<LPVOID>(&Hooked_DeserializeProfile),
         reinterpret_cast<LPVOID*>(&Original_DeserializeProfile)
     );
+    MH_CreateHook(
+        reinterpret_cast<LPVOID>(ADDR_FILTER_HEIGHT_PROP),
+        reinterpret_cast<LPVOID>(&Hooked_FilterHeightProp),
+        reinterpret_cast<LPVOID*>(&Original_FilterHeightProp)
+    );
+    MH_CreateHook(
+        reinterpret_cast<LPVOID>(ADDR_FILTER_WEIGHT_PROP),
+        reinterpret_cast<LPVOID>(&Hooked_FilterWeightProp),
+        reinterpret_cast<LPVOID*>(&Original_FilterWeightProp)
+    );
 }
 
 void RemoveUIHelperHooks() {
@@ -224,6 +330,14 @@ void RemoveUIHelperHooks() {
     if (Original_DeserializeProfile) {
         MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_PROFILE_DESERIALIZE));
         Original_DeserializeProfile = nullptr;
+    }
+    if (Original_FilterHeightProp) {
+        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_FILTER_HEIGHT_PROP));
+        Original_FilterHeightProp = nullptr;
+    }
+    if (Original_FilterWeightProp) {
+        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_FILTER_WEIGHT_PROP));
+        Original_FilterWeightProp = nullptr;
     }
     RestoreHeightAndWeightUnitStrings();
     s_LastSerializedPlayer = {};
