@@ -9,13 +9,17 @@ namespace {
     // Shared engine functions (0x00400000 base)
     constexpr uintptr_t ADDR_COMP_SET_PLAYABLE    = 0x00C1B440; // __thiscall void SetPlayable(void* thisPtr, uint8_t playable)
     constexpr uintptr_t ADDR_ADD_PLAYABLE_COMP    = 0x00C3A060; // __thiscall void AddPlayableComp(void* settings, uint32_t uid, int tier, int flags)
-    constexpr uintptr_t ADDR_FM_NEW               = 0x00DCE630; // __cdecl void* fm_new(size_t bytes)
-    constexpr uintptr_t ADDR_LEAGUE_STAGEDEF_CTOR = 0x00C86580; // __thiscall void* LeagueStageDefCtor(void* thisPtr)
+
+    // Stage promotion/relegation rule helpers inside 0x00D109D0
+    constexpr uintptr_t ADDR_STAGE_ADD_PROMO      = 0x00C7C1F0; // __thiscall void AddPromoRule(void* stageDef, uint32_t targetUid, int spots, int flags)
+    constexpr uintptr_t ADDR_STAGE_ADD_RELEG      = 0x00C7C250; // __thiscall void AddRelegRule(void* stageDef, uint32_t targetUid, int spots, int flags)
+    constexpr uintptr_t ADDR_STAGE_ADD_PLAYOFF    = 0x00C7C2A0; // __thiscall void AddPlayoffRule(void* stageDef, int pos, void* playoffDef)
 
     // Switzerland hooks & vtable addresses
     constexpr uintptr_t ADDR_SWI_GET_SETTINGS     = 0x00D0FA70; // __cdecl void* swi_get_settings()
     constexpr uintptr_t ADDR_SWI_FIRST_LEAGUE     = 0x00D106E0; // __fastcall void* ctor(void* thisPtr)
     constexpr uintptr_t ADDR_SWI_LOAD_GROUP_TEAMS = 0x00D10490; // __thiscall uint32_t LoadTeamsAndStage(void* thisPtr, uint32_t stageId)
+    constexpr uintptr_t ADDR_SWI_BUILD_STAGE_DEF  = 0x00D109D0; // __thiscall void* BuildStageDef(void* thisPtr, char stageId, int16_t* numTeams)
 
     // PTR_FUN_0139c654 (Swiss 1. Liga Parent 0x24734 vtable) slot +0x138:
     constexpr uintptr_t VTABLE_SWI_PARENT_INIT    = 0x0139C78C; // +0x138 (vanilla: 0x00C97020 stub)
@@ -25,22 +29,27 @@ namespace {
     constexpr uintptr_t VTABLE_SWI_GROUP_STAGEDEF = 0x0139C464; // +0x140 (vanilla: 0x00EB3990 returns 0)
     constexpr uintptr_t ORIG_SWI_GROUP_STAGEDEF   = 0x00EB3990;
 
-    using CompSetPlayable_t      = void (__thiscall*)(void* thisPtr, uint8_t playable);
-    using AddPlayableComp_t      = void (__thiscall*)(void* settings, uint32_t uid, int tier, int flags);
-    using FmNew_t                = void* (__cdecl*)(size_t bytes);
-    using LeagueStageDefCtor_t   = void* (__thiscall*)(void* thisPtr);
-    using SwiLoadGroupTeams_t    = uint32_t (__thiscall*)(void* thisPtr, uint32_t stageId);
-    using GetSettings_t          = void* (__cdecl*)();
-    using ContainerCtor_t        = void* (__fastcall*)(void* thisPtr);
+    using CompSetPlayable_t   = void (__thiscall*)(void* thisPtr, uint8_t playable);
+    using AddPlayableComp_t   = void (__thiscall*)(void* settings, uint32_t uid, int tier, int flags);
+    using SwiLoadGroupTeams_t = uint32_t (__thiscall*)(void* thisPtr, uint32_t stageId);
+    using GetSettings_t       = void* (__cdecl*)();
+    using ContainerCtor_t     = void* (__fastcall*)(void* thisPtr);
 
-    auto Native_CompSetPlayable    = reinterpret_cast<CompSetPlayable_t>(ADDR_COMP_SET_PLAYABLE);
-    auto Native_AddPlayableComp    = reinterpret_cast<AddPlayableComp_t>(ADDR_ADD_PLAYABLE_COMP);
-    auto Native_FmNew              = reinterpret_cast<FmNew_t>(ADDR_FM_NEW);
-    auto Native_LeagueStageDefCtor = reinterpret_cast<LeagueStageDefCtor_t>(ADDR_LEAGUE_STAGEDEF_CTOR);
-    auto Native_SwiLoadGroupTeams  = reinterpret_cast<SwiLoadGroupTeams_t>(ADDR_SWI_LOAD_GROUP_TEAMS);
+    using StageAddPromo_t     = void (__thiscall*)(void* stageDef, uint32_t targetUid, int spots, int flags);
+    using StageAddReleg_t     = void (__thiscall*)(void* stageDef, uint32_t targetUid, int spots, int flags);
+    using StageAddPlayoff_t   = void (__thiscall*)(void* stageDef, int pos, void* playoffDef);
 
-    GetSettings_t   Original_SwiGetSettings = nullptr;
-    ContainerCtor_t Original_SwiFirstLeague = nullptr;
+    auto Native_CompSetPlayable   = reinterpret_cast<CompSetPlayable_t>(ADDR_COMP_SET_PLAYABLE);
+    auto Native_AddPlayableComp   = reinterpret_cast<AddPlayableComp_t>(ADDR_ADD_PLAYABLE_COMP);
+    auto Native_SwiLoadGroupTeams = reinterpret_cast<SwiLoadGroupTeams_t>(ADDR_SWI_LOAD_GROUP_TEAMS);
+
+    GetSettings_t     Original_SwiGetSettings   = nullptr;
+    ContainerCtor_t   Original_SwiFirstLeague   = nullptr;
+    StageAddPromo_t   Original_StageAddPromo    = nullptr;
+    StageAddReleg_t   Original_StageAddReleg    = nullptr;
+    StageAddPlayoff_t Original_StageAddPlayoff  = nullptr;
+
+    thread_local bool g_BuildingSwiGroupStage = false;
 
     void WriteProtectedBytes(uintptr_t addr, const void* src, size_t len) {
         DWORD oldProt = 0;
@@ -51,23 +60,32 @@ namespace {
         }
     }
 
-    // Virtual slot +0x140 on PTR_FUN_0139c324 (Swiss 1. Liga Group):
-    // __thiscall void* BuildStageDef(void* thisPtr, char stageId, int16_t* numTeams) -> ret 8
-    void* __fastcall SwiGroup_BuildStageDef(void* /*thisPtr*/, void* /*edx*/, char /*stageId*/, int16_t* numTeams) {
-        void* mem = Native_FmNew(0xBC);
-        if (mem == nullptr) return nullptr;
-
-        void* stageDef = Native_LeagueStageDefCtor(mem);
-        if (stageDef != nullptr) {
-            uint8_t teamCount = (numTeams != nullptr && *numTeams > 0) ? static_cast<uint8_t>(*numTeams) : 16;
-            *reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(stageDef) + 0x0B) = teamCount;
+    void __fastcall Hooked_StageAddPromo(void* stageDef, void* /*edx*/, uint32_t targetUid, int spots, int flags) {
+        if (g_BuildingSwiGroupStage) {
+            // Promote 1st place per group toward Swiss Challenge League (0x21aa2) instead of Super League (0x21aa1)
+            Original_StageAddPromo(stageDef, 0x21AA2, 1, flags);
+            return;
         }
-        return stageDef;
+        Original_StageAddPromo(stageDef, targetUid, spots, flags);
+    }
+
+    void __fastcall Hooked_StageAddReleg(void* stageDef, void* /*edx*/, uint32_t targetUid, int spots, int flags) {
+        if (g_BuildingSwiGroupStage) {
+            // Tier 3 is the lowest playable Swiss tier; skip circular relegation into 0x24734
+            return;
+        }
+        Original_StageAddReleg(stageDef, targetUid, spots, flags);
+    }
+
+    void __fastcall Hooked_StageAddPlayoff(void* stageDef, void* /*edx*/, int pos, void* playoffDef) {
+        if (g_BuildingSwiGroupStage) {
+            // Skip Challenge League's 2nd-place Super League playoff rule
+            return;
+        }
+        Original_StageAddPlayoff(stageDef, pos, playoffDef);
     }
 
     // Virtual slot +0x138 on PTR_FUN_0139c654 (Swiss 1. Liga Parent Container 0x24734):
-    // Iterates over the child group array at +0x1C4 (groups at +0x1C8, count at +0x1CC)
-    // and loads each group's 16 clubs + stage via 0x00D10490.
     void __fastcall SwiFirstLeague_InitTeams(void* parentPtr, void* /*edx*/) {
         if (parentPtr == nullptr) return;
         uintptr_t base   = reinterpret_cast<uintptr_t>(parentPtr);
@@ -75,17 +93,19 @@ namespace {
         uint8_t   count  = *reinterpret_cast<uint8_t*>(base + 0x1CC);
 
         if (groups != nullptr && count <= 8) {
+            g_BuildingSwiGroupStage = true;
             for (uint8_t i = 0; i < count; ++i) {
                 if (groups[i] != nullptr) {
                     Native_SwiLoadGroupTeams(groups[i], 0);
                 }
             }
+            g_BuildingSwiGroupStage = false;
         }
     }
 
     void PatchSwissVtable(bool enable) {
         uintptr_t initFn     = enable ? reinterpret_cast<uintptr_t>(&SwiFirstLeague_InitTeams) : ORIG_SWI_PARENT_INIT;
-        uintptr_t stageDefFn = enable ? reinterpret_cast<uintptr_t>(&SwiGroup_BuildStageDef)   : ORIG_SWI_GROUP_STAGEDEF;
+        uintptr_t stageDefFn = enable ? ADDR_SWI_BUILD_STAGE_DEF : ORIG_SWI_GROUP_STAGEDEF;
 
         WriteProtectedBytes(VTABLE_SWI_PARENT_INIT,    &initFn,     sizeof(initFn));
         WriteProtectedBytes(VTABLE_SWI_GROUP_STAGEDEF, &stageDefFn, sizeof(stageDefFn));
@@ -133,8 +153,11 @@ namespace LeagueHelper {
         if (g_Config.EnableSwissFirstLeague) {
             PatchSwissMinTeamsBytes(true);
             PatchSwissVtable(true);
-            MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_SWI_GET_SETTINGS), reinterpret_cast<LPVOID>(&Hooked_SwiGetSettings), reinterpret_cast<LPVOID*>(&Original_SwiGetSettings));
-            MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_SWI_FIRST_LEAGUE), reinterpret_cast<LPVOID>(&Hooked_SwiFirstLeague), reinterpret_cast<LPVOID*>(&Original_SwiFirstLeague));
+            MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_SWI_GET_SETTINGS),   reinterpret_cast<LPVOID>(&Hooked_SwiGetSettings),   reinterpret_cast<LPVOID*>(&Original_SwiGetSettings));
+            MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_SWI_FIRST_LEAGUE),   reinterpret_cast<LPVOID>(&Hooked_SwiFirstLeague),   reinterpret_cast<LPVOID*>(&Original_SwiFirstLeague));
+            MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_PROMO),    reinterpret_cast<LPVOID>(&Hooked_StageAddPromo),    reinterpret_cast<LPVOID*>(&Original_StageAddPromo));
+            MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_RELEG),    reinterpret_cast<LPVOID>(&Hooked_StageAddReleg),    reinterpret_cast<LPVOID*>(&Original_StageAddReleg));
+            MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_PLAYOFF),  reinterpret_cast<LPVOID>(&Hooked_StageAddPlayoff),  reinterpret_cast<LPVOID*>(&Original_StageAddPlayoff));
         }
     }
 
@@ -144,6 +167,9 @@ namespace LeagueHelper {
             PatchSwissMinTeamsBytes(false);
             MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SWI_GET_SETTINGS));
             MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SWI_FIRST_LEAGUE));
+            MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_PROMO));
+            MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_RELEG));
+            MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_PLAYOFF));
         }
     }
 }
