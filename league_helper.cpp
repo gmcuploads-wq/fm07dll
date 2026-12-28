@@ -60,7 +60,7 @@ namespace {
     using SwiLoadGroupTeams_t = uint32_t (__thiscall*)(void* thisPtr, uint32_t stageId);
     using GerLoadGroupTeams_t = uint32_t (__fastcall*)(void* thisPtr);
     using GetSettings_t       = void* (__cdecl*)();
-    using GetMinTeams_t = void (__cdecl*)(void* arg1, void* mgr);
+    using GetMinTeams_t = void (__cdecl*)(void* mgr);
     using ContainerCtor_t     = void* (__fastcall*)(void* thisPtr);
 
     using StageAddPromo_t     = void (__thiscall*)(void* stageDef, uint32_t targetUid, int spots, int flags);
@@ -305,8 +305,8 @@ namespace {
         return settings;
     }
 
-    void __cdecl Hooked_GerGetMinTeams(void* arg1, void* mgr) {
-        Original_GerGetMinTeams(arg1, mgr);
+    void __cdecl Hooked_GerGetMinTeams(void* mgr) {
+        Original_GerGetMinTeams(mgr);
         if (mgr != nullptr && g_Config.EnableGermanOberliga) {
             static constexpr uint32_t kActiveOberligaUids[9] = {
                 0x84C062, // Nordrhein
