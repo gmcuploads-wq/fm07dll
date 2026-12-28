@@ -12,13 +12,13 @@
 | :--- | :--- | :--- |
 | [`SAVE_MAP.md`](SAVE_MAP.md) | Save / Load Stream Compression & Bloat Reduction | `SAVE`, `LOAD`, `COMPRESSION`, `GAME` |
 | [`MATCH_ENGINE_MAP.md`](MATCH_ENGINE_MAP.md) | Live match simulation, tactics, substitutions, open-play passing/crossing/shooting, replay scrubber | `MATCH`, `MATCH_TEAM`, `AI_MANAGER`, `MATCH_PLAYER` |
-| [`REGEN_DATABASE_MAP.md`](REGEN_DATABASE_MAP.md) | Newgen player & staff generation, PA/CA rolling, position weights, attributes, club/nation structs | `REGENERATION_MANAGER`, `PERSON`, `ACTUAL_PLAYER`, `ACTUAL_NON_PLAYER`, `CLUB`, `NATION` |
+| [`REGEN_DATABASE_MAP.md`](REGEN_DATABASE_MAP.md) | Newgen player & staff generation, PA/CA rolling, position weights, attributes, savegame deserialization, club/nation structs | `REGENERATION_MANAGER`, `PERSON`, `ACTUAL_PLAYER`, `ACTUAL_NON_PLAYER`, `CLUB`, `NATION` |
 | [`ECONOMY_FINANCE_MAP.md`](ECONOMY_FINANCE_MAP.md) | Save/load compression streams, annual June 25 finance tick, TV/prize scaling, calendar globals | `SI_CompressorContext`, `FINANCE_MANAGER`, `REAL_COMP`, `COMP` |
 | [`UI_MEDIA_BOARD_MAP.md`](UI_MEDIA_BOARD_MAP.md) | Match screen UI automation, journalist media responses, inbox locking, season board expectations | `HumanMatchScreen`, `SI_StringData`, `NEWS_ITEM`, `CLUB_CONFIDENCE`, `TRAINING_MANAGER` |
 | [`UI_PROFILE_MAP.md`](UI_PROFILE_MAP.md) | Player profile CA/PA display, `ACTUAL_PLAYER` property resolution, and 2D match-engine pass evaluation constants | `ACTUAL_PLAYER`, `PLAYER_PROFILE_PANEL`, `MATCH_PLAYER` |
 | [`CONTRACTS.md`](CONTRACTS.md) | Hard contract expiry enforcement for staff and managers | `CONTRACT_MANAGER` |
 | [`TRAINING_MAP.md`](TRAINING_MAP.md) | Training update tick, training happiness evaluation, concern enums, and UI strings | `TRAINING_MANAGER`, `PERSON`, `PlayerTrainingPanel` |
-| [`MANAGER_REPUTATION.md`](MANAGER_REPUTATION.md) | Live manager reputation progression hook (`0x00984F70`), job market closing/selection (`0x00787A40`), LTCG job suitability scoring (`0x009BD970`), `NON_PLAYER` reputation offsets (`+0x08..+0x0C`), and `PERSON_RECORD` trophy counters (`+0x124..+0x125`) |
+| [`MANAGER_REPUTATION.md`](MANAGER_REPUTATION.md) | Live manager reputation progression hook (`0x00984F70`), job market closing/selection (`0x00787A40`), LTCG job suitability scoring (`0x009BD970`), `NON_PLAYER` reputation offsets (`+0x08..+0x0C`), and `PERSON_RECORD` trophy counters (`+0x124..+0x125`) | `NON_PLAYER`, `PERSON_RECORD`, `JOB_MANAGER` |
 
 ---
 
@@ -30,14 +30,15 @@
 | `0x0046D610` | `FUN_0046d610` | `__thiscall` | `GAME::load_game` (extracts `.msa` replay archives to `%TEMP%`) | Reference |
 | `0x0046ED40` | `FUN_0046ed40` | `__thiscall` | `GAME::save_game` (38-stage save state machine, `DAT_01623ab4`) | Reference |
 | `0x004EF160` | `FUN_004ef160` | `__cdecl` | `GetHumanManager()` | `media_helper.cpp` |
+| `0x0053C540` | `FUN_0053c540` | `__cdecl` (5 args) | `SerializePlayerProfile` (server-side profile packet builder) | `ui_helper.cpp` |
+| `0x00546760` | `FUN_00546760` | `__thiscall` (1 arg) | `PlayerProfilePanel::DeserializeProfile` (`+0x1436` Height, `+0x1438` PA) | `ui_helper.cpp` |
+| `0x0061AA70` | `FUN_0061aa70` | `__thiscall` (9 args) | News / Media UI dialog constructor (`CLUB*`, `PERSON*`) | Reference |
 | `0x006E0330` | `FUN_006e0330` | `__thiscall` | `MATCH_SCREEN::receive_message` (`'slpv'` = `0x736C7076`) | Reference |
 | `0x006E10B0` | `FUN_006e10b0` | `__thiscall` (4 args) | `HumanMatchScreen::ctor` | `match_helper.cpp` |
 | `0x00727100` | `FUN_00727100` | `__thiscall` | `INBOX::get_news_count()` | Called by `media_helper.cpp` |
 | `0x00727110` | `FUN_00727110` | `__thiscall` | `INBOX::get_news_item(int index)` | Called by `media_helper.cpp` |
 | `0x0074E320` | `FUN_0074e320` | `__thiscall` | `CONTRACT_MANAGER::ReleaseExpiredContract` | Called by `contract_helper.cpp` |
 | `0x00755FB0` | `FUN_00755fb0` | `__thiscall` | `CONTRACT_MANAGER::ProcessPersonContract` | `contract_helper.cpp` |
-| `0x00B4DE50` | `FUN_00b4de50` | `__thiscall` (1 arg) | `CLUB::GetManager(bool recursiveFallback)` (null-`this` guard) | `contract_helper.cpp` |
-| `0x0061AA70` | `FUN_0061aa70` | `__thiscall` (9 args) | News / Media UI dialog constructor (`CLUB*`, `PERSON*`) | Reference |
 | `0x0076AD70` | `FUN_0076ad70` | `__thiscall` | `FINANCE_MANAGER::ProcessScheduledPayment` | `dllmain.cpp` |
 | `0x0076B520` | `FUN_0076b520` | `__thiscall` | `FINANCE_MANAGER::receive_message` (June 25 rollover) | `dllmain.cpp` |
 | `0x007F4FD0` | `FUN_007f4fd0` | `__thiscall` | `INBOX::save_news_items` (stage `0x05`, capped at 75 items/inbox) | Reference |
@@ -60,11 +61,8 @@
 | `0x0093B900` | `FUN_0093b900` | `__thiscall` | `PlayerTrainingPanel::UpdateWidgets` | Reference |
 | `0x009BF4F0` | `FUN_009bf4f0` | `__thiscall` | `NON_PLAYER` fourCC UI property resolver (`0x4E70xxxx`) | Reference |
 | `0x009D4BB0` | `FUN_009d4bb0` | `__thiscall` (2 args) | `ACTUAL_PLAYER::get_property` (`'Phei'` = `0x50686569` Height -> CA override) | `ui_helper.cpp` |
-| `0x009DA330` | `FUN_009da330` | `__cdecl` | `ACTUAL_PLAYER::generate_attributes_from_ca_and_pos` | Reference |
-| `0x0053C540` | `FUN_0053c540` | `__cdecl` (5 args) | `SerializePlayerProfile` (server-side profile packet builder) | `ui_helper.cpp` |
-| `0x00546760` | `FUN_00546760` | `__thiscall` (1 arg) | `PlayerProfilePanel::DeserializeProfile` (`+0x1436` Height, `+0x1438` PA) | `ui_helper.cpp` |
-| `0x0053C540` | `FUN_0053c540` | `__cdecl` (5 args) | `SerializePlayerProfile` (server-side profile packet builder) | `ui_helper.cpp` |
-| `0x00546760` | `FUN_00546760` | `__thiscall` (1 arg) | `PlayerProfilePanel::DeserializeProfile` (`+0x1436` Height, `+0x1438` PA) | `ui_helper.cpp` |
+| `0x009DA330` | `FUN_009da330` | `__thiscall` (`RET 4`) | `ACTUAL_PLAYER::generate_attributes_from_ca_and_pos` (`ECX = ACTUAL_PLAYER*`, `[ESP+4] = PERSON*`) | `match_ai.cpp` |
+| `0x00A060D0` | `FUN_00a060d0` | `__fastcall` | `ACTUAL_PLAYER` position/attribute `0x4F`-byte stream reader (`ap + 0x1C .. ap + 0x6B`) | Reference |
 | `0x00A65B90` | `FUN_00a65b90` | `__cdecl` | `MATCH_TEAM::swap_player_positions` | Reference |
 | `0x00A6B3C0` | `FUN_00a6b3c0` | `__thiscall` | `MATCH_TEAM::evaluate_in_match_adjustments` | Reference |
 | `0x00A70CD0` | `FUN_00a70cd0` | `__thiscall` | `MATCH_TEAM::get_formation_name_string` | Reference |
@@ -72,6 +70,7 @@
 | `0x00A71F70` | `FUN_00a71f70` | `__fastcall` | `MATCH_TEAM::update_tactical_instructions` | `match_ai.cpp` |
 | `0x00A83FB0` | `FUN_00a83fb0` | `__thiscall` | `AI_MANAGER::evaluate_substitutions` | `match_ai.cpp` |
 | `0x00AB60D0` | `FUN_00ab60d0` | `__thiscall` | `MATCH_PLAYER::evaluate_pass_options` | `match_ai.cpp` |
+| `0x00B4DE50` | `FUN_00b4de50` | `__thiscall` (1 arg) | `CLUB::GetManager(bool recursiveFallback)` (null-`this` guard) | `contract_helper.cpp` |
 | `0x00B55D50` | `FUN_00b55d50` | `__thiscall` | `CLUB::get_reputation()` | Called by `dllmain.cpp` |
 | `0x00B582C0` | `FUN_00b582c0` | `__fastcall` | `CLUB::get_youth_setup_rating()` (`1..100`) | Called by `match_ai.cpp` |
 | `0x00B58370` | `FUN_00b58370` | `__thiscall` | `CLUB::get_youth_intake_ca_range` | Reference |
@@ -82,8 +81,9 @@
 | `0x00B7D6A0` | `FUN_00b7d6a0` | `__cdecl` | `ResolveNegativePA(int16_t* pa)` (`-10..-1`) | Reference |
 | `0x00B7F520` | `FUN_00b7f520` | `__thiscall` (`RET 0x8`) | `PERSON::GetHappinessEntry(uint8_t type, int target_id)` | Called by `training_helper.cpp` |
 | `0x00BD0AD0` | `FUN_00bd0ad0` | `__cdecl` | `PERSON::assign_second_nationality_and_languages` | Reference |
-| `0x00BEA790` | `FUN_00bea790` | `__thiscall` | `ACTUAL_PLAYER::roll_playing_positions` | `match_ai.cpp` |
-| `0x00C03A50` | `UndefinedFunction_00c03a50` | `__cdecl` | Player Attribute String-to-Offset Resolver (`0x19..0x4E`) | Reference |
+| `0x00BEA790` | `FUN_00bea790` | `__thiscall` | `ACTUAL_PLAYER::roll_playing_positions` | Reference |
+| `0x00C03A50` | `UndefinedFunction_00c03a50` | `__cdecl` | Player Attribute String-to-Offset Resolver (`0x19..0x4E`, relative to `ap + 0x1C`) | Reference |
+| `0x00C06930` | `FUN_00c06930` | `__thiscall` (`RET 4`) | `PLAYER::load_from_stream` (savegame player deserialization & `DR/DL + ST` cleanup) | `match_ai.cpp` |
 | `0x00DD3DE0` | `FUN_00dd3de0` | `__thiscall` | `SI_StringData::insert` (UTF-16LE prepender) | Called by `media_helper.cpp` |
 | `0x00DD5BB0` | `FUN_00dd5bb0` | `__thiscall` | `BuildLocalizedString` | `media_helper.cpp` |
 | `0x00DDBEF0` | `FUN_00ddbef0` | `__thiscall` | `StreamReadUint32` | Called by `save_helper.cpp` |
