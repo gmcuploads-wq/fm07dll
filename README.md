@@ -1,6 +1,6 @@
 # FM 2007 Engine & AI Patch (`dsound.dll`)
 
-A modular x86 DirectSound proxy DLL (`dsound.dll`) for **Football Manager 2007 (v7.0.2, `0x00400000` base)** built with **MinHook** and **Zstandard (Zstd)**. It fixes long-standing engine bugs, speeds up saving/loading, upgrades match-engine decision-making, and adds dynamic long-term world progression.
+A modular x86 DirectSound proxy DLL (`dsound.dll`) for **Football Manager 2007 (v7.0.2, `0x00400000` base)** built with **MinHook** and **Zstandard (Zstd)**. It fixes long-standing engine bugs, speeds up saving/loading, upgrades match-engine decision-making, unlocks lower-tier regional divisions, and adds dynamic long-term world progression.
 
 ---
 
@@ -11,6 +11,10 @@ A modular x86 DirectSound proxy DLL (`dsound.dll`) for **Football Manager 2007 (
 * **Match Replay Bloat Reduction**: Skips packing `.msa` match replay archives during save serialization (`0x00DE4FB0`) to prevent save-file bloat over multi-decade careers.
 * **O(1) String Interning Acceleration (`startup_profiler.cpp`)**: Replaces `FUN_00df7a90`'s 8,192-bucket linked-list collision walks with a thread-safe hash lookup table to drastically reduce startup and database load times.
 * **Crash & Exception Diagnostics (`dllmain.cpp`)**: Installs a Vectored Exception Handler (`fm07_crash.log`) that logs registers, stack frames, and active hook stages on fatal faults.
+
+### Playable Lower Leagues
+* **Swiss First League (`EnableSwissFirstLeague`)**: Unlocks Tier 3 in Switzerland (`1. Liga`, UID `0x24734` — Groups 1, 2, and 3, 16 clubs per group) at New Game creation with full fixtures, squad management, and promotion rules toward the Challenge League (`0x21AA2`).
+* **German Oberliga (`EnableGermanOberliga`)**: Unlocks Tier 4 in Germany (`Oberliga`, UID `0x84C2F4` — 7 active regional divisions: Nordrhein, Nord, Westfalen, Hessen, Südwest, Baden-Württemberg, and Bayern) with full club rosters, fixtures, and promotion rules toward the Regionalliga (`0x23E0D`).
 
 ### Dynamic Economy & World Progression
 * **Dynamic League & Nation Reputation (`DynamicLeagueRep`)**: Evaluates club performance every June 25 (`0x0076B520`) to dynamically adjust active division reputations, nation reputations, and nation youth ratings (`fm07_reputation.log`).
@@ -60,6 +64,12 @@ A modular x86 DirectSound proxy DLL (`dsound.dll`) for **Football Manager 2007 (
 UseZstdCompression=1
 ; Zstandard compression level (1..22, default = 3)
 CompressionLevel=3
+
+[Leagues]
+; Unlocks Tier 3 in Switzerland (Swiss First League Groups 1-3) as playable on New Game
+EnableSwissFirstLeague=1
+; Unlocks Tier 4 in Germany (German Oberliga regional divisions) as playable on New Game
+EnableGermanOberliga=1
 
 [Economy]
 ; Dynamically adjusts league reputation, nation reputation, and youth rating every June 25
