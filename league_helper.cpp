@@ -19,7 +19,7 @@ namespace {
     using AddPlayableComp_t  = void (__thiscall*)(void* settings, uint32_t uid, int tier, int flags);
     using RegisterMinTeams_t = void (__thiscall*)(void* validator, uint32_t uid, uint32_t parent, int16_t minTeams, int16_t maxTeams, char secondary);
     using GetSettings_t      = void* (__cdecl*)();
-    using GetMinTeams_t      = void (__cdecl*)(void* validator);
+    using GetMinTeams_t = void (__cdecl*)(void* arg1, void* validator);
 
     auto Native_AddPlayableComp  = reinterpret_cast<AddPlayableComp_t>(ADDR_ADD_PLAYABLE_COMP);
     auto Native_RegisterMinTeams = reinterpret_cast<RegisterMinTeams_t>(ADDR_REGISTER_MIN_TEAMS);
@@ -41,9 +41,9 @@ namespace {
         return settings;
     }
 
-void __cdecl Hooked_SwiGetMinTeams(void* /*arg1*/, void* validator) {
+void __cdecl Hooked_SwiGetMinTeams(void* arg1, void* validator) {
         if (!g_Config.EnableSwissFirstLeague) {
-            Original_SwiGetMinTeams(nullptr, validator);
+            Original_SwiGetMinTeams(arg1, validator);
             return;
         }
         Native_RegisterMinTeams(validator, 0x21AA1, 0, 10, -2, 0);     // Super League
@@ -66,9 +66,9 @@ void __cdecl Hooked_SwiGetMinTeams(void* /*arg1*/, void* validator) {
         return settings;
     }
 
-    void __cdecl Hooked_GerGetMinTeams(void* /*arg1*/, void* validator) {
+  void __cdecl Hooked_GerGetMinTeams(void* arg1, void* validator) {
         if (!g_Config.EnableGermanOberliga) {
-            Original_GerGetMinTeams(nullptr, validator);
+            Original_GerGetMinTeams(arg1, validator);
             return;
         }
         Native_RegisterMinTeams(validator, 0x16, 0, 18, -2, 0); // Bundesliga
