@@ -41,16 +41,16 @@ namespace {
         return settings;
     }
 
-    void __cdecl Hooked_SwiGetMinTeams(void* validator) {
+void __cdecl Hooked_SwiGetMinTeams(void* /*arg1*/, void* validator) {
         if (!g_Config.EnableSwissFirstLeague) {
-            Original_SwiGetMinTeams(validator);
+            Original_SwiGetMinTeams(nullptr, validator);
             return;
         }
-        Native_RegisterMinTeams(validator, 0x21AA1, 0, 10, -2, 0);   // Super League
-        Native_RegisterMinTeams(validator, 0x21AA2, 0, 18, -2, 0);   // Challenge League
-        Native_RegisterMinTeams(validator, 0x575B24, 0, 12, 20, 0);  // First League Group 1
-        Native_RegisterMinTeams(validator, 0x575B25, 0, 12, 20, 0);  // First League Group 2
-        Native_RegisterMinTeams(validator, 0x575B26, 0, 12, 20, 0);  // First League Group 3
+        Native_RegisterMinTeams(validator, 0x21AA1, 0, 10, -2, 0);     // Super League
+        Native_RegisterMinTeams(validator, 0x21AA2, 0, 18, -2, 0);     // Challenge League
+        Native_RegisterMinTeams(validator, 0x575B24, 0, 12, 20, 0);    // First League Group 1
+        Native_RegisterMinTeams(validator, 0x575B25, 0, 12, 20, 0);    // First League Group 2
+        Native_RegisterMinTeams(validator, 0x575B26, 0, 12, 20, 0);    // First League Group 3
         Native_RegisterMinTeams(validator, 0x21AA3, 0x31E, 30, -1, 0); // Swiss Lower Division (inactive sink)
     }
 
@@ -66,9 +66,9 @@ namespace {
         return settings;
     }
 
-    void __cdecl Hooked_GerGetMinTeams(void* validator) {
+    void __cdecl Hooked_GerGetMinTeams(void* /*arg1*/, void* validator) {
         if (!g_Config.EnableGermanOberliga) {
-            Original_GerGetMinTeams(validator);
+            Original_GerGetMinTeams(nullptr, validator);
             return;
         }
         Native_RegisterMinTeams(validator, 0x16, 0, 18, -2, 0); // Bundesliga
@@ -76,8 +76,6 @@ namespace {
         Native_RegisterMinTeams(validator, 0x1A, 0, 16, 20, 0); // Regionalliga Nord
         Native_RegisterMinTeams(validator, 0x1B, 0, 16, 20, 0); // Regionalliga Süd
 
-        // Register all Oberliga child UIDs instantiated in FUN_00d5f3a0
-        // (FUN_00bfa6a0 automatically skips any UID not present in the active database)
         constexpr uint32_t kOberligaUids[] = {
             0x84C062, 0x84C061, 0x84C063, 0x84C069, 0x84C06A,
             0x84C068, 0x84C067, 0x84C066, 0x84C065, 0x84C064,
