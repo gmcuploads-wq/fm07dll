@@ -9,12 +9,13 @@ namespace {
     // Shared engine functions (0x00400000 base)
     constexpr uintptr_t ADDR_COMP_SET_PLAYABLE    = 0x00C1B440; // __thiscall void SetPlayable(void* thisPtr, uint8_t playable)
     constexpr uintptr_t ADDR_ADD_PLAYABLE_COMP    = 0x00C3A060; // __thiscall void AddPlayableComp(void* settings, uint32_t uid, int tier, int flags)
+    constexpr uintptr_t ADDR_FM_NEW               = 0x00DCE630; // __cdecl void* fm_new(size_t bytes)
+    constexpr uintptr_t ADDR_LEAGUE_STAGEDEF_CTOR = 0x00C86580; // __thiscall void* LeagueStageDefCtor(void* thisPtr)
 
     // Switzerland hooks & vtable addresses
     constexpr uintptr_t ADDR_SWI_GET_SETTINGS     = 0x00D0FA70; // __cdecl void* swi_get_settings()
     constexpr uintptr_t ADDR_SWI_FIRST_LEAGUE     = 0x00D106E0; // __fastcall void* ctor(void* thisPtr)
     constexpr uintptr_t ADDR_SWI_LOAD_GROUP_TEAMS = 0x00D10490; // __thiscall uint32_t LoadTeamsAndStage(void* thisPtr, uint32_t stageId)
-    constexpr uintptr_t ADDR_SWI_BUILD_STAGE_DEF  = 0x00D109D0; // __thiscall void* BuildStageDef(void* thisPtr, char stageId, int16_t* numTeams)
 
     // PTR_FUN_0139c654 (Swiss 1. Liga Parent 0x24734 vtable) slot +0x138:
     constexpr uintptr_t VTABLE_SWI_PARENT_INIT    = 0x0139C78C; // +0x138 (vanilla: 0x00C97020 stub)
@@ -24,15 +25,19 @@ namespace {
     constexpr uintptr_t VTABLE_SWI_GROUP_STAGEDEF = 0x0139C464; // +0x140 (vanilla: 0x00EB3990 returns 0)
     constexpr uintptr_t ORIG_SWI_GROUP_STAGEDEF   = 0x00EB3990;
 
-    using CompSetPlayable_t   = void (__thiscall*)(void* thisPtr, uint8_t playable);
-    using AddPlayableComp_t   = void (__thiscall*)(void* settings, uint32_t uid, int tier, int flags);
-    using SwiLoadGroupTeams_t = uint32_t (__thiscall*)(void* thisPtr, uint32_t stageId);
-    using GetSettings_t       = void* (__cdecl*)();
-    using ContainerCtor_t     = void* (__fastcall*)(void* thisPtr);
+    using CompSetPlayable_t      = void (__thiscall*)(void* thisPtr, uint8_t playable);
+    using AddPlayableComp_t      = void (__thiscall*)(void* settings, uint32_t uid, int tier, int flags);
+    using FmNew_t                = void* (__cdecl*)(size_t bytes);
+    using LeagueStageDefCtor_t   = void* (__thiscall*)(void* thisPtr);
+    using SwiLoadGroupTeams_t    = uint32_t (__thiscall*)(void* thisPtr, uint32_t stageId);
+    using GetSettings_t          = void* (__cdecl*)();
+    using ContainerCtor_t        = void* (__fastcall*)(void* thisPtr);
 
-    auto Native_CompSetPlayable   = reinterpret_cast<CompSetPlayable_t>(ADDR_COMP_SET_PLAYABLE);
-    auto Native_AddPlayableComp   = reinterpret_cast<AddPlayableComp_t>(ADDR_ADD_PLAYABLE_COMP);
-    auto Native_SwiLoadGroupTeams = reinterpret_cast<SwiLoadGroupTeams_t>(ADDR_SWI_LOAD_GROUP_TEAMS);
+    auto Native_CompSetPlayable    = reinterpret_cast<CompSetPlayable_t>(ADDR_COMP_SET_PLAYABLE);
+    auto Native_AddPlayableComp    = reinterpret_cast<AddPlayableComp_t>(ADDR_ADD_PLAYABLE_COMP);
+    auto Native_FmNew              = reinterpret_cast<FmNew_t>(ADDR_FM_NEW);
+    auto Native_LeagueStageDefCtor = reinterpret_cast<LeagueStageDefCtor_t>(ADDR_LEAGUE_STAGEDEF_CTOR);
+    auto Native_SwiLoadGroupTeams  = reinterpret_cast<SwiLoadGroupTeams_t>(ADDR_SWI_LOAD_GROUP_TEAMS);
 
     GetSettings_t   Original_SwiGetSettings = nullptr;
     ContainerCtor_t Original_SwiFirstLeague = nullptr;
@@ -44,6 +49,20 @@ namespace {
             VirtualProtect(reinterpret_cast<LPVOID>(addr), len, oldProt, &oldProt);
             FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<LPCVOID>(addr), len);
         }
+    }
+
+    // Virtual slot +0x140 on PTR_FUN_0139c324 (Swiss 1. Liga Group):
+    // __thiscall void* BuildStageDef(void* thisPtr, char stageId, int16_t* numTeams) -> ret 8
+    void* __fastcall SwiGroup_BuildStageDef(void* /*thisPtr*/, void* /*edx*/, char /*stageId*/, int16_t* numTeams) {
+        void* mem = Native_FmNew(0xBC);
+        if (mem == nullptr) return nullptr;
+
+        void* stageDef = Native_LeagueStageDefCtor(mem);
+        if (stageDef != nullptr) {
+            uint8_t teamCount = (numTeams != nullptr && *numTeams > 0) ? static_cast<uint8_t>(*numTeams) : 16;
+            *reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(stageDef) + 0x0B) = teamCount;
+        }
+        return stageDef;
     }
 
     // Virtual slot +0x138 on PTR_FUN_0139c654 (Swiss 1. Liga Parent Container 0x24734):
@@ -66,7 +85,7 @@ namespace {
 
     void PatchSwissVtable(bool enable) {
         uintptr_t initFn     = enable ? reinterpret_cast<uintptr_t>(&SwiFirstLeague_InitTeams) : ORIG_SWI_PARENT_INIT;
-        uintptr_t stageDefFn = enable ? ADDR_SWI_BUILD_STAGE_DEF : ORIG_SWI_GROUP_STAGEDEF;
+        uintptr_t stageDefFn = enable ? reinterpret_cast<uintptr_t>(&SwiGroup_BuildStageDef)   : ORIG_SWI_GROUP_STAGEDEF;
 
         WriteProtectedBytes(VTABLE_SWI_PARENT_INIT,    &initFn,     sizeof(initFn));
         WriteProtectedBytes(VTABLE_SWI_GROUP_STAGEDEF, &stageDefFn, sizeof(stageDefFn));
