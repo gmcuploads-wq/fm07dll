@@ -245,8 +245,7 @@ const DictGetProp_t DictGetProp = reinterpret_cast<DictGetProp_t>(0x00DE64D0);
 
 int ReadRuleIntProperty(void* ruleObj, uint32_t fourCC) {
     if (!IsReadablePtr(ruleObj, 0x20)) return 0;
-    void* dict = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(ruleObj) + 0x10);
-    void* var  = DictGetProp(dict, fourCC);
+    void* var = DictGetProp(ruleObj, fourCC); // ECX = ruleObj (NOT ruleObj + 0x10!)
     if (!var) return 0;
     return static_cast<int>(VariantGetInt16(var));
 }
