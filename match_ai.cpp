@@ -687,8 +687,8 @@ static uint32_t __fastcall Hooked_RollPotentialAbility(void* actualPlayer, void*
 
 // ----------------------------------------------------------------------------
 // 6. NewgenPositionBalance (0x009DA330 - __thiscall(ACTUAL_PLAYER* this, PERSON* person))
-//    Verified from FUN_009da330 & FUN_00b76ad0:
-//      ECX   = ACTUAL_PLAYER* (0x6C bytes; +0x1C..+0x2A are 15 positions, +0x1C..+0x6A = 0x4F bytes)
+//    Verified from FUN_009da330, FUN_00b76ad0, and FUN_00bea790:
+//      ECX     = ACTUAL_PLAYER* (0x6C bytes; +0x1C..+0x2A are 15 positions)
 //      [ESP+4] = PERSON* (ret 4)
 // ----------------------------------------------------------------------------
 static void* Original_GenerateAttributes = nullptr;
@@ -705,7 +705,6 @@ static void __cdecl PreGenerateAttributes(void* actualPlayer, uintptr_t callerRe
         return;
     }
 
-    // Verify vtable pointer on the 0x6C-byte ACTUAL_PLAYER block
     uintptr_t vtable = *reinterpret_cast<uintptr_t*>(ap);
     if (vtable < 0x00400000 || vtable > 0x01800000) {
         return;
@@ -723,13 +722,35 @@ static void __cdecl PreGenerateAttributes(void* actualPlayer, uintptr_t callerRe
     uint8_t* mr  = reinterpret_cast<uint8_t*>(ap + 0x24);
     uint8_t* aml = reinterpret_cast<uint8_t*>(ap + 0x25);
     uint8_t* amr = reinterpret_cast<uint8_t*>(ap + 0x27);
+    uint8_t* st  = reinterpret_cast<uint8_t*>(ap + 0x28);
     uint8_t* wbl = reinterpret_cast<uint8_t*>(ap + 0x29);
     uint8_t* wbr = reinterpret_cast<uint8_t*>(ap + 0x2A);
 
     ScopedLock lock;
     bool modified = false;
 
-    // 1. Natural fullbacks (18+) gain realistic wingback familiarity on their primary side
+    // ------------------------------------------------------------------------
+    // 1. Fix vanilla FUN_00bea790 bug where Striker templates (iStack_300 < 0x142)
+    //    hardcode ST=20 + DR=15..20 (or DL=15..18).
+    // ------------------------------------------------------------------------
+    if (*st >= 15 && (*dr >= 14 || *wbr >= 14 || *dl >= 14 || *wbl >= 14)) {
+        uint8_t bestFb = std::max({ *dl, *dr, *wbl, *wbr });
+        if (*st > bestFb || (*st == bestFb && (NextRand() % 100) < 80)) {
+            // Keep as Striker (80% of ties): strip unnatural fullback/wingback ratings
+            if (*dl >= 12)  *dl  = static_cast<uint8_t>(1 + (NextRand() % 5));
+            if (*dr >= 12)  *dr  = static_cast<uint8_t>(1 + (NextRand() % 5));
+            if (*wbl >= 12) *wbl = static_cast<uint8_t>(1 + (NextRand() % 5));
+            if (*wbr >= 12) *wbr = static_cast<uint8_t>(1 + (NextRand() % 5));
+        } else {
+            // Keep as Fullback/Wingback (20% of ties): strip Striker rating
+            *st = static_cast<uint8_t>(1 + (NextRand() % 5));
+        }
+        modified = true;
+    }
+
+    // ------------------------------------------------------------------------
+    // 2. Natural fullbacks (18+) gain wingback familiarity on their primary side
+    // ------------------------------------------------------------------------
     if (*dl >= 18 && *dl >= *dr && *wbl < 14) {
         *wbl = static_cast<uint8_t>(14 + (NextRand() % 5));
         modified = true;
@@ -738,11 +759,16 @@ static void __cdecl PreGenerateAttributes(void* actualPlayer, uintptr_t callerRe
         modified = true;
     }
 
-    // 2. Convert 28% of pure left/right wide midfielders/wingers into natural fullbacks/wingbacks
+    // ------------------------------------------------------------------------
+    // 3. Convert 28% of pure wide midfielders/wingers into fullbacks/wingbacks
+    //    (and strip any ST rating so we don't create DR+ST hybrids)
+    // ------------------------------------------------------------------------
     if ((*ml >= 15 || *aml >= 15) && *dl < 12 && *wbl < 12 && (NextRand() % 100) < 28) {
         *dl  = 20;
         *wbl = static_cast<uint8_t>(16 + (NextRand() % 5));
-        // Tone down pure AMR/AML slightly on half of conversions so they aren't all 20/20 hybrids
+        if (*st >= 12) {
+            *st = static_cast<uint8_t>(1 + (NextRand() % 5));
+        }
         if (*aml > 15 && (NextRand() & 1) == 0) {
             *aml = static_cast<uint8_t>(13 + (NextRand() % 3));
         }
@@ -750,12 +776,15 @@ static void __cdecl PreGenerateAttributes(void* actualPlayer, uintptr_t callerRe
     } else if ((*mr >= 15 || *amr >= 15) && *dr < 12 && *wbr < 12 && (NextRand() % 100) < 28) {
         *dr  = 20;
         *wbr = static_cast<uint8_t>(16 + (NextRand() % 5));
+        if (*st >= 12) {
+            *st = static_cast<uint8_t>(1 + (NextRand() % 5));
+        }
         if (*amr > 15 && (NextRand() & 1) == 0) {
             *amr = static_cast<uint8_t>(13 + (NextRand() % 3));
         }
         modified = true;
     } else if (*dc == 20 && *dl < 10 && *dr < 10 && (NextRand() % 100) < 15) {
-        // 3. 15% of pure centre-backs gain secondary fullback capability
+        // 4. 15% of pure centre-backs gain secondary fullback capability
         if ((NextRand() & 1) == 0) {
             *dl  = static_cast<uint8_t>(16 + (NextRand() % 5));
             *wbl = std::max(*wbl, static_cast<uint8_t>(12));
@@ -777,13 +806,6 @@ static void __declspec(naked) Hooked_GenerateAttributes() {
         push eax
         push ecx
         push edx
-        // Stack layout now:
-        // [esp + 0x00] = saved edx
-        // [esp + 0x04] = saved ecx
-        // [esp + 0x08] = saved eax
-        // [esp + 0x0C] = saved eflags
-        // [esp + 0x10] = caller return address
-        // [esp + 0x14] = arg1 (PERSON* param_1)
         push dword ptr [esp + 0x10]  // arg2: callerRetAddr
         push ecx                     // arg1: this (ACTUAL_PLAYER*)
         call PreGenerateAttributes
