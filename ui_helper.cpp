@@ -240,24 +240,15 @@ uintptr_t GetActualPlayerFromPerson(void* person) {
     return reinterpret_cast<uintptr_t>(getActualPlayer(person));
 }
 
+using DictGetProp_t = void*(__thiscall*)(void* dict, uint32_t fourCC);
+const DictGetProp_t DictGetProp = reinterpret_cast<DictGetProp_t>(0x00DE64D0);
+
 int ReadRuleIntProperty(void* ruleObj, uint32_t fourCC) {
     if (!IsReadablePtr(ruleObj, 0x20)) return 0;
-    uintptr_t vtable = *reinterpret_cast<uintptr_t*>(ruleObj);
-    if (!IsReadablePtr(reinterpret_cast<const void*>(vtable + 0x24), 4)) return 0;
-
-    uint8_t var[32] = { 0 };
-    VariantCtor(var);
-
-    auto getProp = *reinterpret_cast<FilterRuleGetProp_t*>(vtable + 0x24);
-    getProp(ruleObj, fourCC, var);
-
-    int32_t val32 = VariantGetInt32(var);
-    int16_t val16 = VariantGetInt16(var);
-    VariantDtor(var);
-
-    if (val32 >= 1 && val32 <= 200) return val32;
-    if (val16 >= 1 && val16 <= 200) return static_cast<int>(val16);
-    return (val32 != 0) ? val32 : static_cast<int>(val16);
+    void* dict = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(ruleObj) + 0x10);
+    void* var  = DictGetProp(dict, fourCC);
+    if (!var) return 0;
+    return static_cast<int>(VariantGetInt16(var));
 }
 
 bool EvaluateFilterRuleAgainstPlayer(void* ruleObj, void* person, bool checkPA) {
@@ -285,8 +276,8 @@ bool EvaluateFilterRuleAgainstPlayer(void* ruleObj, void* person, bool checkPA) 
 bool __fastcall Hooked_ActualPlayerGetProp(int* propObj, void* /*edx*/, uint32_t fourCC, void* outVariant) {
     if (propObj && outVariant) {
         uintptr_t actualPlayer = reinterpret_cast<uintptr_t>(propObj) - 0x10;
-        int16_t ca = 0, pa = 0;
-        if (TryReadActualPlayerStats(actualPlayer, &ca, &pa)) {
+        int16_t ca = 0;
+        if (TryReadActualPlayerStats(actualPlayer, &ca)) {
             if (fourCC == 0x50686569) { // 'Phei' -> replace Height with CA
                 WriteInt16IntoVariant(outVariant, ca);
                 return true;
