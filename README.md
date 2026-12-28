@@ -34,7 +34,7 @@ A modular x86 DirectSound proxy DLL (`dsound.dll`) for **Football Manager 2007 (
 
 ### Quality-of-Life & UI Helpers
 * **Media Interaction Helper & Crash Guard (`MediaHelper`)**: Prefixes positive journalist responses with `[+]` (`0x00DD5BB0`), locks unanswered media questions as *Must Respond* (`0x004EF160`), and sanitizes invalid competition pointers on media news packets (`0x008D09B0`) to prevent crashes.
-* **Show CA in Player Profiles (`ShowCAAndPAInProfile`)**: Displays live **Current Ability (CA)** instead of Height in player profiles (`0x0053C540` / `0x00546760`) and squad/search tables (`0x009D4BB0`) by capturing `ACTUAL_PLAYER` stats during profile serialization and stripping `cm` / `kg` unit suffixes (`0x012BDBBC` / `0x012C3FE4`).
+* **Show CA & PA in Profiles & Search Filters (`ShowCAAndPAInProfile`)**: Displays live **Current Ability (CA)** and **Potential Ability (PA)** instead of Height and Weight across player profiles (`0x0053C540` / `0x00546760`), squad/search tables (`0x009D4BB0`), and player search filters (`0x008AC540` / `0x008AFC10`), renames `"Height"` / `"Weight"` labels to `"CA"` / `"PA"` (`0x0133BB4C` / `0x0133AF4C`), strips `cm` / `kg` unit suffixes (`0x012BDBBC` / `0x012C3FE4`), and expands the search filter dropdown range from `157–198 cm` / `60–100 kg` to `1..200`.
 * **Promoted Board Expectations Fix (`PromotedBoardFix`)**: Prevents newly promoted clubs and heavy relegation underdogs from being handed unrealistic mid-table board expectations (`0x00440000`).
 * **Auto Split View & Play (`AutoSplitViewPlay`)**: Automatically switches human match screens (`0x006E10B0`) to Split View and presses Play once per match day.
 
@@ -74,7 +74,7 @@ MediaHelper=1
 AutoSplitViewPlay=1
 ; Prevents unrealistic mid-table board expectations for newly promoted clubs
 PromotedBoardFix=1
-; Replaces player Height with Current Ability (CA) and strips 'cm' / 'kg' units in profiles
+; Replaces player Height/Weight with CA/PA, renames labels to CA/PA, strips 'cm'/'kg' units, and unlocks 1..200 search filters
 ShowCAAndPAInProfile=1
 
 [Training]
@@ -122,6 +122,7 @@ RegenStaffAttributes=1
 UnifiedManagerHiring=1
 
 [Diagnostics]
+
 ; Logs per-match AI trigger counts and newgen/regen telemetry to fm07_match_ai.log (1 = on, 0 = off)
 DebugLogging=0
 ```
