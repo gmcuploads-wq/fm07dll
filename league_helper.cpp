@@ -52,16 +52,13 @@ namespace {
     void PatchSwissMinTeamsBytes(bool enable) {
         // swi_get_minimum_division_teams (0x00D0FBE0):
         // +0x01 of PUSH imm8 (0x6A 0xFF -> 0x6A 0x14 = max_teams 20)
-        // +0x01 of PUSH imm32 (0x68 1E 03 00 00 -> 0x68 00 00 00 00 = parent 0)
+        // Preserve the existing 0x0000031E (Switzerland UID) argument so DB team lookup succeeds.
         constexpr uintptr_t kMaxTeamImmAddrs[3] = { 0x00D0FC16, 0x00D0FC2F, 0x00D0FC48 };
-        constexpr uintptr_t kParentImmAddrs[3]  = { 0x00D0FC1A, 0x00D0FC33, 0x00D0FC4C };
 
-        uint8_t  maxByte   = enable ? 0x14 : 0xFF;
-        uint32_t parentVal = enable ? 0x00000000 : 0x0000031E;
+        uint8_t maxByte = enable ? 0x14 : 0xFF;
 
-        for (int i = 0; i < 3; ++i) {
-            WriteProtectedBytes(kMaxTeamImmAddrs[i], &maxByte, sizeof(maxByte));
-            WriteProtectedBytes(kParentImmAddrs[i],  &parentVal, sizeof(parentVal));
+        for (uintptr_t addr : kMaxTeamImmAddrs) {
+            WriteProtectedBytes(addr, &maxByte, sizeof(maxByte));
         }
     }
 
@@ -85,7 +82,7 @@ namespace {
     void* __cdecl Hooked_SwiGetSettings() {
         void* settings = Original_SwiGetSettings();
         if (settings != nullptr && g_Config.EnableSwissFirstLeague) {
-            Native_AddPlayableComp(settings, 0x24734, 2, 2);
+            Native_AddPlayableComp(settings, 0x24734, 2, 0);
         }
         return settings;
     }
@@ -116,7 +113,7 @@ namespace {
     void* __cdecl Hooked_GerGetSettings() {
         void* settings = Original_GerGetSettings();
         if (settings != nullptr && g_Config.EnableGermanOberliga) {
-            Native_AddPlayableComp(settings, 0x84C2F4, 3, 2);
+            Native_AddPlayableComp(settings, 0x84C2F4, 3, 0);
         }
         return settings;
     }
