@@ -41,7 +41,7 @@ namespace {
         return settings;
     }
 
-void __cdecl Hooked_SwiGetMinTeams(void* arg1, void* validator) {
+ void __cdecl Hooked_SwiGetMinTeams(void* arg1, void* validator) {
         if (!g_Config.EnableSwissFirstLeague) {
             Original_SwiGetMinTeams(arg1, validator);
             return;
@@ -51,9 +51,8 @@ void __cdecl Hooked_SwiGetMinTeams(void* arg1, void* validator) {
         Native_RegisterMinTeams(validator, 0x575B24, 0, 12, 20, 0);    // First League Group 1
         Native_RegisterMinTeams(validator, 0x575B25, 0, 12, 20, 0);    // First League Group 2
         Native_RegisterMinTeams(validator, 0x575B26, 0, 12, 20, 0);    // First League Group 3
-        Native_RegisterMinTeams(validator, 0x21AA3, 0x31E, 30, -1, 0); // Swiss Lower Division (inactive sink)
+        Native_RegisterMinTeams(validator, 0x21AA3, 0x31E, 30, -1, 0); // Swiss Lower Division
     }
-
     // ========================================================================
     // Germany (Tier 4: German Oberliga Regional Divisions)
     // ========================================================================
@@ -66,7 +65,7 @@ void __cdecl Hooked_SwiGetMinTeams(void* arg1, void* validator) {
         return settings;
     }
 
-  void __cdecl Hooked_GerGetMinTeams(void* arg1, void* validator) {
+void __cdecl Hooked_GerGetMinTeams(void* arg1, void* validator) {
         if (!g_Config.EnableGermanOberliga) {
             Original_GerGetMinTeams(arg1, validator);
             return;
@@ -76,10 +75,10 @@ void __cdecl Hooked_SwiGetMinTeams(void* arg1, void* validator) {
         Native_RegisterMinTeams(validator, 0x1A, 0, 16, 20, 0); // Regionalliga Nord
         Native_RegisterMinTeams(validator, 0x1B, 0, 16, 20, 0); // Regionalliga Süd
 
+        // Exact 8 Oberliga UIDs from vanilla ger_get_minimum_division_teams (0x00D5DEC0)
         constexpr uint32_t kOberligaUids[] = {
-            0x84C062, 0x84C061, 0x84C063, 0x84C069, 0x84C06A,
-            0x84C068, 0x84C067, 0x84C066, 0x84C065, 0x84C064,
-            0x84F90A
+            0x84C062, 0x84C061, 0x84C063, 0x84C068,
+            0x84C067, 0x84C066, 0x84C065, 0x84C064
         };
         for (uint32_t uid : kOberligaUids) {
             Native_RegisterMinTeams(validator, uid, 0, 12, 22, 0);
