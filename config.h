@@ -49,7 +49,7 @@ struct FM07Config {
     bool ForceContractExpiryRelease     = true;
     bool ApplyContractExpiryToHuman     = true;
 
-    // [Competitions]
+    // [Leagues]
     bool EnableSwissFirstLeague         = true;
     bool EnableGermanOberliga           = true;
 
