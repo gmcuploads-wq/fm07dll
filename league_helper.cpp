@@ -11,10 +11,18 @@ namespace {
     constexpr uintptr_t ADDR_ADD_PLAYABLE_COMP    = 0x00C3A060; // __thiscall void AddPlayableComp(void* settings, uint32_t uid, int tier, int flags)
     constexpr uintptr_t ADDR_SET_CONTAINER_MODE   = 0x00DCC010; // __thiscall void SetContainerMode(void* container, uint32_t mode)
 
-    // Switzerland hooks
+    // Switzerland hooks & vtable addresses
     constexpr uintptr_t ADDR_SWI_GET_SETTINGS     = 0x00D0FA70; // __cdecl void* swi_get_settings()
     constexpr uintptr_t ADDR_SWI_FIRST_LEAGUE     = 0x00D106E0; // __fastcall void* ctor(void* thisPtr)
     constexpr uintptr_t ADDR_SWI_FIRST_GROUP      = 0x00D10190; // __thiscall void* ctor(void* thisPtr, uint32_t uid)
+    constexpr uintptr_t ADDR_SWI_LOAD_GROUP_TEAMS = 0x00D10490; // __thiscall uint32_t LoadTeamsAndStage(void* thisPtr, uint32_t stageId)
+    constexpr uintptr_t ADDR_SWI_SETUP_STAGE      = 0x00D109D0; // __thiscall void SetupLeagueStage(...)
+
+    // PTR_FUN_0139c324 (Swiss 1. Liga Group vtable) slots:
+    constexpr uintptr_t VTABLE_SWI_GROUP_INIT     = 0x0139C45C; // +0x138 (vanilla: 0x00C97020 stub)
+    constexpr uintptr_t VTABLE_SWI_GROUP_STAGE    = 0x0139C464; // +0x140 (vanilla: 0x00EB3990 stub)
+    constexpr uintptr_t ORIG_SWI_GROUP_INIT       = 0x00C97020;
+    constexpr uintptr_t ORIG_SWI_GROUP_STAGE      = 0x00EB3990;
 
     // Germany hooks
     constexpr uintptr_t ADDR_GER_GET_SETTINGS     = 0x00D5DDC0; // __cdecl void* ger_get_settings()
@@ -24,13 +32,15 @@ namespace {
     using CompSetPlayable_t   = void (__thiscall*)(void* thisPtr, uint8_t playable);
     using AddPlayableComp_t   = void (__thiscall*)(void* settings, uint32_t uid, int tier, int flags);
     using SetContainerMode_t  = void (__thiscall*)(void* container, uint32_t mode);
+    using SwiLoadGroupTeams_t = uint32_t (__thiscall*)(void* thisPtr, uint32_t stageId);
     using GetSettings_t       = void* (__cdecl*)();
     using ContainerCtor_t     = void* (__fastcall*)(void* thisPtr);
     using SubGroupCtor_t      = void* (__thiscall*)(void* thisPtr, uint32_t compUid);
 
-    auto Native_CompSetPlayable  = reinterpret_cast<CompSetPlayable_t>(ADDR_COMP_SET_PLAYABLE);
-    auto Native_AddPlayableComp  = reinterpret_cast<AddPlayableComp_t>(ADDR_ADD_PLAYABLE_COMP);
-    auto Native_SetContainerMode = reinterpret_cast<SetContainerMode_t>(ADDR_SET_CONTAINER_MODE);
+    auto Native_CompSetPlayable   = reinterpret_cast<CompSetPlayable_t>(ADDR_COMP_SET_PLAYABLE);
+    auto Native_AddPlayableComp   = reinterpret_cast<AddPlayableComp_t>(ADDR_ADD_PLAYABLE_COMP);
+    auto Native_SetContainerMode  = reinterpret_cast<SetContainerMode_t>(ADDR_SET_CONTAINER_MODE);
+    auto Native_SwiLoadGroupTeams = reinterpret_cast<SwiLoadGroupTeams_t>(ADDR_SWI_LOAD_GROUP_TEAMS);
 
     GetSettings_t   Original_SwiGetSettings    = nullptr;
     ContainerCtor_t Original_SwiFirstLeague    = nullptr;
@@ -47,6 +57,19 @@ namespace {
             VirtualProtect(reinterpret_cast<LPVOID>(addr), len, oldProt, &oldProt);
             FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<LPCVOID>(addr), len);
         }
+    }
+
+    // Virtual slot +0x138 replacement for Swiss 1. Liga Groups (0x575b24..0x575b26)
+    void __fastcall SwiGroup_InitTeamsAndStage(void* thisPtr, void* /*edx*/) {
+        Native_SwiLoadGroupTeams(thisPtr, 0);
+    }
+
+    void PatchSwissVtable(bool enable) {
+        uintptr_t initFn  = enable ? reinterpret_cast<uintptr_t>(&SwiGroup_InitTeamsAndStage) : ORIG_SWI_GROUP_INIT;
+        uintptr_t stageFn = enable ? ADDR_SWI_SETUP_STAGE : ORIG_SWI_GROUP_STAGE;
+
+        WriteProtectedBytes(VTABLE_SWI_GROUP_INIT,  &initFn,  sizeof(initFn));
+        WriteProtectedBytes(VTABLE_SWI_GROUP_STAGE, &stageFn, sizeof(stageFn));
     }
 
     void PatchSwissMinTeamsBytes(bool enable) {
@@ -72,13 +95,13 @@ namespace {
 
     void PatchGermanMinTeamsBytes(bool enable) {
         // ger_get_minimum_division_teams (0x00D5DEC0):
-        // +0x01 of PUSH imm8 (0x6A 0xFF -> 0x6A 0x16 = max_teams 22) for the 8 Oberliga divisions
+        // +0x01 of PUSH imm8 (0x6A 0xFF -> 0x6A 0xFE) for the 8 Oberliga divisions
         constexpr uintptr_t kMaxTeamImmAddrs[8] = {
             0x00D5DF16, 0x00D5DF2C, 0x00D5DF42, 0x00D5DF58,
             0x00D5DF6E, 0x00D5DF84, 0x00D5DF9A, 0x00D5DFB0
         };
 
-        uint8_t maxByte = enable ? 0x16 : 0xFF;
+        uint8_t maxByte = enable ? 0xFE : 0xFF;
         for (uintptr_t addr : kMaxTeamImmAddrs) {
             WriteProtectedBytes(addr, &maxByte, sizeof(maxByte));
         }
@@ -153,6 +176,7 @@ namespace LeagueHelper {
     void InstallHooks() {
         if (g_Config.EnableSwissFirstLeague) {
             PatchSwissMinTeamsBytes(true);
+            PatchSwissVtable(true);
             MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_SWI_GET_SETTINGS), reinterpret_cast<LPVOID>(&Hooked_SwiGetSettings), reinterpret_cast<LPVOID*>(&Original_SwiGetSettings));
             MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_SWI_FIRST_LEAGUE), reinterpret_cast<LPVOID>(&Hooked_SwiFirstLeague), reinterpret_cast<LPVOID*>(&Original_SwiFirstLeague));
             MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_SWI_FIRST_GROUP),  reinterpret_cast<LPVOID>(&Hooked_SwiFirstGroup),  reinterpret_cast<LPVOID*>(&Original_SwiFirstGroup));
@@ -168,6 +192,7 @@ namespace LeagueHelper {
 
     void RemoveHooks() {
         if (g_Config.EnableSwissFirstLeague) {
+            PatchSwissVtable(false);
             PatchSwissMinTeamsBytes(false);
             MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SWI_GET_SETTINGS));
             MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SWI_FIRST_LEAGUE));
