@@ -26,15 +26,15 @@ A modular x86 DirectSound proxy DLL (`dsound.dll`) for **Football Manager 2007 (
 * **Passive Offside Fix (`FixPassiveOffside`)**: Suppresses false offside flags (`0x00A62450`) triggered by non-interfering attackers positioned more than ~9.5m away from the ball or pass destination.
 
 ### Newgens, Staff & Contracts
-* **Newgen Position Balance (`NewgenPositionBalance`)**: Rebalances newgen positional rolling (`0x009DA330`) so long-term saves continue producing natural fullbacks and wingbacks (`DL`, `DR`, `WBL`, `WBR`).
+* **Newgen Position Balance & Savegame Hybrid Fix (`NewgenPositionBalance`)**: Intercepts attribute generation (`0x009DA330`) and savegame player loading (`0x00C06930`) to fix vanilla `FUN_00bea790` striker templates that spawn `DR/DL + ST` hybrids, rebalance defending vs. finishing attributes on existing savegame hybrids, and ensure long-term saves produce natural fullbacks and wingbacks (`DL`, `DR`, `WBL`, `WBR`).
 * **Youth Academy Scaling (`YouthAcademyScaling`)**: Grants a Potential Ability (`PA`) ceiling bonus (`0x00B73DE0`) to youth intakes at clubs with top-tier youth setups (`>= 75` rating via `0x00B582C0`).
 * **Regen Staff Attributes (`RegenStaffAttributes`)**: Seeds uninitialized `0` coaching and judging attributes (`+0x1C..+0x23`) on newly generated staff (`0x00823990`) with realistic starting values (`6..13`).
 * **Hard Contract Expiry (`ForceContractExpiryRelease`, `ApplyToHuman`)**: Forces fixed-term staff and manager contracts (`0x00755FB0`) to expire on their end date (`0x0074E320`) rather than rolling over indefinitely, and guards `CLUB::GetManager` (`0x00B4DE50`) against null-pointer crashes.
-- **Unified Manager Reputation & Hiring ( UnifiedManagerHiring )**: Removes the artificial `7999` first-year reputation ceiling on human managers (`0x00984F70`), credits domestic/continental trophy wins from `PERSON_RECORD` (`+0x124`/`+0x125`), and keeps World Reputation (`+0x08`) aligned with domestic/home reputation.
+* **Unified Manager Reputation & Hiring (`UnifiedManagerHiring`)**: Removes the artificial `7999` first-year reputation ceiling on human managers (`0x00984F70`), credits domestic/continental trophy wins from `PERSON_RECORD` (`+0x124`/`+0x125`), and keeps World Reputation (`+0x08`) aligned with domestic/home reputation.
 
 ### Quality-of-Life & UI Helpers
 * **Media Interaction Helper & Crash Guard (`MediaHelper`)**: Prefixes positive journalist responses with `[+]` (`0x00DD5BB0`), locks unanswered media questions as *Must Respond* (`0x004EF160`), and sanitizes invalid competition pointers on media news packets (`0x008D09B0`) to prevent crashes.
-- **Show CA in Player Profiles ( ShowCAAndPAInProfile )**: Displays live **Current Ability (CA)** instead of Height in player profiles (`0x0053C540` / `0x00546760`) and squad/search tables (`0x009D4BB0`) by capturing `ACTUAL_PLAYER` stats during profile serialization and stripping `cm` / `kg` unit suffixes (`0x012BDBBC` / `0x012C3FE4`).
+* **Show CA in Player Profiles (`ShowCAAndPAInProfile`)**: Displays live **Current Ability (CA)** instead of Height in player profiles (`0x0053C540` / `0x00546760`) and squad/search tables (`0x009D4BB0`) by capturing `ACTUAL_PLAYER` stats during profile serialization and stripping `cm` / `kg` unit suffixes (`0x012BDBBC` / `0x012C3FE4`).
 * **Promoted Board Expectations Fix (`PromotedBoardFix`)**: Prevents newly promoted clubs and heavy relegation underdogs from being handed unrealistic mid-table board expectations (`0x00440000`).
 * **Auto Split View & Play (`AutoSplitViewPlay`)**: Automatically switches human match screens (`0x006E10B0`) to Split View and presses Play once per match day.
 
@@ -80,6 +80,12 @@ ShowCAAndPAInProfile=1
 [Training]
 ; Disables negative training effects and morale/progression penalties
 DisableNegativeTrainingEffects=1
+; Multiplies positive position-training familiarity rolls per training tick
+FastPositionTraining=1
+; Number of familiarity gain rolls per training tick (1..20, default = 3)
+PositionTrainingMultiplier=3
+; Prevents retrained positions from decaying when position training stops
+DisablePositionDecay=1
 
 [MatchAI]
 ; Allows AI managers to react earlier when outfield players become heavily fatigued
@@ -94,11 +100,11 @@ SquarePassPriority=1
 LongShotDiscipline=1
 ; Rewards high-Creativity/Passing playmakers for attempting open-play through-balls
 ThroughBallVision=1
-; Suppresses false offside calls for non-interfering attackers (> 9.5m away)
+; Suppresses false offside flags on non-interfering attackers more than ~9.5m away from the ball or pass target
 FixPassiveOffside=1
 
 [Newgens]
-; Rebalances newgen position generation so long-term saves produce natural fullbacks and wingbacks (DL/DR/WBL/WBR)
+; Rebalances newgen position generation, removes DR/DL + ST hybrids, and cleans up existing saves on load
 NewgenPositionBalance=1
 ; Rewards clubs with upgraded Youth Facilities and Youth Academies (>= 75 rating) with higher youth intake PA ceilings
 YouthAcademyScaling=1
@@ -112,6 +118,8 @@ ApplyToHuman=1
 [BugFixes]
 ; Prevents newly generated regen staff from spawning with 0 in coaching and judging attributes
 RegenStaffAttributes=1
+; Evaluates AI and human managers by identical reputation and trophy rules instead of static AI CA floors
+UnifiedManagerHiring=1
 
 [Diagnostics]
 ; Logs per-match AI trigger counts and newgen/regen telemetry to fm07_match_ai.log (1 = on, 0 = off)
