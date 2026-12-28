@@ -66,8 +66,7 @@ namespace {
 
     uint8_t __fastcall Hooked_CompGetDetailLvl(void* thisPtr, void* /*edx*/, char checkTmdl, char flag) {
         if (thisPtr != nullptr && thisPtr == g_SwiFirstLeagueParentPtr) {
-            // Skip 'tmdl' interface query on parent container 0x24734; read detail level directly
-            return Original_CompGetDetailLvl(thisPtr, 0, flag);
+            return 1;
         }
         return Original_CompGetDetailLvl(thisPtr, checkTmdl, flag);
     }
