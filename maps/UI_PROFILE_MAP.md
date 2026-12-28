@@ -1,10 +1,10 @@
-UI Profile & Match AI Reverse-Engineering Reference
+# UI Profile & Match AI Reverse-Engineering Reference
 
 **Target Binary**: `fm_patched.exe` (x86, Image Base `0x00400000`)
 
 ---
 
-## 1. UI Property & Player Profile Offsets (`ShowCAAndPAInProfile`)
+## 1. UI Property, Player Profile & Search Filter Offsets (`ShowCAAndPAInProfile`)
 
 ### `ACTUAL_PLAYER::get_property` (`0x009D4BB0`)
 * **Calling Convention**: `bool __thiscall(int* propObj, uint32_t fourCC, void* outVariant)` (`RET 8`)
@@ -31,7 +31,16 @@ UI Profile & Match AI Reverse-Engineering Reference
   * `+0x1438` (`int16_t`): Cached **Weight (`PA`)** (read by `0x00540B60` immediately after `+0x1436`)
 * **Note on `0x00540B60`**: Compiled with custom LTCG register conventions; hook `0x00546760` (`RET 4`) instead of `0x00540B60` to avoid register clobbering.
 
-### Unit Format Strings (`.rdata`)
+### Player Search Filter Dropdowns (`0x008AC540` & `0x008AFC10`)
+* **Calling Convention**: `uint32_t __thiscall(void* ruleObj, uint32_t fourCC, void* outVariant)` (`RET 8`)
+* **Dropdown Population (`fourCC == 0x69746D73` `'itms'`)**:
+  * `0x008AC540` (`'phei'` Height filter rule): Vanilla loop populates `157..198` (`0x9D..0xC6`) via `FormatHeightString` (`0x006808A0`). Hooked in `ui_helper.cpp` to populate `1..200` (step `1`) for `CA` filtering.
+  * `0x008AFC10` (`'pwei'` Weight filter rule): Vanilla loop populates `60..100` (`0x3C..0x64`, step `4`) via `FormatWeightString` (`0x00699740`). Hooked in `ui_helper.cpp` to populate `1..200` (step `1`) for `PA` filtering.
+  * Filter predicate evaluators (`0x008AC460` / `0x008AFB40`) read `'fmnv'` / `'fmxv'` bounds and query `ACTUAL_PLAYER::get_property` (`0x009D4BB0`) with `'Phei'` / `'Pwei'`, automatically matching against live `CA` and `PA`.
+
+### Display Label & Unit Format Strings (`.rdata`)
+* `0x0133BB4C`: `"Height[COMMENT - label for showing a player's height]"` -> patched in-place to `"CA[COMMENT - label for showing a player's height]"` (resolved by `GetPropertyDisplayName` at `0x00B61820` for filter dropdowns, filter rule summaries, and squad/search headers)
+* `0x0133AF4C`: `"Weight[COMMENT - label for showing a player's weight]"` -> patched in-place to `"PA[COMMENT - label for showing a player's weight]"`
 * `0x012BDBBC`: `"<%number#1> cm[COMMENT - height of a player in centimetres]"` -> patched in-place to `"<%number#1>[COMMENT - height of a player in centimetres]"`
 * `0x012C3FE4`: `"<%number#1> kg[COMMENT - weight of a player in kgs]"` -> patched in-place to `"<%number#1>[COMMENT - weight of a player in kgs]"`
 
