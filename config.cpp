@@ -92,7 +92,7 @@ static void WriteDefaultIniIfMissing(const std::string& iniPath) {
         "; Evaluates AI and human managers by identical reputation and trophy rules instead of static AI CA floors\n"
         "UnifiedManagerHiring=1\n"
          "\n"
-        "[Competitions]\n"
+        "[Leagues]\n"
         "; Unlocks Swiss First League (Groups 1-3) as playable Tier 3 in Switzerland (1 = on, 0 = off)\n"
         "EnableSwissFirstLeague=1\n"
         "; Unlocks German Oberliga (9 regional divisions) as playable Tier 4 in Germany (1 = on, 0 = off)\n"
