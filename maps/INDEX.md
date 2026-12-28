@@ -19,6 +19,7 @@
 | [`CONTRACTS.md`](CONTRACTS.md) | Hard contract expiry enforcement for staff and managers | `CONTRACT_MANAGER` |
 | [`TRAINING_MAP.md`](TRAINING_MAP.md) | Training update tick, training happiness evaluation, concern enums, and UI strings | `TRAINING_MANAGER`, `PERSON`, `PlayerTrainingPanel` |
 | [`MANAGER_REPUTATION.md`](MANAGER_REPUTATION.md) | Live manager reputation progression hook (`0x00984F70`), job market closing/selection (`0x00787A40`), LTCG job suitability scoring (`0x009BD970`), `NON_PLAYER` reputation offsets (`+0x08..+0x0C`), and `PERSON_RECORD` trophy counters (`+0x124..+0x125`) | `NON_PLAYER`, `PERSON_RECORD`, `JOB_MANAGER` |
+| [`LEAGUE_HELPER_MAP.md`](LEAGUE_HELPER_MAP.md) | Lower-tier league unlocking (Swiss 1. Liga `0x24734` Tier 3, German Oberliga `0x84C2F4` Tier 4), parent/child `SUB_COMP` stage & team initialization, promotion/relegation filtering | `COMP`, `SUB_COMP`, `LEAGUE_STAGE`, `LEAGUE_STAGE_DEF` |
 
 ---
 
@@ -81,10 +82,35 @@
 | `0x00B76AD0` | `FUN_00b76ad0` | `__thiscall` | `ACTUAL_PLAYER::generate_newgen_profile` | Reference |
 | `0x00B7D6A0` | `FUN_00b7d6a0` | `__cdecl` | `ResolveNegativePA(int16_t* pa)` (`-10..-1`) | Reference |
 | `0x00B7F520` | `FUN_00b7f520` | `__thiscall` (`RET 0x8`) | `PERSON::GetHappinessEntry(uint8_t type, int target_id)` | Called by `training_helper.cpp` |
+| `0x00B862D0` | `FUN_00b862d0` | `__cdecl` (1 arg) | `CompAlloc(size_t bytes)` (expands German `SUB_COMP` `0x1D8 -> 0x1E0`) | `league_helper.cpp` |
 | `0x00BD0AD0` | `FUN_00bd0ad0` | `__cdecl` | `PERSON::assign_second_nationality_and_languages` | Reference |
 | `0x00BEA790` | `FUN_00bea790` | `__thiscall` | `ACTUAL_PLAYER::roll_playing_positions` | Reference |
 | `0x00C03A50` | `UndefinedFunction_00c03a50` | `__cdecl` | Player Attribute String-to-Offset Resolver (`0x19..0x4E`, relative to `ap + 0x1C`) | Reference |
 | `0x00C06930` | `FUN_00c06930` | `__thiscall` (`RET 4`) | `PLAYER::load_from_stream` (savegame player deserialization & `DR/DL + ST` cleanup) | `match_ai.cpp` |
+| `0x00DD3DE0` | `FUN_00dd3de0` | `__thiscall` | `SI_StringData::insert` (UTF-16LE prepender) | Called by `media_helper.cpp` |
+| `0x00DD5BB0` | `FUN_00dd5bb0` | `__thiscall` | `BuildLocalizedString` | `media_helper.cpp` |
+| `0x00DDBEF0` | `FUN_00ddbef0` | `__thiscall` | `StreamReadUint32` | Called by `save_helper.cpp` |
+| `0x00DDC2B0` | `FUN_00ddc2b0` | `__thiscall` | `StreamWriteUint32` | Called by `save_helper.cpp` |
+| `0x00DDFF00` | `FUN_00ddff00` | `__thiscall` | `GetUncompressedSize` | Called by `save_helper.cpp` |
+| `0x00DE4FB0` | `FUN_00de4fb0` | `__thiscall` (6 args) | `CollectFilesByExtension` (skips `.msa` replays at `0x0046FF67`) | `save_helper.cpp` |
+| `0x00E1B030` | `FUN_00e1b030` | `__thiscall` | `WriteCompressedStream` (Zstd replacement) | `save_helper.cpp` |
+| `0x00E1B240` | `FUN_00e1b240` | `__thiscall` | `ReadCompressedStream` (Zstd + zlib fallback) | `save_helper.cpp` |
+| `0x00C06930` | `FUN_00c06930` | `__thiscall` (`RET 4`) | `PLAYER::load_from_stream` (savegame player deserialization & `DR/DL + ST` cleanup) | `match_ai.cpp` |
+| `0x00C1B440` | `FUN_00c1b440` | `__thiscall` (1 arg) | `COMP::SetPlayable(uint8_t playable)` (`+0xF8 = 1`) | Called by `league_helper.cpp` |
+| `0x00C1FF10` | `FUN_00c1ff10` | `__thiscall` (2 args) | `COMP::GetDetailLevel(char checkTmdl, char flag)` (guarded at `0x00C3B2BC`/`0x00C3B2CC`) | `league_helper.cpp` |
+| `0x00C3A060` | `FUN_00c3a060` | `__thiscall` (3 args) | `NationSettings::AddPlayableComp(uint32_t uid, int tier, int flags)` | Called by `league_helper.cpp` |
+| `0x00C3E96C` | `FUN_00c3e710` call-site | `__thiscall` (0 args) | Post-init `[vtable + 0x2C4]` call guarded for `SUB_COMP` groups | `league_helper.cpp` |
+| `0x00C7C1F0` | `FUN_00c7c1f0` | `__thiscall` (3 args) | `LEAGUE_STAGE_DEF::AddPromoRule(uint32_t targetUid, int spots, int flags)` | `league_helper.cpp` |
+| `0x00C7C250` | `FUN_00c7c250` | `__thiscall` (3 args) | `LEAGUE_STAGE_DEF::AddRelegRule(uint32_t targetUid, int spots, int flags)` | `league_helper.cpp` |
+| `0x00C7C2A0` | `FUN_00c7c2a0` | `__thiscall` (2 args) | `LEAGUE_STAGE_DEF::AddPlayoffRule(int pos, void* playoffDef)` | `league_helper.cpp` |
+| `0x00D0FA70` | `swi_get_settings` | `__cdecl` | Switzerland nation settings builder (registers `0x24734` Tier 3) | `league_helper.cpp` |
+| `0x00D10490` | `FUN_00d10490` | `__thiscall` (1 arg) | Swiss group team loader & `LEAGUE_STAGE` builder | Called by `league_helper.cpp` |
+| `0x00D106E0` | `FUN_00d106e0` | `__fastcall` | Swiss First League parent constructor (`0x24734`, vtable `0x0139C654`) | `league_helper.cpp` |
+| `0x00D109D0` | `UndefinedFunction_00d109d0` | `__thiscall` (2 args) | Swiss `BuildStageDef` (patched into `0x0139C464` `+0x140`) | `league_helper.cpp` |
+| `0x00D5DDC0` | `ger_get_settings` | `__cdecl` | Germany nation settings builder (registers `0x84C2F4` Tier 4) | `league_helper.cpp` |
+| `0x00D5EFE0` | `FUN_00d5efe0` | `__fastcall` | German group team loader & `LEAGUE_STAGE` builder | Called by `league_helper.cpp` |
+| `0x00D5F3A0` | `FUN_00d5f3a0` | `__fastcall` | German Oberliga parent constructor (`0x84C2F4`, vtable `0x013B7F54`) | `league_helper.cpp` |
+| `0x00D60400` | `UndefinedFunction_00d60400` | `__thiscall` (2 args) | German `BuildStageDef` (patched into `0x013B76FC` `+0x140`) | `league_helper.cpp` |
 | `0x00DD3DE0` | `FUN_00dd3de0` | `__thiscall` | `SI_StringData::insert` (UTF-16LE prepender) | Called by `media_helper.cpp` |
 | `0x00DD5BB0` | `FUN_00dd5bb0` | `__thiscall` | `BuildLocalizedString` | `media_helper.cpp` |
 | `0x00DDBEF0` | `FUN_00ddbef0` | `__thiscall` | `StreamReadUint32` | Called by `save_helper.cpp` |
