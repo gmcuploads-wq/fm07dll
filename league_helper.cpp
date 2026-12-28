@@ -26,7 +26,7 @@ namespace {
     constexpr uintptr_t ADDR_SWI_LOAD_GROUP_TEAMS = 0x00D10490; // __thiscall uint32_t LoadTeamsAndStage(void* thisPtr, uint32_t stageId)
     constexpr uintptr_t ADDR_SWI_BUILD_STAGE_DEF  = 0x00D109D0; // __thiscall void* BuildStageDef(void* thisPtr, char stageId, int16_t* numTeams)
 
-    // PTR_FUN_0139c654 (Swiss 1. Liga Parent 0x24734 vtable) slot +0x138:
+    constexpr uintptr_t VTABLE_PTR_SWI_PARENT     = 0x0139C654; // PTR_FUN_0139c654 (Swiss 1. Liga Parent 0x24734 vtable)
     constexpr uintptr_t VTABLE_SWI_PARENT_INIT    = 0x0139C78C; // +0x138 (vanilla: 0x00C97020 stub)
     constexpr uintptr_t ORIG_SWI_PARENT_INIT      = 0x00C97020;
 
@@ -56,7 +56,6 @@ namespace {
     StageAddReleg_t   Original_StageAddReleg    = nullptr;
     StageAddPlayoff_t Original_StageAddPlayoff  = nullptr;
 
-    void* g_SwiFirstLeagueParentPtr = nullptr;
     thread_local bool g_BuildingSwiGroupStage = false;
 
     void WriteProtectedBytes(uintptr_t addr, const void* src, size_t len) {
@@ -74,7 +73,7 @@ namespace {
     }
 
     uint8_t __fastcall Safe_CompGetDetailLvl(void* thisPtr, void* /*edx*/, char checkTmdl, char flag) {
-        if (thisPtr != nullptr && thisPtr == g_SwiFirstLeagueParentPtr) {
+        if (thisPtr != nullptr && *reinterpret_cast<uintptr_t*>(thisPtr) == VTABLE_PTR_SWI_PARENT) {
             return 1;
         }
         return Native_CompGetDetailLvl(thisPtr, checkTmdl, flag);
@@ -121,12 +120,12 @@ namespace {
     }
 
     void PatchSwissVtable(bool enable) {
-        uintptr_t initFn     = enable ? reinterpret_cast<uintptr_t>(&SwiFirstLeague_InitTeams) : ORIG_SWI_PARENT_INIT;
-        uintptr_t stageDefFn = enable ? ADDR_SWI_BUILD_STAGE_DEF : ORIG_SWI_GROUP_STAGEDEF;
+        uintptr_t initFn       = enable ? reinterpret_cast<uintptr_t>(&SwiFirstLeague_InitTeams) : ORIG_SWI_PARENT_INIT;
+        uintptr_t stageDefFn   = enable ? ADDR_SWI_BUILD_STAGE_DEF : ORIG_SWI_GROUP_STAGEDEF;
         uintptr_t detailTarget = enable ? reinterpret_cast<uintptr_t>(&Safe_CompGetDetailLvl) : ADDR_COMP_GET_DETAIL_LVL;
 
-        WriteProtectedBytes(VTABLE_SWI_PARENT_INIT,    &initFn,     sizeof(initFn));
-        WriteProtectedBytes(VTABLE_SWI_GROUP_STAGEDEF, &stageDefFn, sizeof(stageDefFn));
+        WriteProtectedBytes(VTABLE_SWI_PARENT_INIT,    &initFn,       sizeof(initFn));
+        WriteProtectedBytes(VTABLE_SWI_GROUP_STAGEDEF, &stageDefFn,   sizeof(stageDefFn));
         PatchRel32Call(CALLSITE_DETAIL_LVL_1, detailTarget);
         PatchRel32Call(CALLSITE_DETAIL_LVL_2, detailTarget);
     }
@@ -161,7 +160,6 @@ namespace {
     void* __fastcall Hooked_SwiFirstLeague(void* thisPtr) {
         void* obj = Original_SwiFirstLeague(thisPtr);
         if (obj != nullptr && g_Config.EnableSwissFirstLeague) {
-            g_SwiFirstLeagueParentPtr = obj;
             *reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(obj) + 0x7D) = 1;
             Native_CompSetPlayable(obj, 1);
         }
@@ -180,17 +178,16 @@ namespace LeagueHelper {
             MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_RELEG),   reinterpret_cast<LPVOID>(&Hooked_StageAddReleg),   reinterpret_cast<LPVOID*>(&Original_StageAddReleg));
             MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_PLAYOFF), reinterpret_cast<LPVOID>(&Hooked_StageAddPlayoff), reinterpret_cast<LPVOID*>(&Original_StageAddPlayoff));
             }
-         }
+          }
             void RemoveHooks() {
             if (g_Config.EnableSwissFirstLeague) {
             PatchSwissVtable(false);
             PatchSwissMinTeamsBytes(false);
-            g_SwiFirstLeagueParentPtr = nullptr;
             MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SWI_GET_SETTINGS));
             MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SWI_FIRST_LEAGUE));
             MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_PROMO));
             MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_RELEG));
             MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_PLAYOFF));
-        }
+         }
     }
 }
