@@ -102,7 +102,8 @@ namespace {
     }
 
     // Virtual slot +0x138 on PTR_FUN_0139c654 (Swiss 1. Liga Parent Container 0x24734):
-    void __fastcall SwiFirstLeague_InitTeams(void* parentPtr, void* /*edx*/) {
+    // __thiscall void fn(void* thisPtr, uint32_t param_2) -> pops 4 bytes (ret 4)
+    void __fastcall SwiFirstLeague_InitTeams(void* parentPtr, void* /*edx*/, uint32_t /*flag*/) {
         if (parentPtr == nullptr) return;
         uintptr_t base   = reinterpret_cast<uintptr_t>(parentPtr);
         void**    groups = *reinterpret_cast<void***>(base + 0x1C8);
