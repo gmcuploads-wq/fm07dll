@@ -629,7 +629,7 @@ static ConstructNonPlayer_t Original_ConstructNonPlayer = nullptr;
 static void* __fastcall Hooked_ConstructNonPlayer(void* nonPlayer) {
     void* res = Original_ConstructNonPlayer(nonPlayer);
     uintptr_t np = reinterpret_cast<uintptr_t>(res);
-    if (g_Config.RegenStaffAttributes && IsValidPtr(np, 0x28)) {
+    if (g_Config.RegenStaffAttributes && IsValidPtr(np, 0x24)) {
         ScopedLock lock;
         bool seededAny = false;
         for (int offset = 0x1C; offset <= 0x23; ++offset) {
