@@ -13,22 +13,17 @@ namespace {
     // Switzerland hooks & vtable addresses
     constexpr uintptr_t ADDR_SWI_GET_SETTINGS     = 0x00D0FA70; // __cdecl void* swi_get_settings()
     constexpr uintptr_t ADDR_SWI_FIRST_LEAGUE     = 0x00D106E0; // __fastcall void* ctor(void* thisPtr)
-    constexpr uintptr_t ADDR_SWI_FIRST_GROUP      = 0x00D10190; // __thiscall void* ctor(void* thisPtr, uint32_t uid)
     constexpr uintptr_t ADDR_SWI_LOAD_GROUP_TEAMS = 0x00D10490; // __thiscall uint32_t LoadTeamsAndStage(void* thisPtr, uint32_t stageId)
-    constexpr uintptr_t ADDR_SWI_SETUP_STAGE      = 0x00D109D0; // __thiscall void SetupLeagueStage(...)
 
-    // PTR_FUN_0139c324 (Swiss 1. Liga Group vtable) slots:
-    constexpr uintptr_t VTABLE_SWI_GROUP_INIT     = 0x0139C45C; // +0x138 (vanilla: 0x00C97020 stub)
-    constexpr uintptr_t VTABLE_SWI_GROUP_STAGE    = 0x0139C464; // +0x140 (vanilla: 0x00EB3990 stub)
-    constexpr uintptr_t ORIG_SWI_GROUP_INIT       = 0x00C97020;
-    constexpr uintptr_t ORIG_SWI_GROUP_STAGE      = 0x00EB3990;
+    // PTR_FUN_0139c654 (Swiss 1. Liga Parent 0x24734 vtable) slot +0x138:
+    constexpr uintptr_t VTABLE_SWI_PARENT_INIT    = 0x0139C78C; // +0x138 (vanilla: 0x00C97020 stub)
+    constexpr uintptr_t ORIG_SWI_PARENT_INIT      = 0x00C97020;
 
     using CompSetPlayable_t   = void (__thiscall*)(void* thisPtr, uint8_t playable);
     using AddPlayableComp_t   = void (__thiscall*)(void* settings, uint32_t uid, int tier, int flags);
     using SwiLoadGroupTeams_t = uint32_t (__thiscall*)(void* thisPtr, uint32_t stageId);
     using GetSettings_t       = void* (__cdecl*)();
     using ContainerCtor_t     = void* (__fastcall*)(void* thisPtr);
-    using SubGroupCtor_t      = void* (__thiscall*)(void* thisPtr, uint32_t compUid);
 
     auto Native_CompSetPlayable   = reinterpret_cast<CompSetPlayable_t>(ADDR_COMP_SET_PLAYABLE);
     auto Native_AddPlayableComp   = reinterpret_cast<AddPlayableComp_t>(ADDR_ADD_PLAYABLE_COMP);
@@ -36,7 +31,6 @@ namespace {
 
     GetSettings_t   Original_SwiGetSettings = nullptr;
     ContainerCtor_t Original_SwiFirstLeague = nullptr;
-    SubGroupCtor_t  Original_SwiFirstGroup  = nullptr;
 
     void WriteProtectedBytes(uintptr_t addr, const void* src, size_t len) {
         DWORD oldProt = 0;
@@ -47,17 +41,27 @@ namespace {
         }
     }
 
-    // Virtual slot +0x138 replacement for Swiss 1. Liga Groups (0x575b24..0x575b26)
-    void __fastcall SwiGroup_InitTeamsAndStage(void* thisPtr, void* /*edx*/) {
-        Native_SwiLoadGroupTeams(thisPtr, 0);
+    // Virtual slot +0x138 on PTR_FUN_0139c654 (Swiss 1. Liga Parent Container 0x24734):
+    // Iterates over the child group array at +0x1C4 (groups at +0x1C8, count at +0x1CC)
+    // and loads each group's 16 clubs + stage via 0x00D10490.
+    void __fastcall SwiFirstLeague_InitTeams(void* parentPtr, void* /*edx*/) {
+        if (parentPtr == nullptr) return;
+        uintptr_t base   = reinterpret_cast<uintptr_t>(parentPtr);
+        void**    groups = *reinterpret_cast<void***>(base + 0x1C8);
+        uint8_t   count  = *reinterpret_cast<uint8_t*>(base + 0x1CC);
+
+        if (groups != nullptr && count <= 8) {
+            for (uint8_t i = 0; i < count; ++i) {
+                if (groups[i] != nullptr) {
+                    Native_SwiLoadGroupTeams(groups[i], 0);
+                }
+            }
+        }
     }
 
     void PatchSwissVtable(bool enable) {
-        uintptr_t initFn  = enable ? reinterpret_cast<uintptr_t>(&SwiGroup_InitTeamsAndStage) : ORIG_SWI_GROUP_INIT;
-        uintptr_t stageFn = enable ? ADDR_SWI_SETUP_STAGE : ORIG_SWI_GROUP_STAGE;
-
-        WriteProtectedBytes(VTABLE_SWI_GROUP_INIT,  &initFn,  sizeof(initFn));
-        WriteProtectedBytes(VTABLE_SWI_GROUP_STAGE, &stageFn, sizeof(stageFn));
+        uintptr_t initFn = enable ? reinterpret_cast<uintptr_t>(&SwiFirstLeague_InitTeams) : ORIG_SWI_PARENT_INIT;
+        WriteProtectedBytes(VTABLE_SWI_PARENT_INIT, &initFn, sizeof(initFn));
     }
 
     void PatchSwissMinTeamsBytes(bool enable) {
@@ -82,7 +86,7 @@ namespace {
     void* __cdecl Hooked_SwiGetSettings() {
         void* settings = Original_SwiGetSettings();
         if (settings != nullptr && g_Config.EnableSwissFirstLeague) {
-            Native_AddPlayableComp(settings, 0x24734, 2, 0);
+            Native_AddPlayableComp(settings, 0x24734, 2, 2);
         }
         return settings;
     }
@@ -91,17 +95,6 @@ namespace {
         void* obj = Original_SwiFirstLeague(thisPtr);
         if (obj != nullptr && g_Config.EnableSwissFirstLeague) {
             *reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(obj) + 0x7D) = 1;
-            Native_CompSetPlayable(obj, 1);
-        }
-        return obj;
-    }
-
-    void* __fastcall Hooked_SwiFirstGroup(void* thisPtr, void* /*edx*/, uint32_t compUid) {
-        void* obj = Original_SwiFirstGroup(thisPtr, compUid);
-        if (obj != nullptr && g_Config.EnableSwissFirstLeague) {
-            uintptr_t base = reinterpret_cast<uintptr_t>(obj);
-            *reinterpret_cast<uint8_t*>(base + 0x7D) = 1;
-            *reinterpret_cast<uint8_t*>(base + 0x84) = 1;
             Native_CompSetPlayable(obj, 1);
         }
         return obj;
@@ -115,7 +108,6 @@ namespace LeagueHelper {
             PatchSwissVtable(true);
             MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_SWI_GET_SETTINGS), reinterpret_cast<LPVOID>(&Hooked_SwiGetSettings), reinterpret_cast<LPVOID*>(&Original_SwiGetSettings));
             MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_SWI_FIRST_LEAGUE), reinterpret_cast<LPVOID>(&Hooked_SwiFirstLeague), reinterpret_cast<LPVOID*>(&Original_SwiFirstLeague));
-            MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_SWI_FIRST_GROUP),  reinterpret_cast<LPVOID>(&Hooked_SwiFirstGroup),  reinterpret_cast<LPVOID*>(&Original_SwiFirstGroup));
         }
     }
 
@@ -125,7 +117,6 @@ namespace LeagueHelper {
             PatchSwissMinTeamsBytes(false);
             MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SWI_GET_SETTINGS));
             MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SWI_FIRST_LEAGUE));
-            MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SWI_FIRST_GROUP));
         }
     }
 }
