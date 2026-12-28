@@ -7,6 +7,7 @@ namespace {
     // Shared engine functions (0x00400000 base)
     constexpr uintptr_t ADDR_REGISTER_MIN_TEAMS   = 0x00BFA6A0; // __thiscall void RegisterMinTeams(void* thisPtr, uint32_t uid, uint32_t parent, int16_t minTeams, int16_t maxTeams, char secondary)
     constexpr uintptr_t ADDR_COMP_SET_PLAYABLE    = 0x00C1B440; // __thiscall void SetPlayable(void* thisPtr, uint8_t playable)
+    constexpr uintptr_t ADDR_PUSH_COMP_SLOTS      = 0x00C3A030; // __thiscall void PushCompSlots(void* settings, uint8_t count)
     constexpr uintptr_t ADDR_ADD_PLAYABLE_COMP    = 0x00C3A060; // __thiscall void AddPlayableComp(void* settings, uint32_t uid, int tier, int flags)
     constexpr uintptr_t ADDR_SET_CONTAINER_MODE   = 0x00DCC010; // __thiscall void SetContainerMode(void* container, uint32_t mode)
 
@@ -22,6 +23,7 @@ namespace {
 
     using RegisterMinTeams_t  = void (__thiscall*)(void* thisPtr, uint32_t uid, uint32_t parent, int16_t minTeams, int16_t maxTeams, char secondary);
     using CompSetPlayable_t   = void (__thiscall*)(void* thisPtr, uint8_t playable);
+    using PushCompSlots_t     = void (__thiscall*)(void* settings, uint8_t count);
     using AddPlayableComp_t   = void (__thiscall*)(void* settings, uint32_t uid, int tier, int flags);
     using SetContainerMode_t  = void (__thiscall*)(void* container, uint32_t mode);
     using GetSettings_t       = void* (__cdecl*)();
@@ -30,6 +32,7 @@ namespace {
 
     RegisterMinTeams_t Original_RegisterMinTeams  = nullptr;
     auto Native_CompSetPlayable  = reinterpret_cast<CompSetPlayable_t>(ADDR_COMP_SET_PLAYABLE);
+    auto Native_PushCompSlots    = reinterpret_cast<PushCompSlots_t>(ADDR_PUSH_COMP_SLOTS);
     auto Native_AddPlayableComp  = reinterpret_cast<AddPlayableComp_t>(ADDR_ADD_PLAYABLE_COMP);
     auto Native_SetContainerMode = reinterpret_cast<SetContainerMode_t>(ADDR_SET_CONTAINER_MODE);
 
@@ -55,17 +58,16 @@ namespace {
         }
     }
 
-    // Intercept FUN_00bfa6a0 (__thiscall -> __fastcall with void* edx)
     void __fastcall Hooked_RegisterMinTeams(
         void* thisPtr, void* /*edx*/,
         uint32_t uid, uint32_t parent, int16_t minTeams, int16_t maxTeams, char secondary)
     {
         if (g_Config.EnableSwissFirstLeague && IsTargetSwissGroup(uid)) {
             parent   = 0;
-            maxTeams = 20; // Active multi-group upper cap (matches Regionalliga Nord/Süd)
+            maxTeams = 20;
         } else if (g_Config.EnableGermanOberliga && IsTargetGermanOberliga(uid)) {
             parent   = 0;
-            maxTeams = 22; // Active multi-group upper cap
+            maxTeams = 22;
         }
         Original_RegisterMinTeams(thisPtr, uid, parent, minTeams, maxTeams, secondary);
     }
@@ -77,6 +79,7 @@ namespace {
         void* settings = Original_SwiGetSettings();
         if (settings != nullptr && g_Config.EnableSwissFirstLeague) {
             Native_AddPlayableComp(settings, 0x24734, 2, 2);
+            Native_PushCompSlots(settings, 1); // Expand competition slot count from 3 -> 4
         }
         return settings;
     }
@@ -108,6 +111,7 @@ namespace {
         void* settings = Original_GerGetSettings();
         if (settings != nullptr && g_Config.EnableGermanOberliga) {
             Native_AddPlayableComp(settings, 0x84C2F4, 3, 2);
+            Native_PushCompSlots(settings, 1); // Expand competition slot count from 6 -> 7
         }
         return settings;
     }
