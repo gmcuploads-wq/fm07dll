@@ -11,14 +11,10 @@ constexpr uintptr_t ADDR_ACTUAL_PLAYER_GET_PROP = 0x009D4BB0; // Squad View & ta
 constexpr uintptr_t ADDR_SERIALIZE_PROFILE      = 0x0053C540; // Server-side profile serializer (__cdecl)
 constexpr uintptr_t ADDR_PROFILE_DESERIALIZE    = 0x00546760; // Client-side profile packet reader (__thiscall, RET 4)
 constexpr uintptr_t ADDR_FILTER_HEIGHT_MATCHES  = 0x008AC460; // Height ('phei') filter evaluator (__thiscall, RET 4)
-constexpr uintptr_t ADDR_FILTER_WEIGHT_MATCHES  = 0x008AFB40; // Weight ('pwei') filter evaluator (__thiscall, RET 4)
 
 constexpr uintptr_t ADDR_VARIANT_SET_INT16      = 0x00DF43B0; // __thiscall, 1 stack arg (RET 4)
-constexpr uintptr_t ADDR_VARIANT_GET_INT16      = 0x00DF1D20; // __thiscall() -> int16_t
-constexpr uintptr_t ADDR_VARIANT_GET_INT32      = 0x00DF1E80; // __thiscall() -> int32_t
 constexpr uintptr_t ADDR_VARIANT_ASSIGN         = 0x00DF1C80; // __thiscall, 1 stack arg (RET 4)
 constexpr uintptr_t ADDR_VARIANT_DTOR           = 0x00DF1C70; // __thiscall, 0 stack args (RET)
-constexpr uintptr_t ADDR_VARIANT_CTOR           = 0x00DF42E0; // __thiscall()
 
 constexpr uintptr_t ADDR_STR_HEIGHT_CM          = 0x012BDBBC; // "<%number#1> cm[COMMENT..."
 constexpr uintptr_t ADDR_STR_WEIGHT_KG          = 0x012C3FE4; // "<%number#1> kg[COMMENT..."
@@ -35,34 +31,26 @@ constexpr const char* PATCH_STR_LABEL_HEIGHT = "CA[COMMENT - label for showing a
 constexpr const char* ORIG_STR_LABEL_WEIGHT  = "Weight[COMMENT - label for showing a player's weight]";
 constexpr const char* PATCH_STR_LABEL_WEIGHT = "PA[COMMENT - label for showing a player's weight]";
 
-constexpr uint32_t FOURCC_FMNV = 0x666D6E76; // 'fmnv'
-constexpr uint32_t FOURCC_FMXV = 0x666D7876; // 'fmxv'
-
 using GetProperty_t        = bool(__thiscall*)(int* propObj, uint32_t fourCC, void* outVariant);
 using SerializeProfile_t   = uint8_t(__cdecl*)(uint32_t param_1, int* person, uint32_t param_3, int param_4, uint32_t param_5);
 using DeserializeProfile_t = void(__thiscall*)(void* panel, int msg);
 using FilterRuleMatches_t  = bool(__thiscall*)(void* ruleObj, void* person);
-using FilterRuleGetProp_t  = uint32_t(__thiscall*)(void* ruleObj, uint32_t fourCC, void* outVariant);
 
 using VariantSetInt16_t    = void(__thiscall*)(void* variant, int value);
-using VariantGetInt16_t    = int16_t(__thiscall*)(void* variant);
-using VariantGetInt32_t    = int32_t(__thiscall*)(void* variant);
 using VariantAssign_t      = void(__thiscall*)(void* dstVariant, const void* srcVariant);
 using VariantDtor_t        = void(__thiscall*)(void* variant);
-using VariantCtor_t        = void(__thiscall*)(void* variant);
 
 GetProperty_t        Original_ActualPlayerGetProp = nullptr;
+GetProperty_t        Original_PersonGetProp       = nullptr;
 SerializeProfile_t   Original_SerializeProfile    = nullptr;
 DeserializeProfile_t Original_DeserializeProfile  = nullptr;
 FilterRuleMatches_t  Original_FilterHeightMatches = nullptr;
-FilterRuleMatches_t  Original_FilterWeightMatches = nullptr;
+
+uintptr_t s_PersonGetPropAddr = 0;
 
 const VariantSetInt16_t VariantSetInt16 = reinterpret_cast<VariantSetInt16_t>(ADDR_VARIANT_SET_INT16);
-const VariantGetInt16_t VariantGetInt16 = reinterpret_cast<VariantGetInt16_t>(ADDR_VARIANT_GET_INT16);
-const VariantGetInt32_t VariantGetInt32 = reinterpret_cast<VariantGetInt32_t>(ADDR_VARIANT_GET_INT32);
 const VariantAssign_t   VariantAssign   = reinterpret_cast<VariantAssign_t>(ADDR_VARIANT_ASSIGN);
 const VariantDtor_t     VariantDtor     = reinterpret_cast<VariantDtor_t>(ADDR_VARIANT_DTOR);
-const VariantCtor_t     VariantCtor     = reinterpret_cast<VariantCtor_t>(ADDR_VARIANT_CTOR);
 
 struct LastProfileSnapshot {
     int16_t height = 0;
@@ -240,37 +228,6 @@ uintptr_t GetActualPlayerFromPerson(void* person) {
     return reinterpret_cast<uintptr_t>(getActualPlayer(person));
 }
 
-using DictGetProp_t = void*(__thiscall*)(void* dict, uint32_t fourCC);
-const DictGetProp_t DictGetProp = reinterpret_cast<DictGetProp_t>(0x00DE64D0);
-
-int ReadRuleIntProperty(void* ruleObj, uint32_t fourCC) {
-    if (!IsReadablePtr(ruleObj, 0x20)) return 0;
-    void* var = DictGetProp(ruleObj, fourCC); // ECX = ruleObj (NOT ruleObj + 0x10!)
-    if (!var) return 0;
-    return static_cast<int>(VariantGetInt16(var));
-}
-
-bool EvaluateFilterRuleAgainstPlayer(void* ruleObj, void* person, bool checkPA) {
-    uintptr_t actualPlayer = GetActualPlayerFromPerson(person);
-    int16_t ca = 0, pa = 0;
-    if (!TryReadActualPlayerStats(actualPlayer, &ca, &pa)) {
-        return false;
-    }
-
-    int targetVal = checkPA ? static_cast<int>(pa) : static_cast<int>(ca);
-    int maxVal    = ReadRuleIntProperty(ruleObj, FOURCC_FMXV);
-    int minVal    = ReadRuleIntProperty(ruleObj, FOURCC_FMNV);
-
-    uint8_t op = *reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(ruleObj) + 0x1A);
-    if (op == 0x04) {
-        return targetVal >= minVal;
-    }
-    if (op == 0x08) {
-        return targetVal <= maxVal;
-    }
-    return (targetVal >= minVal) && (targetVal <= maxVal);
-}
-
 // 1. Squad View & Search Tables (0x009D4BB0)
 bool __fastcall Hooked_ActualPlayerGetProp(int* propObj, void* /*edx*/, uint32_t fourCC, void* outVariant) {
     if (propObj && outVariant) {
@@ -285,6 +242,46 @@ bool __fastcall Hooked_ActualPlayerGetProp(int* propObj, void* /*edx*/, uint32_t
     }
 
     return Original_ActualPlayerGetProp(propObj, fourCC, outVariant);
+}
+
+// 1b. PERSON::get_property (hooked dynamically from person + 4 vtable +0x04)
+// Returns live CA for 'Phei' and live PA for 'Pwei' when search filter evaluates a person.
+bool __fastcall Hooked_PersonGetProp(int* personPropObj, void* /*edx*/, uint32_t fourCC, void* outVariant) {
+    if (personPropObj && outVariant && (fourCC == 0x50686569 || fourCC == 0x50776569)) {
+        void* person = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(personPropObj) - 0x04);
+        uintptr_t actualPlayer = GetActualPlayerFromPerson(person);
+        int16_t ca = 0, pa = 0;
+        if (TryReadActualPlayerStats(actualPlayer, &ca, &pa)) {
+            WriteInt16IntoVariant(outVariant, (fourCC == 0x50686569) ? ca : pa);
+            return true;
+        }
+    }
+
+    return Original_PersonGetProp(personPropObj, fourCC, outVariant);
+}
+
+// Lazily resolves PERSON::get_property from the first person evaluated by the search filter
+bool __fastcall Hooked_FilterHeightMatches(void* ruleObj, void* /*edx*/, void* person) {
+    if (!s_PersonGetPropAddr && IsReadablePtr(person, 0x08)) {
+        uintptr_t propIface = *reinterpret_cast<uintptr_t*>(reinterpret_cast<uintptr_t>(person) + 0x04);
+        if (IsReadablePtr(reinterpret_cast<const void*>(propIface), 4)) {
+            uintptr_t vtable = *reinterpret_cast<uintptr_t*>(propIface);
+            if (IsReadablePtr(reinterpret_cast<const void*>(vtable + 0x04), 4)) {
+                uintptr_t fnAddr = *reinterpret_cast<uintptr_t*>(vtable + 0x04);
+                if (fnAddr >= 0x00400000 && fnAddr <= 0x01800000) {
+                    s_PersonGetPropAddr = fnAddr;
+                    MH_CreateHook(
+                        reinterpret_cast<LPVOID>(s_PersonGetPropAddr),
+                        reinterpret_cast<LPVOID>(&Hooked_PersonGetProp),
+                        reinterpret_cast<LPVOID*>(&Original_PersonGetProp)
+                    );
+                    MH_EnableHook(reinterpret_cast<LPVOID>(s_PersonGetPropAddr));
+                }
+            }
+        }
+    }
+
+    return Original_FilterHeightMatches(ruleObj, person);
 }
 
 // 2. Server-Side Profile Serializer (0x0053C540)
@@ -319,15 +316,6 @@ void __fastcall Hooked_DeserializeProfile(void* panel, void* /*edx*/, int msg) {
     }
 }
 
-// 4. Filter Rule Predicates ('phei' = CA, 'pwei' = PA)
-bool __fastcall Hooked_FilterHeightMatches(void* ruleObj, void* /*edx*/, void* person) {
-    return EvaluateFilterRuleAgainstPlayer(ruleObj, person, false);
-}
-
-bool __fastcall Hooked_FilterWeightMatches(void* ruleObj, void* /*edx*/, void* person) {
-    return EvaluateFilterRuleAgainstPlayer(ruleObj, person, true);
-}
-
 } // namespace
 
 void InitUIHelperHooks() {
@@ -358,14 +346,18 @@ void InitUIHelperHooks() {
         reinterpret_cast<LPVOID>(&Hooked_FilterHeightMatches),
         reinterpret_cast<LPVOID*>(&Original_FilterHeightMatches)
     );
-    MH_CreateHook(
-        reinterpret_cast<LPVOID>(ADDR_FILTER_WEIGHT_MATCHES),
-        reinterpret_cast<LPVOID>(&Hooked_FilterWeightMatches),
-        reinterpret_cast<LPVOID*>(&Original_FilterWeightMatches)
-    );
 }
 
 void RemoveUIHelperHooks() {
+    if (s_PersonGetPropAddr) {
+        MH_RemoveHook(reinterpret_cast<LPVOID>(s_PersonGetPropAddr));
+        s_PersonGetPropAddr = 0;
+        Original_PersonGetProp = nullptr;
+    }
+    if (Original_FilterHeightMatches) {
+        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_FILTER_HEIGHT_MATCHES));
+        Original_FilterHeightMatches = nullptr;
+    }
     if (Original_ActualPlayerGetProp) {
         MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_ACTUAL_PLAYER_GET_PROP));
         Original_ActualPlayerGetProp = nullptr;
@@ -377,14 +369,6 @@ void RemoveUIHelperHooks() {
     if (Original_DeserializeProfile) {
         MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_PROFILE_DESERIALIZE));
         Original_DeserializeProfile = nullptr;
-    }
-    if (Original_FilterHeightMatches) {
-        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_FILTER_HEIGHT_MATCHES));
-        Original_FilterHeightMatches = nullptr;
-    }
-    if (Original_FilterWeightMatches) {
-        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_FILTER_WEIGHT_MATCHES));
-        Original_FilterWeightMatches = nullptr;
     }
     RestoreFilterDropdownLoops();
     RestoreHeightAndWeightUnitStrings();
