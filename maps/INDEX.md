@@ -15,7 +15,7 @@
 | [`REGEN_DATABASE_MAP.md`](REGEN_DATABASE_MAP.md) | Newgen player & staff generation, PA/CA rolling, position weights, attributes, savegame deserialization, club/nation structs | `REGENERATION_MANAGER`, `PERSON`, `ACTUAL_PLAYER`, `ACTUAL_NON_PLAYER`, `CLUB`, `NATION` |
 | [`ECONOMY_FINANCE_MAP.md`](ECONOMY_FINANCE_MAP.md) | Save/load compression streams, annual June 25 finance tick, TV/prize scaling, calendar globals | `SI_CompressorContext`, `FINANCE_MANAGER`, `REAL_COMP`, `COMP` |
 | [`UI_MEDIA_BOARD_MAP.md`](UI_MEDIA_BOARD_MAP.md) | Match screen UI automation, journalist media responses, inbox locking, season board expectations | `HumanMatchScreen`, `SI_StringData`, `NEWS_ITEM`, `CLUB_CONFIDENCE`, `TRAINING_MANAGER` |
-| [`UI_PROFILE_MAP.md`](UI_PROFILE_MAP.md) | Player profile CA/PA display, `ACTUAL_PLAYER` property resolution, search filter dropdowns, and 2D match-engine pass evaluation constants | `ACTUAL_PLAYER`, `PLAYER_PROFILE_PANEL`, `MATCH_PLAYER` |
+| [`UI_PROFILE_MAP.md`](UI_PROFILE_MAP.md) | Player profile CA/PA display, `ACTUAL_PLAYER` property resolution, label/unit string patches, and 2D match-engine pass evaluation constants | `ACTUAL_PLAYER`, `PLAYER_PROFILE_PANEL`, `MATCH_PLAYER` |
 | [`CONTRACTS.md`](CONTRACTS.md) | Hard contract expiry enforcement for staff and managers | `CONTRACT_MANAGER` |
 | [`TRAINING_MAP.md`](TRAINING_MAP.md) | Training update tick, training happiness evaluation, concern enums, and UI strings | `TRAINING_MANAGER`, `PERSON`, `PlayerTrainingPanel` |
 | [`MANAGER_REPUTATION.md`](MANAGER_REPUTATION.md) | Live manager reputation progression hook (`0x00984F70`), job market closing/selection (`0x00787A40`), LTCG job suitability scoring (`0x009BD970`), `NON_PLAYER` reputation offsets (`+0x08..+0x0C`), and `PERSON_RECORD` trophy counters (`+0x124..+0x125`) | `NON_PLAYER`, `PERSON_RECORD`, `JOB_MANAGER` |
@@ -57,8 +57,6 @@
 | `0x00869D00` | `FUN_00869d00` | `__cdecl` | `TRAINING_MANAGER::assign_player` | Reference |
 | `0x0086BC80` | `FUN_0086bc80` | `__stdcall` (`RET 0x8`) | `TRAINING_MANAGER::evaluate_training_happiness` | `training_helper.cpp` |
 | `0x0086D2B0` | `FUN_0086d2b0` | `__thiscall` | `TRAINING_MANAGER::update_player` | Reference |
-| `0x008AC540` | `FUN_008ac540` | `__thiscall` (`RET 8`) | `PlayerHeightFilterRule::get_property` (`'itms'` = `0x69746D73` dropdown range `157..198` -> `1..200` CA override) | `ui_helper.cpp` |
-| `0x008AFC10` | `LAB_008afc10` | `__thiscall` (`RET 8`) | `PlayerWeightFilterRule::get_property` (`'itms'` = `0x69746D73` dropdown range `60..100` step `4` -> `1..200` PA override) | `ui_helper.cpp` |
 | `0x008D09B0` | `FUN_008d09b0` | `__fastcall` | `NEWS_ITEM::build_media_packet` (`+0x94` national-team null-ptr guard) | `media_helper.cpp` |
 | `0x0093B900` | `FUN_0093b900` | `__thiscall` | `PlayerTrainingPanel::UpdateWidgets` | Reference |
 | `0x009BF4F0` | `FUN_009bf4f0` | `__thiscall` | `NON_PLAYER` fourCC UI property resolver (`0x4E70xxxx`) | Reference |
