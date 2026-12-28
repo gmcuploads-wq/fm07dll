@@ -956,7 +956,7 @@ static inline void ShiftAttrPoints(uint8_t* src, uint8_t* dst, int maxShift) {
 static void* Original_LoadPlayer = nullptr;
 
 static void __cdecl PostLoadPlayer(void* playerPtr, uint32_t loadResult) {
-    if ((loadResult & 0xFF) == 0 || !g_Config.CleanSavegamePositions) {
+    if ((loadResult & 0xFF) == 0 || !g_Config.NewgenPositionBalance) {
         return;
     }
 
