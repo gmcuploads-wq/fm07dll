@@ -51,14 +51,22 @@ namespace {
 
     void PatchSwissMinTeamsBytes(bool enable) {
         // swi_get_minimum_division_teams (0x00D0FBE0):
-        // +0x01 of PUSH imm8 (0x6A 0xFF -> 0x6A 0x14 = max_teams 20)
-        // Preserve the existing 0x0000031E (Switzerland UID) argument so DB team lookup succeeds.
+        // Match playable divisions (0x21aa1 / 0x21aa2):
+        //   max_teams = 0xFE (-2: exact team count match, instead of 0xFF = -1 inactive pool)
+        //   min_teams = 0x10 (16 teams per group, instead of 0x08)
+        //   parent    = 0x00000000 (instead of 0x0000031E inactive nation pool)
         constexpr uintptr_t kMaxTeamImmAddrs[3] = { 0x00D0FC16, 0x00D0FC2F, 0x00D0FC48 };
+        constexpr uintptr_t kMinTeamImmAddrs[3] = { 0x00D0FC18, 0x00D0FC31, 0x00D0FC4A };
+        constexpr uintptr_t kParentImmAddrs[3]  = { 0x00D0FC1A, 0x00D0FC33, 0x00D0FC4C };
 
-        uint8_t maxByte = enable ? 0x14 : 0xFF;
+        uint8_t  maxByte   = enable ? 0xFE : 0xFF;
+        uint8_t  minByte   = enable ? 0x10 : 0x08;
+        uint32_t parentVal = enable ? 0x00000000 : 0x0000031E;
 
-        for (uintptr_t addr : kMaxTeamImmAddrs) {
-            WriteProtectedBytes(addr, &maxByte, sizeof(maxByte));
+        for (int i = 0; i < 3; ++i) {
+            WriteProtectedBytes(kMaxTeamImmAddrs[i], &maxByte,   sizeof(maxByte));
+            WriteProtectedBytes(kMinTeamImmAddrs[i], &minByte,   sizeof(minByte));
+            WriteProtectedBytes(kParentImmAddrs[i],  &parentVal, sizeof(parentVal));
         }
     }
 
