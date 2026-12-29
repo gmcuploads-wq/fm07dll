@@ -694,9 +694,7 @@ static uint32_t __fastcall Hooked_RollPotentialAbility(void* actualPlayer, void*
 static void* Original_GenerateAttributes = nullptr;
 
 static void __cdecl PreGenerateAttributes(void* actualPlayer, uintptr_t callerRetAddr) {
-    // ONLY run when called from ACTUAL_PLAYER::generate_newgen_profile (0x00B76AD0..0x00B77200)
-    if (!g_Config.NewgenPositionBalance ||
-        callerRetAddr < 0x00B76AD0 || callerRetAddr > 0x00B77200) {
+    if (!g_Config.NewgenPositionBalance) {
         return;
     }
 
@@ -726,6 +724,33 @@ static void __cdecl PreGenerateAttributes(void* actualPlayer, uintptr_t callerRe
     uint8_t* wbl = reinterpret_cast<uint8_t*>(ap + 0x29);
     uint8_t* wbr = reinterpret_cast<uint8_t*>(ap + 0x2A);
 
+    bool isNewgenProfile = (callerRetAddr >= 0x00B76AD0 && callerRetAddr <= 0x00B77200);
+
+    // ------------------------------------------------------------------------
+    // Real Database Players (New Game Init):
+    // If the player already has at least one fixed position (>= 15) in the DB
+    // (e.g. Bastian Schweinsteiger AML/C), lock any unset (0 = Random) defender
+    // slots (DL/DC/DR/WBL/WBR) to 1 (Ineffectual) so FUN_009da330 doesn't roll
+    // random defender positions onto real midfielders/attackers.
+    // ------------------------------------------------------------------------
+    if (!isNewgenProfile) {
+        bool hasFixedRole = false;
+        for (uintptr_t off = 0x1C; off <= 0x2A; ++off) {
+            if (*reinterpret_cast<uint8_t*>(ap + off) >= 15) {
+                hasFixedRole = true;
+                break;
+            }
+        }
+        if (hasFixedRole) {
+            if (*dl == 0)  *dl  = 1;
+            if (*dc == 0)  *dc  = 1;
+            if (*dr == 0)  *dr  = 1;
+            if (*wbl == 0) *wbl = 1;
+            if (*wbr == 0) *wbr = 1;
+        }
+        return;
+    }
+
     ScopedLock lock;
     bool modified = false;
 
@@ -735,14 +760,14 @@ static void __cdecl PreGenerateAttributes(void* actualPlayer, uintptr_t callerRe
     // ------------------------------------------------------------------------
     if (*st >= 15 && (*dr >= 14 || *wbr >= 14 || *dl >= 14 || *wbl >= 14)) {
         uint8_t bestFb = std::max({ *dl, *dr, *wbl, *wbr });
-        if (*st > bestFb || (*st == bestFb && (NextRand() % 100) < 80)) {
-            // Keep as Striker (80% of ties): strip unnatural fullback/wingback ratings
+        if (*st > bestFb || (*st == bestFb && (NextRand() % 100) < 90)) {
+            // Keep as Striker (90% of ties): strip unnatural fullback/wingback ratings
             if (*dl >= 12)  *dl  = static_cast<uint8_t>(1 + (NextRand() % 5));
             if (*dr >= 12)  *dr  = static_cast<uint8_t>(1 + (NextRand() % 5));
             if (*wbl >= 12) *wbl = static_cast<uint8_t>(1 + (NextRand() % 5));
             if (*wbr >= 12) *wbr = static_cast<uint8_t>(1 + (NextRand() % 5));
         } else {
-            // Keep as Fullback/Wingback (20% of ties): strip Striker rating
+            // Keep as Fullback/Wingback (10% of ties): strip Striker rating
             *st = static_cast<uint8_t>(1 + (NextRand() % 5));
         }
         modified = true;
@@ -760,36 +785,32 @@ static void __cdecl PreGenerateAttributes(void* actualPlayer, uintptr_t callerRe
     }
 
     // ------------------------------------------------------------------------
-    // 3. Convert 28% of pure wide midfielders/wingers into fullbacks/wingbacks
-    //    (and strip any ST rating so we don't create DR+ST hybrids)
+    // 3. Convert only 8% of pure wide midfielders (ML/MR, not AML/AMR) into
+    //    fullbacks/wingbacks, and demote their ML/MR rating to secondary (12..14).
     // ------------------------------------------------------------------------
-    if ((*ml >= 15 || *aml >= 15) && *dl < 12 && *wbl < 12 && (NextRand() % 100) < 28) {
+    if (*ml >= 16 && *aml < 14 && *dl < 12 && *wbl < 12 && (NextRand() % 100) < 8) {
         *dl  = 20;
-        *wbl = static_cast<uint8_t>(16 + (NextRand() % 5));
+        *wbl = static_cast<uint8_t>(15 + (NextRand() % 4));
+        *ml  = static_cast<uint8_t>(12 + (NextRand() % 3));
         if (*st >= 12) {
             *st = static_cast<uint8_t>(1 + (NextRand() % 5));
         }
-        if (*aml > 15 && (NextRand() & 1) == 0) {
-            *aml = static_cast<uint8_t>(13 + (NextRand() % 3));
-        }
         modified = true;
-    } else if ((*mr >= 15 || *amr >= 15) && *dr < 12 && *wbr < 12 && (NextRand() % 100) < 28) {
+    } else if (*mr >= 16 && *amr < 14 && *dr < 12 && *wbr < 12 && (NextRand() % 100) < 8) {
         *dr  = 20;
-        *wbr = static_cast<uint8_t>(16 + (NextRand() % 5));
+        *wbr = static_cast<uint8_t>(15 + (NextRand() % 4));
+        *mr  = static_cast<uint8_t>(12 + (NextRand() % 3));
         if (*st >= 12) {
             *st = static_cast<uint8_t>(1 + (NextRand() % 5));
         }
-        if (*amr > 15 && (NextRand() & 1) == 0) {
-            *amr = static_cast<uint8_t>(13 + (NextRand() % 3));
-        }
         modified = true;
-    } else if (*dc == 20 && *dl < 10 && *dr < 10 && (NextRand() % 100) < 15) {
-        // 4. 15% of pure centre-backs gain secondary fullback capability
+    } else if (*dc == 20 && *dl < 10 && *dr < 10 && (NextRand() % 100) < 10) {
+        // 4. 10% of pure centre-backs gain secondary fullback capability
         if ((NextRand() & 1) == 0) {
-            *dl  = static_cast<uint8_t>(16 + (NextRand() % 5));
+            *dl  = static_cast<uint8_t>(15 + (NextRand() % 4));
             *wbl = std::max(*wbl, static_cast<uint8_t>(12));
         } else {
-            *dr  = static_cast<uint8_t>(16 + (NextRand() % 5));
+            *dr  = static_cast<uint8_t>(15 + (NextRand() % 4));
             *wbr = std::max(*wbr, static_cast<uint8_t>(12));
         }
         modified = true;
