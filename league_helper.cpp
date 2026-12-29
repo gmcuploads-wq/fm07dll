@@ -79,16 +79,15 @@ namespace {
     GetSettings_t     Original_GerGetSettings   = nullptr;
     ContainerCtor_t   Original_GerOberligaCtor  = nullptr;
 
+    // Replace Original_GerBuildStageDef & g_PendingGerRelegSpots declarations with:
     CompAlloc_t       Original_CompAlloc        = nullptr;
     StageAddPromo_t   Original_StageAddPromo    = nullptr;
     StageAddReleg_t   Original_StageAddReleg    = nullptr;
     StageAddPlayoff_t Original_StageAddPlayoff  = nullptr;
-    BuildStageDef_t   Original_GerBuildStageDef = nullptr;
 
     thread_local bool g_BuildingSwiGroupStage   = false;
     thread_local bool g_BuildingGerGroupStage   = false;
     thread_local bool g_InGerOberligaCtor       = false;
-    thread_local int  g_PendingGerRelegSpots    = -1;
 
     void WriteProtectedBytes(uintptr_t addr, const void* src, size_t len) {
         DWORD oldProt = 0;
@@ -170,7 +169,7 @@ namespace {
             }
             return;
         }
-    
+
         // Balance Swiss Challenge League (0x21AA2 -> 0x24734): 3 relegated to match 3 promoted 1. Liga winners
         if (g_Config.EnableSwissFirstLeague && targetUid == 0x24734 && spots > 0) {
             Original_StageAddReleg(stageDef, targetUid, 3, flags);
@@ -179,7 +178,7 @@ namespace {
             }
             return;
         }
-    
+
         // Balance German Regionalliga (0x23E0D -> 0x84C2F4): 4 from first division (Nord) + 3 from second division (Sud) = 7 total
         if (g_Config.EnableGermanOberliga && targetUid == 0x84C2F4 && spots > 0) {
             static int s_gerRelegDivToggle = 0;
@@ -187,7 +186,7 @@ namespace {
             Original_StageAddReleg(stageDef, targetUid, balancedSpots, flags);
             return;
         }
-    
+
         Original_StageAddReleg(stageDef, targetUid, spots, flags);
     }
 
@@ -210,12 +209,10 @@ namespace {
         return stageDef;
     }
 
-    // Vtable +0x140 wrapper for German Oberliga child groups (scopes g_BuildingGerGroupStage strictly to BuildStageDef)
+    // Vtable +0x140 wrapper for German Oberliga child groups (calls vanilla 0x00D60400 directly without MinHook detour)
     void* __fastcall Hooked_GerGroupBuildStageDef(void* thisPtr, void* /*edx*/, char stageId, int16_t* numTeams) {
         g_BuildingGerGroupStage = true;
-        void* stageDef = Original_GerBuildStageDef
-            ? Original_GerBuildStageDef(thisPtr, stageId, numTeams)
-            : reinterpret_cast<BuildStageDef_t>(ADDR_GER_BUILD_STAGE_DEF)(thisPtr, stageId, numTeams);
+        void* stageDef = reinterpret_cast<BuildStageDef_t>(ADDR_GER_BUILD_STAGE_DEF)(thisPtr, stageId, numTeams);
         g_BuildingGerGroupStage = false;
 
         if (stageDef != nullptr) {
@@ -416,10 +413,9 @@ namespace LeagueHelper {
         if (g_Config.EnableGermanOberliga) {
             PatchGermanMinTeamsBytes(true);
             PatchGermanVtable(true);
-            MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_COMP_ALLOC),          reinterpret_cast<LPVOID>(&Hooked_CompAlloc),               reinterpret_cast<LPVOID*>(&Original_CompAlloc));
-            MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_GER_GET_SETTINGS),    reinterpret_cast<LPVOID>(&Hooked_GerGetSettings),          reinterpret_cast<LPVOID*>(&Original_GerGetSettings));
-            MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_GER_OBERLIGA_CTOR),   reinterpret_cast<LPVOID>(&Hooked_GerOberligaCtor),         reinterpret_cast<LPVOID*>(&Original_GerOberligaCtor));
-            MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_GER_BUILD_STAGE_DEF), reinterpret_cast<LPVOID>(&Hooked_RegionalligaBuildStageDef), reinterpret_cast<LPVOID*>(&Original_GerBuildStageDef));
+            MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_COMP_ALLOC),        reinterpret_cast<LPVOID>(&Hooked_CompAlloc),        reinterpret_cast<LPVOID*>(&Original_CompAlloc));
+            MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_GER_GET_SETTINGS),  reinterpret_cast<LPVOID>(&Hooked_GerGetSettings),  reinterpret_cast<LPVOID*>(&Original_GerGetSettings));
+            MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_GER_OBERLIGA_CTOR), reinterpret_cast<LPVOID>(&Hooked_GerOberligaCtor), reinterpret_cast<LPVOID*>(&Original_GerOberligaCtor));
         }
     }
 
