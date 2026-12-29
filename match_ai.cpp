@@ -147,21 +147,17 @@ struct MatchCounters {
 };
 
 struct BaseSliders {
-    int8_t   mentality      = 0;
-    int8_t   directness     = 0;
-    int8_t   width          = 0;
-    int8_t   tempo          = 0;
-    int8_t   creative       = 0;
-    int8_t   timeWasting    = 0;
-    int8_t   pressing       = 0;
-    int32_t  formationId    = 0;
-    uint8_t  formationSlot  = 0;
-    uint8_t  primaryForm    = 0;
-    uint16_t slotRoles[11]  = {};
-    uint16_t slotRoles2[11] = {};
-    bool     hasFormation   = false;
-    int      lastTick       = -1;
-    bool     captured       = false;
+    int8_t  mentality      = 0;
+    int8_t  directness     = 0;
+    int8_t  width          = 0;
+    int8_t  tempo          = 0;
+    int8_t  creative       = 0;
+    int8_t  timeWasting    = 0;
+    int8_t  pressing       = 0;
+    uint8_t primaryForm    = 0;
+    bool    hasPrimaryForm = false;
+    int     lastTick       = -1;
+    bool    captured       = false;
 };
 
 static std::unordered_map<int, MatchCounters> s_MatchTable;
