@@ -36,6 +36,7 @@ namespace {
     constexpr uintptr_t ORIG_SWI_PARENT_INIT      = 0x00C97020;
     constexpr uintptr_t VTABLE_SWI_GROUP_STAGEDEF = 0x0139C464; // +0x140 (vanilla: 0x00EB3990 returns 0)
     constexpr uintptr_t ORIG_SWI_GROUP_STAGEDEF   = 0x00EB3990;
+    constexpr uintptr_t VTABLE_SWI_GROUP_1F0      = VTABLE_PTR_SWI_GROUP + 0x1F0; // 0x0139C514 (SUB_COMP +0x1F0 region/parent getter)
 
     // Germany hooks & vtable addresses
     constexpr uintptr_t ADDR_GER_GET_SETTINGS     = 0x00D5DDC0; // __cdecl void* ger_get_settings()
@@ -49,6 +50,7 @@ namespace {
     constexpr uintptr_t ORIG_GER_PARENT_INIT      = 0x00C97020;
     constexpr uintptr_t VTABLE_GER_GROUP_STAGEDEF = 0x013B76FC; // +0x140 (vanilla: 0x00EB3990 returns 0)
     constexpr uintptr_t ORIG_GER_GROUP_STAGEDEF   = 0x00EB3990;
+    constexpr uintptr_t VTABLE_GER_GROUP_1F0      = VTABLE_PTR_GER_GROUP + 0x1F0; // 0x013B77AC (SUB_COMP +0x1F0 region/parent getter)
     constexpr uintptr_t ADDR_SET_CONTAINER_MODE   = 0x00DCC010; // __thiscall void SetContainerMode(void* container, uint32_t mode)
 
     using SetContainerMode_t = void (__thiscall*)(void* container, uint32_t mode);
@@ -79,11 +81,13 @@ namespace {
     GetSettings_t     Original_GerGetSettings   = nullptr;
     ContainerCtor_t   Original_GerOberligaCtor  = nullptr;
 
-    // Replace Original_GerBuildStageDef & g_PendingGerRelegSpots declarations with:
     CompAlloc_t       Original_CompAlloc        = nullptr;
     StageAddPromo_t   Original_StageAddPromo    = nullptr;
     StageAddReleg_t   Original_StageAddReleg    = nullptr;
     StageAddPlayoff_t Original_StageAddPlayoff  = nullptr;
+
+    uintptr_t         Original_SwiGroup1F0      = 0;
+    uintptr_t         Original_GerGroup1F0      = 0;
 
     thread_local bool g_BuildingSwiGroupStage   = false;
     thread_local bool g_BuildingGerGroupStage   = false;
@@ -110,6 +114,9 @@ namespace {
         return Original_CompAlloc(bytes);
     }
 
+    void* __fastcall Safe_SubCompGetRegion1F0(void* /*thisPtr*/) {
+        return nullptr;
+    }
     void __fastcall Safe_PostInit2C4(void* compPtr) {
         if (compPtr == nullptr) return;
         uintptr_t vtable = *reinterpret_cast<uintptr_t*>(compPtr);
@@ -221,7 +228,6 @@ namespace {
         }
         return stageDef;
     }
-
     // Virtual slot +0x138 on PTR_FUN_0139c654 (Swiss 1. Liga Parent Container 0x24734):
     void __fastcall SwiFirstLeague_InitTeams(void* parentPtr, void* /*edx*/, uint32_t /*flag*/) {
         if (parentPtr == nullptr) return;
@@ -280,19 +286,33 @@ namespace {
     }
 
     void PatchSwissVtable(bool enable) {
+        if (enable && Original_SwiGroup1F0 == 0) {
+            Original_SwiGroup1F0 = *reinterpret_cast<uintptr_t*>(VTABLE_SWI_GROUP_1F0);
+        }
         uintptr_t initFn     = enable ? reinterpret_cast<uintptr_t>(&SwiFirstLeague_InitTeams) : ORIG_SWI_PARENT_INIT;
         uintptr_t stageDefFn = enable ? reinterpret_cast<uintptr_t>(&Hooked_SwiGroupBuildStageDef) : ORIG_SWI_GROUP_STAGEDEF;
+        uintptr_t slot1F0Fn  = enable ? reinterpret_cast<uintptr_t>(&Safe_SubCompGetRegion1F0) : Original_SwiGroup1F0;
 
         WriteProtectedBytes(VTABLE_SWI_PARENT_INIT,    &initFn,     sizeof(initFn));
         WriteProtectedBytes(VTABLE_SWI_GROUP_STAGEDEF, &stageDefFn, sizeof(stageDefFn));
+        if (slot1F0Fn != 0) {
+            WriteProtectedBytes(VTABLE_SWI_GROUP_1F0, &slot1F0Fn, sizeof(slot1F0Fn));
+        }
     }
 
     void PatchGermanVtable(bool enable) {
+        if (enable && Original_GerGroup1F0 == 0) {
+            Original_GerGroup1F0 = *reinterpret_cast<uintptr_t*>(VTABLE_GER_GROUP_1F0);
+        }
         uintptr_t initFn     = enable ? reinterpret_cast<uintptr_t>(&GerOberliga_InitTeams) : ORIG_GER_PARENT_INIT;
         uintptr_t stageDefFn = enable ? reinterpret_cast<uintptr_t>(&Hooked_GerGroupBuildStageDef) : ORIG_GER_GROUP_STAGEDEF;
+        uintptr_t slot1F0Fn  = enable ? reinterpret_cast<uintptr_t>(&Safe_SubCompGetRegion1F0) : Original_GerGroup1F0;
 
         WriteProtectedBytes(VTABLE_GER_PARENT_INIT,    &initFn,     sizeof(initFn));
         WriteProtectedBytes(VTABLE_GER_GROUP_STAGEDEF, &stageDefFn, sizeof(stageDefFn));
+        if (slot1F0Fn != 0) {
+            WriteProtectedBytes(VTABLE_GER_GROUP_1F0, &slot1F0Fn, sizeof(slot1F0Fn));
+        }
     }
 
     void PatchSwissMinTeamsBytes(bool enable) {
@@ -403,21 +423,18 @@ namespace LeagueHelper {
         MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_PROMO));
         MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_RELEG));
         MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_PLAYOFF));
-
         if (g_Config.EnableSwissFirstLeague) {
-            PatchSwissVtable(false);
-            PatchSwissMinTeamsBytes(false);
-            MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SWI_GET_SETTINGS));
-            MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SWI_FIRST_LEAGUE));
+        PatchSwissVtable(false);
+        PatchSwissMinTeamsBytes(false);
+        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SWI_GET_SETTINGS));
+        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SWI_FIRST_LEAGUE));
         }
-
         if (g_Config.EnableGermanOberliga) {
-            PatchGermanVtable(false);
-            PatchGermanMinTeamsBytes(false);
-            MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_COMP_ALLOC));
-            MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_GER_GET_SETTINGS));
-            MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_GER_OBERLIGA_CTOR));
-            MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_GER_BUILD_STAGE_DEF));
+        PatchGermanVtable(false);
+        PatchGermanMinTeamsBytes(false);
+        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_COMP_ALLOC));
+        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_GER_GET_SETTINGS));
+        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_GER_OBERLIGA_CTOR));
         }
     }
 }
