@@ -24,6 +24,7 @@ constexpr uintptr_t ADDR_RET_AFTER_MSA_COLLECT   = 0x0046FF67; // return address
 constexpr uintptr_t ADDR_GET_UNCOMP_SIZE         = 0x00DDFF00; // FUN_00ddff00
 constexpr uintptr_t ADDR_WRITE_UINT32            = 0x00DDC2B0; // FUN_00ddc2b0
 constexpr uintptr_t ADDR_READ_UINT32             = 0x00DDBEF0; // FUN_00ddbef0
+constexpr uintptr_t ADDR_SERIALIZE_DB_OBJ_REF    = 0x00B0FD30; // FUN_00b0fd30 (__stdcall, 2 args)
 
 // Zstandard frame magic number (little-endian: 28 B5 2F FD)
 constexpr uint32_t ZSTD_MAGIC                    = 0xFD2FB528;
@@ -58,6 +59,7 @@ using CollectFiles_t     = void(__thiscall*)(void* thisPtr, uint32_t* outOk, voi
 using GetUncompSize_t    = int32_t(__thiscall*)(SI_Stream* srcStream);
 using WriteUint32_t      = uint8_t(__thiscall*)(void* writeSubObj, uint32_t value);
 using ReadUint32_t       = uint8_t(__thiscall*)(SI_Stream* srcStream, uint32_t* outValue);
+using SerializeDbObjRef_t = uint8_t(__stdcall*)(void* dbObj, void* stream);
 
 static WriteCompressed_t Original_WriteCompressed = nullptr;
 static ReadCompressed_t  Original_ReadCompressed  = nullptr;
@@ -66,6 +68,7 @@ static CollectFiles_t    Original_CollectFiles    = nullptr;
 static const GetUncompSize_t Native_GetUncompressedSize = reinterpret_cast<GetUncompSize_t>(ADDR_GET_UNCOMP_SIZE);
 static const WriteUint32_t   Native_WriteUint32         = reinterpret_cast<WriteUint32_t>(ADDR_WRITE_UINT32);
 static const ReadUint32_t    Native_ReadUint32          = reinterpret_cast<ReadUint32_t>(ADDR_READ_UINT32);
+static SerializeDbObjRef_t Original_SerializeDbObjRef = nullptr;
 
 // ============================================================================
 // Stream & Native Call Helpers
@@ -130,32 +133,6 @@ static inline int GetConfiguredCompressionLevel() {
         return ZSTD_DEFAULT_LEVEL;
     }
     return lvl;
-}
-
-constexpr uintptr_t ADDR_SERIALIZE_DB_OBJ_REF = 0x00B0FD30; // FUN_00b0fd30 (__stdcall, 2 args)
-using SerializeDbObjRef_t = uint8_t(__stdcall*)(void* dbObj, void* stream);
-static SerializeDbObjRef_t Original_SerializeDbObjRef = nullptr;
-
-static inline bool IsValidDbObjectPtr(void* obj) {
-    if (obj == nullptr) return false;
-    MEMORY_BASIC_INFORMATION mbi{};
-    if (VirtualQuery(obj, &mbi, sizeof(mbi)) == 0 || mbi.State != MEM_COMMIT) return false;
-    DWORD prot = mbi.Protect & 0xFF;
-    if (prot != PAGE_READONLY && prot != PAGE_READWRITE && prot != PAGE_WRITECOPY &&
-        prot != PAGE_EXECUTE_READ && prot != PAGE_EXECUTE_READWRITE && prot != PAGE_EXECUTE_WRITECOPY) {
-        return false;
-    }
-    uintptr_t vtable = *reinterpret_cast<uintptr_t*>(obj);
-    if (vtable < 0x01000000 || vtable > 0x01600000) return false;
-    uintptr_t getUidFn = *reinterpret_cast<uintptr_t*>(vtable + 0x10);
-    return (getUidFn >= 0x00401000 && getUidFn <= 0x01000000);
-}
-
-static uint8_t __stdcall Hooked_SerializeDbObjectRef(void* dbObj, void* stream) {
-    if (dbObj != nullptr && !IsValidDbObjectPtr(dbObj)) {
-        dbObj = nullptr;
-    }
-    return Original_SerializeDbObjectRef(dbObj, stream);
 }
 
 void InitSaveCrashGuard() {
@@ -394,6 +371,34 @@ static bool __fastcall Hooked_ReadCompressed(
 }
 
 // ============================================================================
+// Hook 4: FUN_00b0fd30 -> Guard Stale/Freed Database Object Pointers on Save
+// ============================================================================
+static inline bool IsValidDbObjectPtr(void* obj) {
+    if (obj == nullptr) return false;
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (VirtualQuery(obj, &mbi, sizeof(mbi)) == 0 || mbi.State != MEM_COMMIT) return false;
+
+    DWORD prot = mbi.Protect & 0xFF;
+    if (prot != PAGE_READONLY && prot != PAGE_READWRITE && prot != PAGE_WRITECOPY &&
+        prot != PAGE_EXECUTE_READ && prot != PAGE_EXECUTE_READWRITE && prot != PAGE_EXECUTE_WRITECOPY) {
+        return false;
+    }
+
+    uintptr_t vtable = *reinterpret_cast<uintptr_t*>(obj);
+    if (vtable < 0x01000000 || vtable > 0x01600000) return false;
+
+    uintptr_t getUidFn = *reinterpret_cast<uintptr_t*>(vtable + 0x10);
+    return (getUidFn >= 0x00401000 && getUidFn <= 0x01000000);
+}
+
+static uint8_t __stdcall Hooked_SerializeDbObjectRef(void* dbObj, void* stream) {
+    if (dbObj != nullptr && !IsValidDbObjectPtr(dbObj)) {
+        dbObj = nullptr;
+    }
+    return Original_SerializeDbObjRef(dbObj, stream);
+}
+
+// ============================================================================
 // Public Init / Cleanup
 // ============================================================================
 void InitSaveHelperHooks() {
@@ -412,11 +417,6 @@ void InitSaveHelperHooks() {
         reinterpret_cast<LPVOID>(&Hooked_ReadCompressed),
         reinterpret_cast<LPVOID*>(&Original_ReadCompressed)
     );
-        MH_CreateHook(
-        reinterpret_cast<LPVOID>(ADDR_SERIALIZE_DB_OBJ_REF),
-        reinterpret_cast<LPVOID>(&Hooked_SerializeDbObjRef),
-        reinterpret_cast<LPVOID*>(&Original_SerializeDbObjRef)
-    );
 }
 
 void RemoveSaveHelperHooks() {
@@ -432,8 +432,19 @@ void RemoveSaveHelperHooks() {
         MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_READ_COMPRESSED));
         Original_ReadCompressed = nullptr;
     }
+}
+
+void InitSaveCrashGuard() {
+    MH_CreateHook(
+        reinterpret_cast<LPVOID>(ADDR_SERIALIZE_DB_OBJ_REF),
+        reinterpret_cast<LPVOID>(&Hooked_SerializeDbObjectRef),
+        reinterpret_cast<LPVOID*>(&Original_SerializeDbObjRef)
+    );
+}
+
+void RemoveSaveCrashGuard() {
     if (Original_SerializeDbObjRef) {
-    MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SERIALIZE_DB_OBJ_REF));
-    Original_SerializeDbObjRef = nullptr;
+        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SERIALIZE_DB_OBJ_REF));
+        Original_SerializeDbObjRef = nullptr;
     }
 }
