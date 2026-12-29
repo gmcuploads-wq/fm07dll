@@ -61,6 +61,7 @@ namespace {
     using GerLoadGroupTeams_t = uint32_t (__fastcall*)(void* thisPtr);
     using GetSettings_t       = void* (__cdecl*)();
     using ContainerCtor_t     = void* (__fastcall*)(void* thisPtr);
+    using BuildStageDef_t     = void* (__thiscall*)(void* thisPtr, char stageId, int16_t* numTeams);
 
     using StageAddPromo_t     = void (__thiscall*)(void* stageDef, uint32_t targetUid, int spots, int flags);
     using StageAddReleg_t     = void (__thiscall*)(void* stageDef, uint32_t targetUid, int spots, int flags);
@@ -82,10 +83,12 @@ namespace {
     StageAddPromo_t   Original_StageAddPromo    = nullptr;
     StageAddReleg_t   Original_StageAddReleg    = nullptr;
     StageAddPlayoff_t Original_StageAddPlayoff  = nullptr;
+    BuildStageDef_t   Original_GerBuildStageDef = nullptr;
 
     thread_local bool g_BuildingSwiGroupStage   = false;
     thread_local bool g_BuildingGerGroupStage   = false;
     thread_local bool g_InGerOberligaCtor       = false;
+    thread_local int  g_PendingGerRelegSpots    = -1;
 
     void WriteProtectedBytes(uintptr_t addr, const void* src, size_t len) {
         DWORD oldProt = 0;
@@ -160,12 +163,31 @@ namespace {
     }
 
     void __fastcall Hooked_StageAddReleg(void* stageDef, void* /*edx*/, uint32_t targetUid, int spots, int flags) {
+        // Suppress circular relegation on unlocked lowest tiers
         if (g_BuildingSwiGroupStage || g_BuildingGerGroupStage) {
             if (stageDef != nullptr) {
                 *reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(stageDef) + 0x14) = 0;
             }
             return;
         }
+
+        // Balance Swiss Challenge League (0x21AA2 -> 0x24734): 3 relegated to match 3 promoted 1. Liga winners
+        if (g_Config.EnableSwissFirstLeague && targetUid == 0x24734 && spots > 0) {
+            int balancedSpots = 3;
+            Original_StageAddReleg(stageDef, targetUid, balancedSpots, flags);
+            if (stageDef != nullptr) {
+                *reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(stageDef) + 0x14) = static_cast<uint8_t>(balancedSpots);
+            }
+            return;
+        }
+
+        // Balance German Regionalliga (0x23E0D -> 0x84C2F4): 4 from Nord (0x1A) + 3 from Sud (0x1B) = 7 relegated to match 7 Oberliga winners
+        if (g_Config.EnableGermanOberliga && targetUid == 0x84C2F4 && spots > 0) {
+            int balancedSpots = (g_PendingGerRelegSpots > 0) ? g_PendingGerRelegSpots : spots;
+            Original_StageAddReleg(stageDef, targetUid, balancedSpots, flags);
+            return;
+        }
+
         Original_StageAddReleg(stageDef, targetUid, spots, flags);
     }
 
@@ -176,6 +198,57 @@ namespace {
         Original_StageAddPlayoff(stageDef, pos, playoffDef);
     }
 
+    // Vtable +0x140 wrapper for Swiss 1. Liga child groups (scopes g_BuildingSwiGroupStage strictly to BuildStageDef)
+    void* __fastcall Hooked_SwiGroupBuildStageDef(void* thisPtr, void* /*edx*/, char stageId, int16_t* numTeams) {
+        g_BuildingSwiGroupStage = true;
+        void* stageDef = reinterpret_cast<BuildStageDef_t>(ADDR_SWI_BUILD_STAGE_DEF)(thisPtr, stageId, numTeams);
+        g_BuildingSwiGroupStage = false;
+
+        if (stageDef != nullptr) {
+            *reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(stageDef) + 0x14) = 0;
+        }
+        return stageDef;
+    }
+
+    // Vtable +0x140 wrapper for German Oberliga child groups (scopes g_BuildingGerGroupStage strictly to BuildStageDef)
+    void* __fastcall Hooked_GerGroupBuildStageDef(void* thisPtr, void* /*edx*/, char stageId, int16_t* numTeams) {
+        g_BuildingGerGroupStage = true;
+        void* stageDef = Original_GerBuildStageDef
+            ? Original_GerBuildStageDef(thisPtr, stageId, numTeams)
+            : reinterpret_cast<BuildStageDef_t>(ADDR_GER_BUILD_STAGE_DEF)(thisPtr, stageId, numTeams);
+        g_BuildingGerGroupStage = false;
+
+        if (stageDef != nullptr) {
+            // 0x00D60400 writes (numTeams - 14) to stageDef + 0x14 after AddRelegRule; zero it for Tier 4
+            *reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(stageDef) + 0x14) = 0;
+        }
+        return stageDef;
+    }
+
+    // MinHook detour on 0x00D60400 to balance Regionalliga Nord (0x1A: 4 down) & Sud (0x1B: 3 down) = 7 total
+    void* __fastcall Hooked_RegionalligaBuildStageDef(void* thisPtr, void* /*edx*/, char stageId, int16_t* numTeams) {
+        if (!g_BuildingGerGroupStage && g_Config.EnableGermanOberliga && thisPtr != nullptr && stageId == 0) {
+            using GetUid_t = uint32_t (__thiscall*)(void*);
+            uintptr_t vtable = *reinterpret_cast<uintptr_t*>(thisPtr);
+            uint32_t uid = (*reinterpret_cast<GetUid_t*>(vtable + 0x10))(thisPtr);
+
+            if (uid == 0x1A) {
+                g_PendingGerRelegSpots = 4; // Regionalliga Nord: 4 down
+            } else if (uid == 0x1B) {
+                g_PendingGerRelegSpots = 3; // Regionalliga Sud: 3 down
+            }
+        }
+
+        void* stageDef = Original_GerBuildStageDef(thisPtr, stageId, numTeams);
+
+        if (g_PendingGerRelegSpots > 0 && stageDef != nullptr) {
+            // Sync table "R" shading rows (stageDef + 0x14) with the balanced relegation count
+            *reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(stageDef) + 0x14) = static_cast<uint8_t>(g_PendingGerRelegSpots);
+        }
+        g_PendingGerRelegSpots = -1;
+        return stageDef;
+    }
+
     // Virtual slot +0x138 on PTR_FUN_0139c654 (Swiss 1. Liga Parent Container 0x24734):
     void __fastcall SwiFirstLeague_InitTeams(void* parentPtr, void* /*edx*/, uint32_t /*flag*/) {
         if (parentPtr == nullptr) return;
@@ -184,7 +257,6 @@ namespace {
         uint8_t   count  = *reinterpret_cast<uint8_t*>(base + 0x1CC);
 
         if (groups != nullptr && count <= 8) {
-            g_BuildingSwiGroupStage = true;
             for (uint8_t i = 0; i < count; ++i) {
                 if (groups[i] != nullptr) {
                     uintptr_t grpBase = reinterpret_cast<uintptr_t>(groups[i]);
@@ -194,11 +266,10 @@ namespace {
                     Native_SwiLoadGroupTeams(groups[i], 0);
                 }
             }
-            g_BuildingSwiGroupStage = false;
         }
     }
 
-       // Virtual slot +0x138 on PTR_FUN_013b7f54 (German Oberliga Parent Container 0x84C2F4):
+    // Virtual slot +0x138 on PTR_FUN_013b7f54 (German Oberliga Parent Container 0x84C2F4):
     void __fastcall GerOberliga_InitTeams(void* parentPtr, void* /*edx*/, uint32_t /*flag*/) {
         if (parentPtr == nullptr) return;
         uintptr_t base   = reinterpret_cast<uintptr_t>(parentPtr);
@@ -206,7 +277,6 @@ namespace {
         uint8_t   count  = *reinterpret_cast<uint8_t*>(base + 0x1CC);
 
         if (groups != nullptr && count <= 16) {
-            g_BuildingGerGroupStage = true;
             for (uint8_t i = 0; i < count; ++i) {
                 if (groups[i] == nullptr) continue;
 
@@ -226,7 +296,6 @@ namespace {
                 Native_CompSetPlayable(groups[i], 1);
                 Native_GerLoadGroupTeams(groups[i]);
             }
-            g_BuildingGerGroupStage = false;
         }
     }
 
@@ -239,7 +308,7 @@ namespace {
 
     void PatchSwissVtable(bool enable) {
         uintptr_t initFn     = enable ? reinterpret_cast<uintptr_t>(&SwiFirstLeague_InitTeams) : ORIG_SWI_PARENT_INIT;
-        uintptr_t stageDefFn = enable ? ADDR_SWI_BUILD_STAGE_DEF : ORIG_SWI_GROUP_STAGEDEF;
+        uintptr_t stageDefFn = enable ? reinterpret_cast<uintptr_t>(&Hooked_SwiGroupBuildStageDef) : ORIG_SWI_GROUP_STAGEDEF;
 
         WriteProtectedBytes(VTABLE_SWI_PARENT_INIT,    &initFn,     sizeof(initFn));
         WriteProtectedBytes(VTABLE_SWI_GROUP_STAGEDEF, &stageDefFn, sizeof(stageDefFn));
@@ -247,7 +316,7 @@ namespace {
 
     void PatchGermanVtable(bool enable) {
         uintptr_t initFn     = enable ? reinterpret_cast<uintptr_t>(&GerOberliga_InitTeams) : ORIG_GER_PARENT_INIT;
-        uintptr_t stageDefFn = enable ? ADDR_GER_BUILD_STAGE_DEF : ORIG_GER_GROUP_STAGEDEF;
+        uintptr_t stageDefFn = enable ? reinterpret_cast<uintptr_t>(&Hooked_GerGroupBuildStageDef) : ORIG_GER_GROUP_STAGEDEF;
 
         WriteProtectedBytes(VTABLE_GER_PARENT_INIT,    &initFn,     sizeof(initFn));
         WriteProtectedBytes(VTABLE_GER_GROUP_STAGEDEF, &stageDefFn, sizeof(stageDefFn));
@@ -347,9 +416,10 @@ namespace LeagueHelper {
         if (g_Config.EnableGermanOberliga) {
             PatchGermanMinTeamsBytes(true);
             PatchGermanVtable(true);
-            MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_COMP_ALLOC),        reinterpret_cast<LPVOID>(&Hooked_CompAlloc),        reinterpret_cast<LPVOID*>(&Original_CompAlloc));
-            MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_GER_GET_SETTINGS),  reinterpret_cast<LPVOID>(&Hooked_GerGetSettings),  reinterpret_cast<LPVOID*>(&Original_GerGetSettings));
-            MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_GER_OBERLIGA_CTOR), reinterpret_cast<LPVOID>(&Hooked_GerOberligaCtor), reinterpret_cast<LPVOID*>(&Original_GerOberligaCtor));
+            MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_COMP_ALLOC),          reinterpret_cast<LPVOID>(&Hooked_CompAlloc),               reinterpret_cast<LPVOID*>(&Original_CompAlloc));
+            MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_GER_GET_SETTINGS),    reinterpret_cast<LPVOID>(&Hooked_GerGetSettings),          reinterpret_cast<LPVOID*>(&Original_GerGetSettings));
+            MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_GER_OBERLIGA_CTOR),   reinterpret_cast<LPVOID>(&Hooked_GerOberligaCtor),         reinterpret_cast<LPVOID*>(&Original_GerOberligaCtor));
+            MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_GER_BUILD_STAGE_DEF), reinterpret_cast<LPVOID>(&Hooked_RegionalligaBuildStageDef), reinterpret_cast<LPVOID*>(&Original_GerBuildStageDef));
         }
     }
 
@@ -375,6 +445,7 @@ namespace LeagueHelper {
             MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_COMP_ALLOC));
             MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_GER_GET_SETTINGS));
             MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_GER_OBERLIGA_CTOR));
+            MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_GER_BUILD_STAGE_DEF));
         }
     }
 }
