@@ -342,24 +342,22 @@ static int16_t Native_GetClubReputation(void* outerClub) {
 static COMP* ResolveCompBase(void* outer) {
     if (!IsReadablePtr(outer, sizeof(COMP))) return nullptr;
 
-    // 1. Check direct COMP* first (used by cups, continental comps, and base COMP pointers)
-    COMP* direct = reinterpret_cast<COMP*>(outer);
-    if (direct->uid > 0 && direct->uid < 20000000 &&
-        direct->reputation >= 1 && direct->reputation <= 10000 &&
-        (direct->parent_comp == nullptr || IsReadablePtr(direct->parent_comp, sizeof(COMP))) &&
-        (direct->nation == nullptr || IsReadablePtr(direct->nation, 0x20))) {
-        return direct;
-    }
-
-    // 2. Check embedded COMP at +0xA0 (used by playable outer division wrappers)
+    // 1. Check embedded COMP at +0xA0 FIRST (used by playable outer division wrappers)
     if (IsReadablePtr(outer, 0xA0 + sizeof(COMP))) {
         COMP* embeddedA0 = reinterpret_cast<COMP*>(reinterpret_cast<uint8_t*>(outer) + 0xA0);
-        if (embeddedA0->uid > 0 && embeddedA0->uid < 20000000 &&
-            embeddedA0->reputation >= 1 && embeddedA0->reputation <= 10000 &&
+        if (embeddedA0->reputation >= 1 && embeddedA0->reputation <= 10000 &&
             (embeddedA0->parent_comp == nullptr || IsReadablePtr(embeddedA0->parent_comp, sizeof(COMP))) &&
             (embeddedA0->nation == nullptr || IsReadablePtr(embeddedA0->nation, 0x20))) {
             return embeddedA0;
         }
+    }
+
+    // 2. Fallback to direct COMP* (used by cups, continental comps, and base COMP pointers)
+    COMP* direct = reinterpret_cast<COMP*>(outer);
+    if (direct->reputation >= 1 && direct->reputation <= 10000 &&
+        (direct->parent_comp == nullptr || IsReadablePtr(direct->parent_comp, sizeof(COMP))) &&
+        (direct->nation == nullptr || IsReadablePtr(direct->nation, 0x20))) {
+        return direct;
     }
 
     return nullptr;
@@ -399,50 +397,34 @@ static bool GetClubArray(void*** outRawClubs, int* outClubCnt) {
     return true;
 }
 
+constexpr uintptr_t ADDR_GET_COMP_MGR = 0x00637060; // COMP_MANAGER::instance()
+
 static bool GetAllCompetitions(std::vector<COMP*>& outComps) {
     outComps.clear();
     if (*reinterpret_cast<uint8_t*>(ADDR_DB_INITIALIZED) == 0) return false;
 
+    using GetCompMgrFn = void*(__cdecl*)();
+    void* compMgr = reinterpret_cast<GetCompMgrFn>(ADDR_GET_COMP_MGR)();
+    if (!IsReadablePtr(compMgr, 8)) return false;
+
+    uintptr_t compArray = *reinterpret_cast<uintptr_t*>(reinterpret_cast<uint8_t*>(compMgr) + 0x04);
+    if (!IsReadablePtr(reinterpret_cast<void*>(compArray), 12)) return false;
+
+    void** rawItems = *reinterpret_cast<void***>(compArray + 0x04);
+    int    itemCnt  = *reinterpret_cast<int*>(compArray + 0x08);
+    if (itemCnt <= 0 || itemCnt > 25000) return false;
+    if (!IsReadablePtr(rawItems, static_cast<size_t>(itemCnt) * sizeof(void*))) return false;
+
     std::unordered_set<COMP*> seen;
-
-    // Scan all database table slots (0x00..0x40) in g_Database
-    for (int dbOffset = 0x00; dbOffset <= 0x40; dbOffset += 4) {
-        if (dbOffset == 0x10) continue; // Skip ClubTable
-
-        uintptr_t table = *reinterpret_cast<uintptr_t*>(ADDR_G_DATABASE + dbOffset);
-        if (!IsReadablePtr(reinterpret_cast<void*>(table), 8)) continue;
-
-        uintptr_t arr = *reinterpret_cast<uintptr_t*>(table + 0x04);
-        if (!IsReadablePtr(reinterpret_cast<void*>(arr), 12)) continue;
-
-        void** rawItems = *reinterpret_cast<void***>(arr + 0x04);
-        int    itemCnt  = *reinterpret_cast<int*>(arr + 0x08);
-        if (itemCnt < 100 || itemCnt > 15000) continue;
-        if (!IsReadablePtr(rawItems, static_cast<size_t>(itemCnt) * sizeof(void*))) continue;
-
-        // Verify valid COMP signature: valid UID (1..20M) + valid reputation (1..10000)
-        int validCompHits = 0;
-        for (int i = 0; i < std::min(itemCnt, 30); ++i) {
-            COMP* c = ResolveCompBase(rawItems[i]);
-            if (c && c->uid > 0 && c->uid < 20000000 &&
-                c->reputation >= 1 && c->reputation <= 10000) {
-                ++validCompHits;
+    for (int i = 0; i < itemCnt; ++i) {
+        COMP* c = ResolveCompBase(rawItems[i]);
+        if (c && c->reputation >= 500 && c->reputation <= 10000) {
+            if (seen.insert(c).second) {
+                outComps.push_back(c);
             }
-        }
-
-        if (validCompHits >= 15) {
-            for (int i = 0; i < itemCnt; ++i) {
-                COMP* c = ResolveCompBase(rawItems[i]);
-                if (c && c->reputation >= 500 && c->reputation <= 10000) {
-                    if (seen.insert(c).second) {
-                        outComps.push_back(c);
-                    }
-                }
-            }
-            if (!outComps.empty()) return true;
         }
     }
-    return false;
+    return !outComps.empty();
 }
 
 // ============================================================================
