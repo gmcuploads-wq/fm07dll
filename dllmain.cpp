@@ -574,12 +574,10 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
                 updatedCount, allComps.size(), cupUpdatedCount);
         fclose(logFile);
     }
-} // <--- Closing brace of RecalculateLeagueReputations goes AFTER if (logFile)
-
     
     std::unordered_set<uint8_t*> updatedNations;
     int updatedCount = 0;
-
+}
     // ========================================================================
     // PASS 1: Active League Divisions & Nation Reputations / Youth Ratings
     // ========================================================================
