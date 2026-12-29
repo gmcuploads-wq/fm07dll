@@ -409,7 +409,7 @@ static AISetFormation_t Original_AISetFormation = nullptr;
 
 static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/, int param) {
     uintptr_t t = reinterpret_cast<uintptr_t>(team);
-    if (!IsValidPtr(t, 0x980)) {
+    if (!IsValidPtr(t, 0xF78)) {
         Original_AISetFormation(team, param);
         return;
     }
@@ -420,13 +420,14 @@ static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/, int para
         return;
     }
 
-    if (g_Config.FreezeAITactics && IsValidPtr(matchPtr, 0x653B0) &&
+    // Only intervene on in-match calls ((param & 1) == 0) for AI-controlled teams
+    if (g_Config.FreezeAITactics && (param & 1) == 0 &&
+        IsValidPtr(matchPtr, 0x653B0) &&
         ((*reinterpret_cast<uint8_t*>(t + 0x970)) & 3) == 0) {
 
-        int matchPhase  = *reinterpret_cast<int*>(matchPtr + 0x653A4);
-        int currentTick = *reinterpret_cast<int*>(matchPtr + 0x5F254);
+        bool hasInjury  = (*reinterpret_cast<int8_t*>(t + 0x984) != 0);
+        bool hasRedCard = (*reinterpret_cast<int8_t*>(t + 0x974) != 0);
 
-        bool hasRedCard = false;
         uintptr_t clubPtr = *reinterpret_cast<uintptr_t*>(t + 0x68);
         if (IsValidPtr(clubPtr, 0x708)) {
             int onPitchCount = *reinterpret_cast<int*>(clubPtr + 0x704);
@@ -435,7 +436,21 @@ static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/, int para
             }
         }
 
-        if (matchPhase == 0 && currentTick > 0 && !hasRedCard) {
+        if (!hasRedCard && !hasInjury) {
+            // 1. Clear alternate attacking/defensive formation slots so AI sticks to primary (+0x969)
+            *reinterpret_cast<uint8_t*>(t + 0x96A) = 0;
+            *reinterpret_cast<uint8_t*>(t + 0x96B) = 0;
+            *reinterpret_cast<uint8_t*>(t + 0x96C) = 0;
+
+            // 2. Temporarily neutralize goal difference (+0x9E8) so urgency score never triggers panic 4-2-4 (0xcfd3)
+            int32_t savedGD = *reinterpret_cast<int32_t*>(t + 0x9E8);
+            *reinterpret_cast<int32_t*>(t + 0x9E8) = 0;
+
+            Original_AISetFormation(team, param);
+
+            *reinterpret_cast<int32_t*>(t + 0x9E8) = savedGD;
+            EnforceFrozenSliders(t, matchPtr);
+
             ScopedLock lock;
             GetMatchCountersLocked(static_cast<int>(matchPtr)).rubberbandCapped++;
             return;
