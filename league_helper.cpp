@@ -452,21 +452,21 @@ namespace LeagueHelper {
         bool anyEnabled = g_Config.EnableSwissFirstLeague || g_Config.EnableGermanOberliga;
         if (!anyEnabled) return;
             PatchSharedCallSites(false);
-            MH_RemoveHook(reinterpret_cast(ADDR_STAGE_ADD_PROMO));
-            MH_RemoveHook(reinterpret_cast(ADDR_STAGE_ADD_RELEG));
-            MH_RemoveHook(reinterpret_cast(ADDR_STAGE_ADD_PLAYOFF));
+            MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_PROMO));
+            MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_RELEG));
+            MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_PLAYOFF));
         if (g_Config.EnableSwissFirstLeague) {
             PatchSwissVtable(false);
             PatchSwissMinTeamsBytes(false);
-            MH_RemoveHook(reinterpret_cast(ADDR_SWI_GET_SETTINGS));
-            MH_RemoveHook(reinterpret_cast(ADDR_SWI_FIRST_LEAGUE));
+            MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SWI_GET_SETTINGS));
+            MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SWI_FIRST_LEAGUE));
         }
         if (g_Config.EnableGermanOberliga) {
             PatchGermanVtable(false);
             PatchGermanMinTeamsBytes(false);
-            MH_RemoveHook(reinterpret_cast(ADDR_COMP_ALLOC));
-            MH_RemoveHook(reinterpret_cast(ADDR_GER_GET_SETTINGS));
-            MH_RemoveHook(reinterpret_cast(ADDR_GER_OBERLIGA_CTOR));
+            MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_COMP_ALLOC));
+            MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_GER_GET_SETTINGS));
+            MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_GER_OBERLIGA_CTOR));
         }
     }
 }
