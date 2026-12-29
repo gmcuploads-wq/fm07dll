@@ -170,24 +170,24 @@ namespace {
             }
             return;
         }
-
+    
         // Balance Swiss Challenge League (0x21AA2 -> 0x24734): 3 relegated to match 3 promoted 1. Liga winners
         if (g_Config.EnableSwissFirstLeague && targetUid == 0x24734 && spots > 0) {
-            int balancedSpots = 3;
-            Original_StageAddReleg(stageDef, targetUid, balancedSpots, flags);
+            Original_StageAddReleg(stageDef, targetUid, 3, flags);
             if (stageDef != nullptr) {
-                *reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(stageDef) + 0x14) = static_cast<uint8_t>(balancedSpots);
+                *reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(stageDef) + 0x14) = 3;
             }
             return;
         }
-
-        // Balance German Regionalliga (0x23E0D -> 0x84C2F4): 4 from Nord (0x1A) + 3 from Sud (0x1B) = 7 relegated to match 7 Oberliga winners
+    
+        // Balance German Regionalliga (0x23E0D -> 0x84C2F4): 4 from first division (Nord) + 3 from second division (Sud) = 7 total
         if (g_Config.EnableGermanOberliga && targetUid == 0x84C2F4 && spots > 0) {
-            int balancedSpots = (g_PendingGerRelegSpots > 0) ? g_PendingGerRelegSpots : spots;
+            static int s_gerRelegDivToggle = 0;
+            int balancedSpots = ((s_gerRelegDivToggle++ & 1) == 0) ? 4 : 3;
             Original_StageAddReleg(stageDef, targetUid, balancedSpots, flags);
             return;
         }
-
+    
         Original_StageAddReleg(stageDef, targetUid, spots, flags);
     }
 
