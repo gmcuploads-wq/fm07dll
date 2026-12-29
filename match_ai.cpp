@@ -22,8 +22,11 @@ constexpr uintptr_t ADDR_EVAL_PASS_OPTIONS      = 0x00AB60D0; // __thiscall on M
 constexpr uintptr_t ADDR_CHECK_OFFSIDE          = 0x00A62450; // __thiscall on BALL*, 8 stack args (RET 0x20)
 constexpr uintptr_t ADDR_CONSTRUCT_NON_PLAYER   = 0x00823990; // __fastcall, 0 stack args
 constexpr uintptr_t ADDR_ROLL_POTENTIAL_ABILITY = 0x00B73DE0; // __thiscall, 2 stack args (RET 8)
-constexpr uintptr_t ADDR_GENERATE_ATTRIBUTES    = 0x009DA330; // custom __thiscall with AND ESP,-8 (RET 0)
+constexpr uintptr_t ADDR_GEN_NEWGEN_PROFILE = 0x00B76AD0; // __thiscall void(void* actualPlayer, int p2, uint32_t p3, void* p4) -> RET 0x0C
 constexpr uintptr_t ADDR_GET_YOUTH_SETUP_RATING = 0x00B582C0; // __fastcall, 0 stack args (1..100)
+
+using GenNewgenProfile_t = void(__fastcall*)(void* actualPlayer, void* edx, int p2, uint32_t p3, void* p4);
+static GenNewgenProfile_t Original_GenNewgenProfile = nullptr;
 
 // ----------------------------------------------------------------------------
 // Pointer Validation & Thread Synchronization
@@ -691,34 +694,19 @@ static uint32_t __fastcall Hooked_RollPotentialAbility(void* actualPlayer, void*
 //      ECX     = ACTUAL_PLAYER* (0x6C bytes; +0x1C..+0x2A are 15 positions)
 //      [ESP+4] = PERSON* (ret 4)
 // ----------------------------------------------------------------------------
-static void* Original_GenerateAttributes = nullptr;
 
-struct PrePositions {
-    void*   actualPlayer;
-    void*   callerRetAddr;
-    uint8_t dl, dc, dr, wbl, wbr;
-    bool    wasRealFixedPlayer;
-};
-
-static thread_local PrePositions s_TlsPrePositions;
-
-static void __cdecl OnBeforeGenerateAttributes(void* actualPlayer, void* callerRetAddr) {
-    PrePositions* outState = &s_TlsPrePositions;
-    outState->actualPlayer       = actualPlayer;
-    outState->callerRetAddr      = callerRetAddr;
-    outState->wasRealFixedPlayer = false;
-
-    if (!g_Config.NewgenPositionBalance) {
-        return;
-    }
-
+static void __fastcall Hooked_GenerateNewgenProfile(void* actualPlayer, void* /*edx*/, int p2, uint32_t p3, void* p4) {
     uintptr_t ap = reinterpret_cast<uintptr_t>(actualPlayer);
-    if (!IsValidPtr(ap, 0x6C)) {
-        return;
+    int16_t initialCA = 0;
+    if (g_Config.NewgenPositionBalance && IsValidPtr(ap, 0x6C)) {
+        initialCA = *reinterpret_cast<int16_t*>(ap + 0x14);
     }
 
-    uintptr_t vtable = *reinterpret_cast<uintptr_t*>(ap);
-    if (vtable < 0x00400000 || vtable > 0x01800000) {
+    Original_GenNewgenProfile(actualPlayer, nullptr, p2, p3, p4);
+
+    // Real database players (like Bastian Schweinsteiger) already have initialCA > 0.
+    // Only rebalance positions for true newgens / youth intake players (initialCA <= 0).
+    if (!g_Config.NewgenPositionBalance || initialCA > 0 || !IsValidPtr(ap, 0x6C)) {
         return;
     }
 
@@ -738,31 +726,10 @@ static void __cdecl OnBeforeGenerateAttributes(void* actualPlayer, void* callerR
     uint8_t* wbl = reinterpret_cast<uint8_t*>(ap + 0x29);
     uint8_t* wbr = reinterpret_cast<uint8_t*>(ap + 0x2A);
 
-    uintptr_t retAddr = reinterpret_cast<uintptr_t>(callerRetAddr);
-    bool isNewgenProfile = (retAddr >= 0x00B76AD0 && retAddr <= 0x00B77200);
-
-    if (!isNewgenProfile) {
-        bool hasFixedRole = false;
-        for (uintptr_t off = 0x1C; off <= 0x2A; ++off) {
-            if (*reinterpret_cast<uint8_t*>(ap + off) >= 15) {
-                hasFixedRole = true;
-                break;
-            }
-        }
-        if (hasFixedRole) {
-            outState->dl  = *dl;
-            outState->dc  = *dc;
-            outState->dr  = *dr;
-            outState->wbl = *wbl;
-            outState->wbr = *wbr;
-            outState->wasRealFixedPlayer = true;
-        }
-        return;
-    }
-
     ScopedLock lock;
     bool modified = false;
 
+    // 1. Fix vanilla FUN_00bea790 bug: Striker templates with ST >= 15 + DR/DL >= 14
     if (*st >= 15 && (*dr >= 14 || *wbr >= 14 || *dl >= 14 || *wbl >= 14)) {
         uint8_t bestFb = std::max({ *dl, *dr, *wbl, *wbr });
         if (*st > bestFb || (*st == bestFb && (NextRand() % 100) < 90)) {
@@ -776,6 +743,7 @@ static void __cdecl OnBeforeGenerateAttributes(void* actualPlayer, void* callerR
         modified = true;
     }
 
+    // 2. Natural fullbacks (18+) gain wingback familiarity on their primary side
     if (*dl >= 18 && *dl >= *dr && *wbl < 14) {
         *wbl = static_cast<uint8_t>(14 + (NextRand() % 5));
         modified = true;
@@ -784,6 +752,7 @@ static void __cdecl OnBeforeGenerateAttributes(void* actualPlayer, void* callerR
         modified = true;
     }
 
+    // 3. Convert only 8% of pure ML/MR wide midfielders (not AML/AMR) into fullbacks
     if (*ml >= 16 && *aml < 14 && *dl < 12 && *wbl < 12 && (NextRand() % 100) < 8) {
         *dl  = 20;
         *wbl = static_cast<uint8_t>(15 + (NextRand() % 4));
@@ -809,52 +778,6 @@ static void __cdecl OnBeforeGenerateAttributes(void* actualPlayer, void* callerR
 
     if (modified) {
         s_NewgenPosBalanced++;
-    }
-}
-
-static void* __cdecl OnAfterGenerateAttributes() {
-    const PrePositions* preState = &s_TlsPrePositions;
-    if (preState->wasRealFixedPlayer) {
-        uintptr_t ap = reinterpret_cast<uintptr_t>(preState->actualPlayer);
-        if (IsValidPtr(ap, 0x6C)) {
-            if (preState->dl <= 1)  *reinterpret_cast<uint8_t*>(ap + 0x1E) = 1;
-            if (preState->dc <= 1)  *reinterpret_cast<uint8_t*>(ap + 0x1F) = 1;
-            if (preState->dr <= 1)  *reinterpret_cast<uint8_t*>(ap + 0x20) = 1;
-            if (preState->wbl <= 1) *reinterpret_cast<uint8_t*>(ap + 0x29) = 1;
-            if (preState->wbr <= 1) *reinterpret_cast<uint8_t*>(ap + 0x2A) = 1;
-        }
-    }
-    return preState->callerRetAddr;
-}
-
-static void* __cdecl GetSavedCallerRetAddr() {
-    return s_TlsPrePositions.callerRetAddr;
-}
-
-static void __declspec(naked) Hooked_GenerateAttributes() {
-    __asm {
-        pushfd
-        pushad
-        push dword ptr [esp + 0x24]  // callerRetAddr
-        push ecx                     // actualPlayer (ECX)
-        call OnBeforeGenerateAttributes
-        add  esp, 8
-        popad
-        popfd
-
-        add  esp, 4                  // remove callerRetAddr so Original sees exact caller stack
-        call Original_GenerateAttributes
-
-        pushfd
-        pushad
-        call OnAfterGenerateAttributes
-        popad
-        popfd
-
-        push eax                     // save return value EAX
-        call GetSavedCallerRetAddr   // EAX = callerRetAddr
-        xchg eax, [esp]              // restore EAX, put callerRetAddr on top of stack
-        ret                          // jump to callerRetAddr with all registers intact
     }
 }
 
@@ -1124,9 +1047,9 @@ void InstallHooks() {
         reinterpret_cast<LPVOID*>(&Original_RollPotentialAbility)
     );
     MH_CreateHook(
-        reinterpret_cast<LPVOID>(ADDR_GENERATE_ATTRIBUTES),
-        reinterpret_cast<LPVOID>(&Hooked_GenerateAttributes),
-        reinterpret_cast<LPVOID*>(&Original_GenerateAttributes)
+        reinterpret_cast<LPVOID>(ADDR_GEN_NEWGEN_PROFILE),
+        reinterpret_cast<LPVOID>(&Hooked_GenerateNewgenProfile),
+        reinterpret_cast<LPVOID*>(&Original_GenNewgenProfile)
     );
     MH_CreateHook(
         reinterpret_cast<LPVOID>(ADDR_LOAD_PLAYER),
@@ -1164,9 +1087,9 @@ void RemoveHooks() {
         MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_ROLL_POTENTIAL_ABILITY));
         Original_RollPotentialAbility = nullptr;
     }
-    if (Original_GenerateAttributes) {
-        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_GENERATE_ATTRIBUTES));
-        Original_GenerateAttributes = nullptr;
+    if (Original_GenNewgenProfile) {
+        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_GEN_NEWGEN_PROFILE));
+        Original_GenNewgenProfile = nullptr;
     }
     if (Original_LoadPlayer) {
         MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_LOAD_PLAYER));
