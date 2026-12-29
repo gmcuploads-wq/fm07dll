@@ -689,22 +689,21 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
             }
         }
     }
-
+}
     // ========================================================================
     // PASS 2: Scale All Other Competitions (Domestic Cups, Continental, Parent)
     // ========================================================================
-    std::sort(eliteClubReps.begin(), eliteClubReps.end(), [](const auto& a, const auto& b) {
-        return a.second > b.second;
-    });
-    double top50Before = 0.0, top50After = 0.0;
-    int sampleElite = std::min(static_cast<int>(eliteClubReps.size()), 50);
-    for (int i = 0; i < sampleElite; ++i) {
-        top50Before += eliteClubReps[i].first;
-        top50After  += eliteClubReps[i].second;
+    double leagueDeltaSum = 0.0;
+    int    leagueDeltaCnt = 0;
+    for (const auto& kv : leagueClubs) {
+        COMP* c = kv.first;
+        auto baseIt = g_BaselineCompRep.find(c);
+        if (baseIt != g_BaselineCompRep.end() && baseIt->second > 0) {
+            leagueDeltaSum += (static_cast<double>(c->reputation) - static_cast<double>(baseIt->second));
+            ++leagueDeltaCnt;
+        }
     }
-    double globalEliteRatio = (sampleElite > 0 && top50Before > 0.0)
-        ? ClampVal(top50After / top50Before, 0.95, 1.05)
-        : 1.0;
+    double avgActiveCompShift = (leagueDeltaCnt > 0) ? (leagueDeltaSum / static_cast<double>(leagueDeltaCnt)) : 0.0;
 
     std::vector<COMP*> allComps;
     int cupUpdatedCount = 0;
@@ -740,17 +739,22 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
             else if (comp->nation != nullptr && IsReadablePtr(comp->nation, 0x20)) {
                 int16_t natRep = *reinterpret_cast<int16_t*>(reinterpret_cast<uint8_t*>(comp->nation) + 0x0E);
                 if (natRep >= 500 && natRep <= 10000) {
-                    double cupCeiling = (oldRep >= 7000) ? 0.95 : 0.80;
+                    double cupCeiling = (oldRep >= 7000) ? 0.95 : 0.82;
                     targetRep = ClampVal(static_cast<double>(natRep) * cupCeiling, 500.0, 10000.0);
                 }
             }
             // 3. Continental / International Tournament
             else {
-                targetRep = ClampVal(static_cast<double>(oldRep) * globalEliteRatio, 500.0, 10000.0);
+                targetRep = ClampVal(static_cast<double>(oldRep) + avgActiveCompShift, 500.0, 10000.0);
             }
 
-            double updatedRep = static_cast<double>(oldRep) + (targetRep - static_cast<double>(oldRep)) * 0.08;
+            double diff = targetRep - static_cast<double>(oldRep);
+            double updatedRep = static_cast<double>(oldRep) + diff * 0.15;
             int finalRep = ClampVal(static_cast<int>(updatedRep + 0.5), 500, 10000);
+
+            if (finalRep == oldRep && std::fabs(diff) >= 4.0) {
+                finalRep = ClampVal(oldRep + (diff > 0.0 ? 1 : -1), 500, 10000);
+            }
 
             if (finalRep != oldRep) {
                 comp->reputation = static_cast<int16_t>(finalRep);
@@ -766,13 +770,6 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
             }
         }
     }
-
-    if (logFile) {
-        fprintf(logFile, "Total leagues updated: %d | Cups/Other comps found: %zu, updated: %d\n\n",
-                updatedCount, allComps.size(), cupUpdatedCount);
-        fclose(logFile);
-    }
-}
 
 
 // ============================================================================
