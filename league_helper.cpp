@@ -4,8 +4,6 @@
 #include <windows.h>
 #include <cstdint>
 #include <cstring>
-#include <intrin.h>
-#include <cstdio>
 
 namespace {
     // Shared engine functions (0x00400000 base)
@@ -152,13 +150,6 @@ namespace {
     }
 
     void __fastcall Hooked_StageAddPromo(void* stageDef, void* /*edx*/, uint32_t targetUid, int spots, int flags) {
-        FILE* f = nullptr;
-        if (fopen_s(&f, "league_debug.log", "a") == 0 && f) {
-            std::fprintf(f, "[LeagueHelper] StageAddPromo stage=0x%p target=0x%X spots=%d flags=%d ret=0x%p\n",
-                stageDef, targetUid, spots, flags, _ReturnAddress());
-            std::fclose(f);
-        }
-
         if (g_BuildingSwiGroupStage && targetUid == 0x21AA1) {
             Original_StageAddPromo(stageDef, 0x21AA2, 1, flags);
             return;
@@ -169,7 +160,6 @@ namespace {
         }
         Original_StageAddPromo(stageDef, targetUid, spots, flags);
     }
-
 
     void __fastcall Hooked_StageAddReleg(void* stageDef, void* /*edx*/, uint32_t targetUid, int spots, int flags) {
         // Suppress circular relegation on unlocked lowest tiers
