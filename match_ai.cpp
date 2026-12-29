@@ -62,7 +62,6 @@ static inline bool IsValidPtr(uintptr_t ptr, size_t size = 16) {
     return true;
 }
 
-
 static CRITICAL_SECTION s_Lock;
 static bool s_LockInit = false;
 
@@ -102,12 +101,13 @@ static inline bool IsHumanInvolvedMatch(uintptr_t matchPtr, uintptr_t knownTeamP
     uintptr_t homeTeam = *reinterpret_cast<uintptr_t*>(matchPtr + 0x5F22C);
     uintptr_t awayTeam = *reinterpret_cast<uintptr_t*>(matchPtr + 0x5F230);
 
+    bool homeValid = IsValidPtr(homeTeam, 0x974);
+    bool awayValid = IsValidPtr(awayTeam, 0x974);
+
     bool humanFound = false;
-    if (IsValidPtr(homeTeam, 0x974) &&
-        ((*reinterpret_cast<uint8_t*>(homeTeam + 0x970)) & 3) != 0) {
+    if (homeValid && ((*reinterpret_cast<uint8_t*>(homeTeam + 0x970)) & 3) != 0) {
         humanFound = true;
-    } else if (IsValidPtr(awayTeam, 0x974) &&
-               ((*reinterpret_cast<uint8_t*>(awayTeam + 0x970)) & 3) != 0) {
+    } else if (awayValid && ((*reinterpret_cast<uint8_t*>(awayTeam + 0x970)) & 3) != 0) {
         humanFound = true;
     } else if (knownTeamPtr != 0 &&
                (knownTeamPtr == homeTeam || knownTeamPtr == awayTeam) &&
@@ -116,8 +116,11 @@ static inline bool IsHumanInvolvedMatch(uintptr_t matchPtr, uintptr_t knownTeamP
         humanFound = true;
     }
 
-    s_CachedMatchPtr     = matchPtr;
-    s_CachedIsHumanMatch = humanFound;
+    // Only cache once both homeTeam and awayTeam are initialized on matchPtr
+    if (homeValid && awayValid) {
+        s_CachedMatchPtr     = matchPtr;
+        s_CachedIsHumanMatch = humanFound;
+    }
     return humanFound;
 }
 
