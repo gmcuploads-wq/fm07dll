@@ -25,8 +25,10 @@ constexpr uintptr_t ADDR_GET_UNCOMP_SIZE         = 0x00DDFF00; // FUN_00ddff00
 constexpr uintptr_t ADDR_WRITE_UINT32            = 0x00DDC2B0; // FUN_00ddc2b0
 constexpr uintptr_t ADDR_READ_UINT32             = 0x00DDBEF0; // FUN_00ddbef0
 constexpr uintptr_t ADDR_SERIALIZE_DB_OBJ_REF    = 0x00B0FD30; // FUN_00b0fd30 (__stdcall, 2 args)
-constexpr uintptr_t ADDR_SERIALIZE_COMP_REF = 0x00B23E60; // __thiscall uint32_t SerializeCompRef(void* thisPtr, void* compPtr, void* stream, uint8_t flags)
-constexpr uintptr_t ADDR_SAVE_NEWS_ITEM = 0x005FF7C0; // FUN_005ff7c0 (__thiscall, 1 arg -> RET 4)
+constexpr uintptr_t ADDR_SERIALIZE_COMP_REF      = 0x00B23E60; // __thiscall uint32_t SerializeCompRef(void* thisPtr, void* compPtr, void* stream, uint8_t flags)
+constexpr uintptr_t ADDR_SAVE_NEWS_ITEM          = 0x005FF7C0; // FUN_005ff7c0 (__thiscall, 1 arg -> RET 4)
+constexpr uintptr_t ADDR_SEND_NEWS_TO_HUMANS     = 0x00800990; // FUN_00800990 (__thiscall, 3 args -> RET 0x0C)
+constexpr uintptr_t VTABLE_MANAGER_APPT_NEWS     = 0x0104D614; // PTR_FUN_0104d614 (FUN_00609070 news class)
 
 // Zstandard frame magic number (little-endian: 28 B5 2F FD)
 constexpr uint32_t ZSTD_MAGIC                    = 0xFD2FB528;
@@ -54,27 +56,29 @@ struct SI_Stream {
 };
 #pragma pack(pop)
 
-using WriteCompressed_t  = uint32_t(__thiscall*)(SI_CompressorContext*, SI_Stream*, SI_Stream*);
-using ReadCompressed_t   = bool(__thiscall*)(SI_CompressorContext*, SI_Stream*, SI_Stream*);
+using WriteCompressed_t   = uint32_t(__thiscall*)(SI_CompressorContext*, SI_Stream*, SI_Stream*);
+using ReadCompressed_t    = bool(__thiscall*)(SI_CompressorContext*, SI_Stream*, SI_Stream*);
 // Verified from disassembly at 0x00DE4FF2: RET 0x18 (6 stack arguments)
-using CollectFiles_t     = void(__thiscall*)(void* thisPtr, uint32_t* outOk, void* ext, int* list, int p4, int p5, uint8_t p6);
-using GetUncompSize_t    = int32_t(__thiscall*)(SI_Stream* srcStream);
-using WriteUint32_t      = uint8_t(__thiscall*)(void* writeSubObj, uint32_t value);
-using ReadUint32_t       = uint8_t(__thiscall*)(SI_Stream* srcStream, uint32_t* outValue);
+using CollectFiles_t      = void(__thiscall*)(void* thisPtr, uint32_t* outOk, void* ext, int* list, int p4, int p5, uint8_t p6);
+using GetUncompSize_t     = int32_t(__thiscall*)(SI_Stream* srcStream);
+using WriteUint32_t       = uint8_t(__thiscall*)(void* writeSubObj, uint32_t value);
+using ReadUint32_t        = uint8_t(__thiscall*)(SI_Stream* srcStream, uint32_t* outValue);
 using SerializeDbObjRef_t = uint8_t(__stdcall*)(void* dbObj, void* stream);
-using SaveNewsItem_t = uint8_t(__fastcall*)(uint8_t* newsItem, void* edx, void* stream);
-using SerializeCompRef_t = uint32_t (__thiscall*)(void* thisPtr, void* compPtr, void* stream, uint8_t flags);
+using SaveNewsItem_t      = uint8_t(__fastcall*)(uint8_t* newsItem, void* edx, void* stream);
+using SerializeCompRef_t  = uint32_t(__thiscall*)(void* thisPtr, void* compPtr, void* stream, uint8_t flags);
+using SendNewsToHumans_t  = uint8_t(__fastcall*)(void* thisPtr, void* edx, void* newsItem, void* club, char priority);
 
-static WriteCompressed_t Original_WriteCompressed = nullptr;
-static ReadCompressed_t  Original_ReadCompressed  = nullptr;
-static CollectFiles_t    Original_CollectFiles    = nullptr;
+static WriteCompressed_t  Original_WriteCompressed  = nullptr;
+static ReadCompressed_t   Original_ReadCompressed   = nullptr;
+static CollectFiles_t     Original_CollectFiles     = nullptr;
 
 static const GetUncompSize_t Native_GetUncompressedSize = reinterpret_cast<GetUncompSize_t>(ADDR_GET_UNCOMP_SIZE);
 static const WriteUint32_t   Native_WriteUint32         = reinterpret_cast<WriteUint32_t>(ADDR_WRITE_UINT32);
 static const ReadUint32_t    Native_ReadUint32          = reinterpret_cast<ReadUint32_t>(ADDR_READ_UINT32);
 static SerializeDbObjRef_t Original_SerializeDbObjRef = nullptr;
-static SaveNewsItem_t Original_SaveNewsItem = nullptr;
-SerializeCompRef_t Original_SerializeCompRef = nullptr;
+static SaveNewsItem_t      Original_SaveNewsItem      = nullptr;
+static SendNewsToHumans_t  Original_SendNewsToHumans  = nullptr;
+SerializeCompRef_t         Original_SerializeCompRef  = nullptr;
 
 // ============================================================================
 // Stream & Native Call Helpers
@@ -222,6 +226,8 @@ static uint32_t __fastcall Hooked_WriteCompressed(
             size_t ret = ZSTD_compressStream2(cctx, &output, &input, mode);
             if (ZSTD_isError(ret)) {
                 success = false;
+            if (ZSTD_isError(ret)) {
+                success = false;
                 break;
             }
 
@@ -362,10 +368,13 @@ static bool __fastcall Hooked_ReadCompressed(
 }
 
 // ============================================================================
-// Hook 4: FUN_00b0fd30 -> Guard Stale/Freed Database Object Pointers on Save
+// Hook 4: Guard Stale/Freed Database Object Pointers & Uninitialized News
 // ============================================================================
 static inline bool IsValidDbObjectPtr(void* obj) {
     if (obj == nullptr) return false;
+    uintptr_t addr = reinterpret_cast<uintptr_t>(obj);
+    if (addr < 0x00100000 || addr > 0x7FFEFFFF || (addr & 0x3) != 0) return false;
+
     MEMORY_BASIC_INFORMATION mbi{};
     if (VirtualQuery(obj, &mbi, sizeof(mbi)) == 0 || mbi.State != MEM_COMMIT) return false;
 
@@ -376,10 +385,7 @@ static inline bool IsValidDbObjectPtr(void* obj) {
     }
 
     uintptr_t vtable = *reinterpret_cast<uintptr_t*>(obj);
-    if (vtable < 0x01000000 || vtable > 0x01600000) return false;
-
-    uintptr_t getUidFn = *reinterpret_cast<uintptr_t*>(vtable + 0x10);
-    return (getUidFn >= 0x00401000 && getUidFn <= 0x01000000);
+    return (vtable >= 0x01000000 && vtable <= 0x01600000 && (vtable & 0x3) == 0);
 }
 
 static uint8_t __stdcall Hooked_SerializeDbObjectRef(void* dbObj, void* stream) {
@@ -403,18 +409,39 @@ static uint32_t __fastcall Hooked_SerializeCompRef(
 }
 
 static uint8_t __fastcall Hooked_SaveNewsItem(uint8_t* newsItem, void* edx, void* stream) {
-    if (newsItem != nullptr) {
-        // Sanitize object pointer fields before FUN_005ff7c0 serializes them;
-        // uninitialized stack news items from FUN_0074e320 can leave garbage here.
-        constexpr size_t kPtrOffsets[] = { 0x13C, 0x148, 0x14C, 0x154, 0x164, 0x170 };
-        for (size_t off : kPtrOffsets) {
-            void** fieldPtr = reinterpret_cast<void**>(newsItem + off);
-            if (*fieldPtr != nullptr && !IsValidDbObjectPtr(*fieldPtr)) {
-                *fieldPtr = nullptr;
+    if (newsItem != nullptr && IsValidDbObjectPtr(newsItem)) {
+        uintptr_t vtable = *reinterpret_cast<uintptr_t*>(newsItem);
+        if (vtable == VTABLE_MANAGER_APPT_NEWS) {
+            constexpr size_t kPtrOffsets[] = { 0x13C, 0x148, 0x14C, 0x154, 0x164, 0x170 };
+            for (size_t off : kPtrOffsets) {
+                void** fieldPtr = reinterpret_cast<void**>(newsItem + off);
+                if (*fieldPtr != nullptr && !IsValidDbObjectPtr(*fieldPtr)) {
+                    *fieldPtr = nullptr;
+                }
             }
         }
     }
     return Original_SaveNewsItem(newsItem, edx, stream);
+}
+
+static uint8_t __fastcall Hooked_SendNewsToHumans(
+    void* thisPtr,
+    void* /*edx*/,
+    void* newsItem,
+    void* club,
+    char priority)
+{
+    if (newsItem != nullptr && IsValidDbObjectPtr(newsItem)) {
+        uintptr_t vtable = *reinterpret_cast<uintptr_t*>(newsItem);
+        if (vtable == VTABLE_MANAGER_APPT_NEWS) {
+            void* newsClub   = *reinterpret_cast<void**>(reinterpret_cast<uintptr_t>(newsItem) + 0x28);
+            void* newsPerson = *reinterpret_cast<void**>(reinterpret_cast<uintptr_t>(newsItem) + 0x30);
+            if (newsClub == nullptr || newsPerson == nullptr) {
+                return 0; // Suppress uninitialized ManagerAppointmentNews when FUN_0060c800 aborted early
+            }
+        }
+    }
+    return Original_SendNewsToHumans(thisPtr, nullptr, newsItem, club, priority);
 }
 
 // ============================================================================
@@ -464,6 +491,11 @@ void InitSaveCrashGuard() {
         reinterpret_cast<LPVOID>(&Hooked_SaveNewsItem),
         reinterpret_cast<LPVOID*>(&Original_SaveNewsItem)
     );
+    MH_CreateHook(
+        reinterpret_cast<LPVOID>(ADDR_SEND_NEWS_TO_HUMANS),
+        reinterpret_cast<LPVOID>(&Hooked_SendNewsToHumans),
+        reinterpret_cast<LPVOID*>(&Original_SendNewsToHumans)
+    );
 }
 
 void RemoveSaveCrashGuard() {
@@ -474,5 +506,9 @@ void RemoveSaveCrashGuard() {
     if (Original_SaveNewsItem) {
         MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SAVE_NEWS_ITEM));
         Original_SaveNewsItem = nullptr;
+    }
+    if (Original_SendNewsToHumans) {
+        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SEND_NEWS_TO_HUMANS));
+        Original_SendNewsToHumans = nullptr;
     }
 }
