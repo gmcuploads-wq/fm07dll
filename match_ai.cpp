@@ -837,9 +837,8 @@ static void __declspec(naked) Hooked_GenerateAttributes() {
         pop  ecx
         pop  eax
 
-        // Save ACTUAL_PLAYER* (ecx) across Original_GenerateAttributes (which takes 1 stack arg, ret 4)
-        push ecx
-        push dword ptr [esp + 0x0C]  // forward original arg1 (PERSON*)
+        // Original_GenerateAttributes is __thiscall with 0 stack args (RET 0)
+        push ecx                     // save ACTUAL_PLAYER* across call
         call Original_GenerateAttributes
         pop  ecx                     // restore ACTUAL_PLAYER*
 
@@ -852,7 +851,7 @@ static void __declspec(naked) Hooked_GenerateAttributes() {
         pop  eax
 
         add  esp, 8                  // free PrePositions
-        ret  4
+        ret
     }
 }
 
