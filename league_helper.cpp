@@ -36,7 +36,8 @@ namespace {
     constexpr uintptr_t ORIG_SWI_PARENT_INIT      = 0x00C97020;
     constexpr uintptr_t VTABLE_SWI_GROUP_STAGEDEF = 0x0139C464; // +0x140 (vanilla: 0x00EB3990 returns 0)
     constexpr uintptr_t ORIG_SWI_GROUP_STAGEDEF   = 0x00EB3990;
-    constexpr uintptr_t VTABLE_SWI_GROUP_1F0      = VTABLE_PTR_SWI_GROUP + 0x1F0; // 0x0139C514 (SUB_COMP +0x1F0 region/parent getter)
+    constexpr uintptr_t VTABLE_SWI_PARENT_1F0 = VTABLE_PTR_SWI_PARENT + 0x1F0; // 0x0139C844
+    constexpr uintptr_t VTABLE_GER_PARENT_1F0 = VTABLE_PTR_GER_PARENT + 0x1F0; // 0x013B8144
 
     // Germany hooks & vtable addresses
     constexpr uintptr_t ADDR_GER_GET_SETTINGS     = 0x00D5DDC0; // __cdecl void* ger_get_settings()
@@ -287,31 +288,31 @@ namespace {
 
     void PatchSwissVtable(bool enable) {
         if (enable && Original_SwiGroup1F0 == 0) {
-            Original_SwiGroup1F0 = *reinterpret_cast<uintptr_t*>(VTABLE_SWI_GROUP_1F0);
+            Original_SwiGroup1F0 = *reinterpret_cast<uintptr_t*>(VTABLE_SWI_PARENT_1F0);
         }
         uintptr_t initFn     = enable ? reinterpret_cast<uintptr_t>(&SwiFirstLeague_InitTeams) : ORIG_SWI_PARENT_INIT;
         uintptr_t stageDefFn = enable ? reinterpret_cast<uintptr_t>(&Hooked_SwiGroupBuildStageDef) : ORIG_SWI_GROUP_STAGEDEF;
         uintptr_t slot1F0Fn  = enable ? reinterpret_cast<uintptr_t>(&Safe_SubCompGetRegion1F0) : Original_SwiGroup1F0;
-
+    
         WriteProtectedBytes(VTABLE_SWI_PARENT_INIT,    &initFn,     sizeof(initFn));
         WriteProtectedBytes(VTABLE_SWI_GROUP_STAGEDEF, &stageDefFn, sizeof(stageDefFn));
         if (slot1F0Fn != 0) {
-            WriteProtectedBytes(VTABLE_SWI_GROUP_1F0, &slot1F0Fn, sizeof(slot1F0Fn));
+            WriteProtectedBytes(VTABLE_SWI_PARENT_1F0, &slot1F0Fn, sizeof(slot1F0Fn));
         }
     }
-
+    
     void PatchGermanVtable(bool enable) {
         if (enable && Original_GerGroup1F0 == 0) {
-            Original_GerGroup1F0 = *reinterpret_cast<uintptr_t*>(VTABLE_GER_GROUP_1F0);
+            Original_GerGroup1F0 = *reinterpret_cast<uintptr_t*>(VTABLE_GER_PARENT_1F0);
         }
         uintptr_t initFn     = enable ? reinterpret_cast<uintptr_t>(&GerOberliga_InitTeams) : ORIG_GER_PARENT_INIT;
         uintptr_t stageDefFn = enable ? reinterpret_cast<uintptr_t>(&Hooked_GerGroupBuildStageDef) : ORIG_GER_GROUP_STAGEDEF;
         uintptr_t slot1F0Fn  = enable ? reinterpret_cast<uintptr_t>(&Safe_SubCompGetRegion1F0) : Original_GerGroup1F0;
-
+    
         WriteProtectedBytes(VTABLE_GER_PARENT_INIT,    &initFn,     sizeof(initFn));
         WriteProtectedBytes(VTABLE_GER_GROUP_STAGEDEF, &stageDefFn, sizeof(stageDefFn));
         if (slot1F0Fn != 0) {
-            WriteProtectedBytes(VTABLE_GER_GROUP_1F0, &slot1F0Fn, sizeof(slot1F0Fn));
+            WriteProtectedBytes(VTABLE_GER_PARENT_1F0, &slot1F0Fn, sizeof(slot1F0Fn));
         }
     }
 
