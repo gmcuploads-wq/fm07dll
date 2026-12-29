@@ -455,9 +455,9 @@ void RemoveSaveHelperHooks() {
 
 void InitSaveCrashGuard() {
     MH_CreateHook(
-        reinterpret_cast<LPVOID>(ADDR_SERIALIZE_DB_OBJ_REF),
-        reinterpret_cast<LPVOID>(&Hooked_SerializeDbObjectRef),
-        reinterpret_cast<LPVOID*>(&Original_SerializeDbObjRef)
+        reinterpret_cast<LPVOID>(ADDR_SERIALIZE_COMP_REF),
+        reinterpret_cast<LPVOID>(&Hooked_SerializeCompRef),
+        reinterpret_cast<LPVOID*>(&Original_SerializeCompRef)
     );
     MH_CreateHook(
         reinterpret_cast<LPVOID>(ADDR_SAVE_NEWS_ITEM),
@@ -467,9 +467,9 @@ void InitSaveCrashGuard() {
 }
 
 void RemoveSaveCrashGuard() {
-    if (Original_SerializeDbObjRef) {
-        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SERIALIZE_DB_OBJ_REF));
-        Original_SerializeDbObjRef = nullptr;
+    if (Original_SerializeCompRef) {
+        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SERIALIZE_COMP_REF));
+        Original_SerializeCompRef = nullptr;
     }
     if (Original_SaveNewsItem) {
         MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SAVE_NEWS_ITEM));
