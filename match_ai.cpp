@@ -440,29 +440,24 @@ static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/, int para
     }
 
     bool isAI = (((*reinterpret_cast<uint8_t*>(t + 0x970)) & 3) == 0);
+    int currentTick = IsValidPtr(matchPtr, 0x653B0) ? *reinterpret_cast<int*>(matchPtr + 0x5F254) : -1;
 
-    // Pre-match setup (param & 1 != 0): run vanilla setup, then snapshot kickoff formation
+    // Pre-match kickoff setup ONLY (param & 1 != 0 && currentTick == 0)
     if ((param & 1) != 0) {
         Original_AISetFormation(team, param);
         EnforceFrozenSliders(t, matchPtr);
 
-        if (isAI && IsValidPtr(matchPtr, 0x653B0)) {
+        if (isAI && currentTick == 0) {
             ScopedLock lock;
             BaseSliders& base = s_BaseSliders[MakeTeamKey(static_cast<int>(matchPtr), t)];
-            base.formationId   = *reinterpret_cast<int32_t*>(t + 0xF6C);
-            base.formationSlot = *reinterpret_cast<uint8_t*>(t + 0xF74);
-            base.primaryForm   = *reinterpret_cast<uint8_t*>(t + 0x969);
-            memcpy(base.slotRoles,  reinterpret_cast<void*>(t + 0x900), sizeof(base.slotRoles));
-            memcpy(base.slotRoles2, reinterpret_cast<void*>(t + 0x92E), sizeof(base.slotRoles2));
-            base.hasFormation  = (base.formationId != 0);
+            base.primaryForm    = *reinterpret_cast<uint8_t*>(t + 0x969);
+            base.hasPrimaryForm = (base.primaryForm != 0);
         }
         return;
     }
 
-    // In-match tactical evaluation (param == 0)
-    Original_AISetFormation(team, param);
-
-    if (g_Config.FreezeAITactics && isAI && IsValidPtr(matchPtr, 0x653B0)) {
+    // In-match evaluation (param == 0): let the engine's own loader keep primaryForm
+    if (g_Config.FreezeAITactics && isAI && currentTick > 0) {
         bool hasInjury  = (*reinterpret_cast<int8_t*>(t + 0x984) != 0);
         bool hasRedCard = (*reinterpret_cast<int8_t*>(t + 0x974) != 0);
 
@@ -475,33 +470,36 @@ static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/, int para
         }
 
         if (!hasRedCard && !hasInjury) {
-            bool restoredForm = false;
+            uint8_t savedPrimary = 0;
             {
                 ScopedLock lock;
                 BaseSliders& base = s_BaseSliders[MakeTeamKey(static_cast<int>(matchPtr), t)];
-                if (base.hasFormation) {
-                    int32_t curForm = *reinterpret_cast<int32_t*>(t + 0xF6C);
-                    if (curForm != base.formationId) {
-                        *reinterpret_cast<int32_t*>(t + 0xF6C) = base.formationId;
-                        *reinterpret_cast<int32_t*>(t + 0xF70) = base.formationId;
-                        *reinterpret_cast<uint8_t*>(t + 0xF74) = base.formationSlot;
-                        if (base.primaryForm != 0) {
-                            *reinterpret_cast<uint8_t*>(t + 0x969) = base.primaryForm;
-                        }
-                        memcpy(reinterpret_cast<void*>(t + 0x900), base.slotRoles,  sizeof(base.slotRoles));
-                        memcpy(reinterpret_cast<void*>(t + 0x92E), base.slotRoles2, sizeof(base.slotRoles2));
-                        GetMatchCountersLocked(static_cast<int>(matchPtr)).rubberbandCapped++;
-                        restoredForm = true;
-                    }
+                if (base.hasPrimaryForm) {
+                    savedPrimary = base.primaryForm;
                 }
             }
-            if (restoredForm && Original_UpdateTactics) {
-                Hooked_UpdateTactics(team, nullptr);
-                return;
+
+            if (savedPrimary != 0) {
+                *reinterpret_cast<uint8_t*>(t + 0x969) = savedPrimary;
             }
+
+            uint8_t savedFlag967 = *reinterpret_cast<uint8_t*>(t + 0x967);
+            int32_t savedGD      = *reinterpret_cast<int32_t*>(t + 0x9E8);
+
+            *reinterpret_cast<uint8_t*>(t + 0x967) = 1;
+            *reinterpret_cast<int32_t*>(t + 0x9E8) = 0;
+
+            Original_AISetFormation(team, param);
+
+            *reinterpret_cast<uint8_t*>(t + 0x967) = savedFlag967;
+            *reinterpret_cast<int32_t*>(t + 0x9E8) = savedGD;
+
+            EnforceFrozenSliders(t, matchPtr);
+            return;
         }
     }
 
+    Original_AISetFormation(team, param);
     EnforceFrozenSliders(t, matchPtr);
 }
 
