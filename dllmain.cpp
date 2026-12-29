@@ -424,34 +424,36 @@ static bool GetAllCompetitions(std::vector<COMP*>& outComps) {
 
     std::unordered_set<COMP*> seen;
 
-    for (int dbOffset = 0x00; dbOffset <= 0x60; dbOffset += 4) {
+    for (int dbOffset = 0x00; dbOffset <= 0x80; dbOffset += 4) {
         if (dbOffset == 0x10) continue; // Skip ClubTable
 
         uintptr_t table = *reinterpret_cast<uintptr_t*>(ADDR_G_DATABASE + dbOffset);
         if (!IsReadablePtr(reinterpret_cast<void*>(table), 8)) continue;
 
-        uintptr_t arr = *reinterpret_cast<uintptr_t*>(table + 0x04);
-        if (!IsReadablePtr(reinterpret_cast<void*>(arr), 12)) continue;
+        void* arr = *reinterpret_cast<void**>(table + 0x04);
+        if (!IsReadablePtr(arr, 12)) continue;
 
-        void** rawItems = *reinterpret_cast<void***>(arr + 0x04);
-        int    itemCnt  = *reinterpret_cast<int*>(arr + 0x08);
-        if (itemCnt < 50 || itemCnt > 20000) continue;
-        if (!IsReadablePtr(rawItems, static_cast<size_t>(itemCnt) * sizeof(void*))) continue;
+        void** vtable  = *reinterpret_cast<void***>(arr);
+        int    itemCnt = *reinterpret_cast<int*>(reinterpret_cast<uint8_t*>(arr) + 0x08);
+        if (!IsReadablePtr(vtable, 0x30) || itemCnt < 50 || itemCnt > 20000) continue;
 
-        // Verify valid COMP signature: valid UID (1..20M) + valid reputation (1..10000) + valid comp_type (0..25)
+        using ArrayGetFn = void*(__thiscall*)(void*, int);
+        auto getItem = reinterpret_cast<ArrayGetFn>(vtable[0x2C / 4]);
+        if (!IsReadablePtr(reinterpret_cast<const void*>(getItem), 4)) continue;
+
         int validCompHits = 0;
         for (int i = 0; i < std::min(itemCnt, 30); ++i) {
-            COMP* c = ResolveDirectComp(rawItems[i]);
+            void* item = getItem(arr, i);
+            COMP* c = ResolveDirectComp(item);
             if (c && c->uid > 0 && c->uid < 20000000 &&
-                c->reputation >= 1 && c->reputation <= 10000 &&
-                c->comp_type >= 0 && c->comp_type <= 25) {
+                c->reputation >= 1 && c->reputation <= 10000) {
                 ++validCompHits;
             }
         }
 
         if (validCompHits >= 15) {
             for (int i = 0; i < itemCnt; ++i) {
-                COMP* c = ResolveDirectComp(rawItems[i]);
+                COMP* c = ResolveDirectComp(getItem(arr, i));
                 if (c && c->reputation >= 500 && c->reputation <= 10000) {
                     if (seen.insert(c).second) {
                         outComps.push_back(c);
@@ -463,6 +465,7 @@ static bool GetAllCompetitions(std::vector<COMP*>& outComps) {
     }
     return false;
 }
+
 
 // ============================================================================
 // Save State Synchronization & Baseline Reputation Capture
