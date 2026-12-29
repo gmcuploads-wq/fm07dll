@@ -362,13 +362,14 @@ static COMP* ResolveCompBase(void* outer) {
 }
 
 static int32_t Native_GetCompUID(void* outerComp, COMP* baseComp) {
+    // Check baseComp->uid (+0x10 on COMP, which is +0xB0 on outerDiv) FIRST
     if (baseComp != nullptr && IsReadablePtr(baseComp, sizeof(COMP))) {
         if (baseComp->uid > 0 && baseComp->uid < 20000000) {
             return baseComp->uid;
         }
     }
     if (!IsReadablePtr(outerComp, 0xB4)) return 0;
-    for (int off : { 0xB0, 0xAC, 0x10, 0x14, 0x18, 0x0C }) {
+    for (int off : { 0xB0, 0xAC, 0x18, 0x14 }) {
         int32_t val = *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(outerComp) + off);
         if (val > 0 && val < 20000000) return val;
     }
@@ -400,7 +401,10 @@ static bool GetAllCompetitions(std::vector<COMP*>& outComps) {
 
     std::unordered_set<COMP*> seen;
 
-    for (int dbOffset : { 0x08, 0x0C, 0x14, 0x18 }) {
+    // Scan all database table slots (0x00..0x40) in g_Database
+    for (int dbOffset = 0x00; dbOffset <= 0x40; dbOffset += 4) {
+        if (dbOffset == 0x10) continue; // Skip ClubTable
+
         uintptr_t table = *reinterpret_cast<uintptr_t*>(ADDR_G_DATABASE + dbOffset);
         if (!IsReadablePtr(reinterpret_cast<void*>(table), 8)) continue;
 
@@ -409,19 +413,20 @@ static bool GetAllCompetitions(std::vector<COMP*>& outComps) {
 
         void** rawItems = *reinterpret_cast<void***>(arr + 0x04);
         int    itemCnt  = *reinterpret_cast<int*>(arr + 0x08);
-        if (itemCnt < 50 || itemCnt > 20000) continue;
+        if (itemCnt < 100 || itemCnt > 15000) continue;
         if (!IsReadablePtr(rawItems, static_cast<size_t>(itemCnt) * sizeof(void*))) continue;
 
+        // Verify valid COMP signature: valid UID (1..20M) + valid reputation (1..10000)
         int validCompHits = 0;
-        for (int i = 0; i < std::min(itemCnt, 25); ++i) {
+        for (int i = 0; i < std::min(itemCnt, 30); ++i) {
             COMP* c = ResolveCompBase(rawItems[i]);
-            if (c && c->reputation >= 1 && c->reputation <= 10000 &&
-                c->comp_type >= 0 && c->comp_type <= 15) {
+            if (c && c->uid > 0 && c->uid < 20000000 &&
+                c->reputation >= 1 && c->reputation <= 10000) {
                 ++validCompHits;
             }
         }
 
-        if (validCompHits >= 10) {
+        if (validCompHits >= 15) {
             for (int i = 0; i < itemCnt; ++i) {
                 COMP* c = ResolveCompBase(rawItems[i]);
                 if (c && c->reputation >= 500 && c->reputation <= 10000) {
@@ -430,7 +435,7 @@ static bool GetAllCompetitions(std::vector<COMP*>& outComps) {
                     }
                 }
             }
-            return !outComps.empty();
+            if (!outComps.empty()) return true;
         }
     }
     return false;
