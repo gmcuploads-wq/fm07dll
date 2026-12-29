@@ -444,8 +444,8 @@ namespace LeagueHelper {
             PatchGermanMinTeamsBytes(true);
             PatchGermanVtable(true);
             MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_COMP_ALLOC),        reinterpret_cast<LPVOID>(&Hooked_CompAlloc),        reinterpret_cast<LPVOID*>(&Original_CompAlloc));
-            MH_CreateHook(reinterpret_cast(ADDR_GER_GET_SETTINGS),  reinterpret_cast(&Hooked_GerGetSettings),  reinterpret_cast<LPVOID*>(&Original_GerGetSettings));
-            MH_CreateHook(reinterpret_cast(ADDR_GER_OBERLIGA_CTOR), reinterpret_cast(&Hooked_GerOberligaCtor), reinterpret_cast<LPVOID*>(&Original_GerOberligaCtor));
+            MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_GER_GET_SETTINGS),  reinterpret_cast<LPVOID>(&Hooked_GerGetSettings),  reinterpret_cast<LPVOID*>(&Original_GerGetSettings));
+            MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_GER_OBERLIGA_CTOR), reinterpret_cast<LPVOID>(&Hooked_GerOberligaCtor), reinterpret_cast<LPVOID*>(&Original_GerOberligaCtor));
         }
     }
     void RemoveHooks() {
