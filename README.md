@@ -17,8 +17,8 @@ A modular x86 DirectSound proxy DLL (`dsound.dll`) for **Football Manager 2007 (
 * **German Oberliga (`EnableGermanOberliga`)**: Unlocks Tier 4 in Germany (`Oberliga`, UID `0x84C2F4` — 7 active regional divisions: Nordrhein, Nord, Westfalen, Hessen, Südwest, Baden-Württemberg, and Bayern) with full club rosters, fixtures, and promotion rules toward the Regionalliga (`0x23E0D`).
 
 ### Dynamic Economy & World Progression
-* **Dynamic League & Nation Reputation (`DynamicLeagueRep`)**: Evaluates club performance every June 25 (`0x0076B520`) to dynamically adjust active division reputations, nation reputations, and nation youth ratings (`fm07_reputation.log`).
-* **Dynamic TV & Prize Money Scaling (`DynamicTVMoney`)**: Scales television, competition prize, and sponsor payouts (`0x0076AD70`) proportionally to how much a division's reputation has grown or declined since campaign start.
+* **Dynamic Competition & Nation Reputation (`DynamicLeagueRep`)**: Evaluates club performance every June 25 (`0x0076B520`) to dynamically adjust active division reputations, parent regional leagues, domestic cups/super cups, continental/international tournaments, nation reputations, and nation youth ratings (`fm07_reputation.log`).
+* **Dynamic TV & Prize Money Scaling (`DynamicTVMoney`)**: Hooks `CLUB_FINANCE` income ledgers (`0x00B9B2A0` TV Revenue, `0x00B9B2C0` Prize Money, and `0x00B9B2F0` Sponsorships) to scale payouts proportionally (0.50x..4.00x) to how much a club's division reputation has grown or declined since campaign start.
 
 ### Match Engine & Tactical AI
 * **Freeze AI Tactical Sliders (`FreezeAITactics`)**: Locks AI team tactical sliders (Mentality, Directness, Width, Tempo, Creative Freedom, Time Wasting, Closing Down) to their pre-kickoff values (`0x00A71F70` / `0x00A75E00`) to prevent artificial mid-match rubberbanding.
@@ -72,9 +72,9 @@ EnableSwissFirstLeague=1
 EnableGermanOberliga=1
 
 [Economy]
-; Dynamically adjusts league reputation, nation reputation, and youth rating every June 25
+; Dynamically adjusts league, cup, continental competition, and nation reputations plus youth ratings every June 25
 DynamicLeagueRep=1
-; Scales TV and competition prize payouts proportionally to updated division reputation
+; Scales TV revenue, competition prize money, and sponsorship payouts proportionally to updated division reputation
 DynamicTVMoney=1
 
 [Helpers]
