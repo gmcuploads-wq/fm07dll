@@ -694,12 +694,20 @@ static uint32_t __fastcall Hooked_RollPotentialAbility(void* actualPlayer, void*
 static void* Original_GenerateAttributes = nullptr;
 
 struct PrePositions {
+    void*   actualPlayer;
+    void*   callerRetAddr;
     uint8_t dl, dc, dr, wbl, wbr;
     bool    wasRealFixedPlayer;
 };
 
-static void __cdecl OnBeforeGenerateAttributes(void* actualPlayer, uintptr_t callerRetAddr, PrePositions* outState) {
+static thread_local PrePositions s_TlsPrePositions;
+
+static void __cdecl OnBeforeGenerateAttributes(void* actualPlayer, void* callerRetAddr) {
+    PrePositions* outState = &s_TlsPrePositions;
+    outState->actualPlayer       = actualPlayer;
+    outState->callerRetAddr      = callerRetAddr;
     outState->wasRealFixedPlayer = false;
+
     if (!g_Config.NewgenPositionBalance) {
         return;
     }
@@ -730,7 +738,8 @@ static void __cdecl OnBeforeGenerateAttributes(void* actualPlayer, uintptr_t cal
     uint8_t* wbl = reinterpret_cast<uint8_t*>(ap + 0x29);
     uint8_t* wbr = reinterpret_cast<uint8_t*>(ap + 0x2A);
 
-    bool isNewgenProfile = (callerRetAddr >= 0x00B76AD0 && callerRetAddr <= 0x00B77200);
+    uintptr_t retAddr = reinterpret_cast<uintptr_t>(callerRetAddr);
+    bool isNewgenProfile = (retAddr >= 0x00B76AD0 && retAddr <= 0x00B77200);
 
     if (!isNewgenProfile) {
         bool hasFixedRole = false;
@@ -803,55 +812,47 @@ static void __cdecl OnBeforeGenerateAttributes(void* actualPlayer, uintptr_t cal
     }
 }
 
-static void __cdecl OnAfterGenerateAttributes(void* actualPlayer, const PrePositions* preState) {
-    if (!preState->wasRealFixedPlayer) {
-        return;
+static void* __cdecl OnAfterGenerateAttributes() {
+    const PrePositions* preState = &s_TlsPrePositions;
+    if (preState->wasRealFixedPlayer) {
+        uintptr_t ap = reinterpret_cast<uintptr_t>(preState->actualPlayer);
+        if (IsValidPtr(ap, 0x6C)) {
+            if (preState->dl <= 1)  *reinterpret_cast<uint8_t*>(ap + 0x1E) = 1;
+            if (preState->dc <= 1)  *reinterpret_cast<uint8_t*>(ap + 0x1F) = 1;
+            if (preState->dr <= 1)  *reinterpret_cast<uint8_t*>(ap + 0x20) = 1;
+            if (preState->wbl <= 1) *reinterpret_cast<uint8_t*>(ap + 0x29) = 1;
+            if (preState->wbr <= 1) *reinterpret_cast<uint8_t*>(ap + 0x2A) = 1;
+        }
     }
+    return preState->callerRetAddr;
+}
 
-    uintptr_t ap = reinterpret_cast<uintptr_t>(actualPlayer);
-    if (!IsValidPtr(ap, 0x6C)) {
-        return;
-    }
-
-    // Any defender slot that was unset (0 = Random) or Ineffectual (1) in the DB
-    // before FUN_009da330 ran is clamped back to 1 (Ineffectual) afterward.
-    if (preState->dl <= 1)  *reinterpret_cast<uint8_t*>(ap + 0x1E) = 1;
-    if (preState->dc <= 1)  *reinterpret_cast<uint8_t*>(ap + 0x1F) = 1;
-    if (preState->dr <= 1)  *reinterpret_cast<uint8_t*>(ap + 0x20) = 1;
-    if (preState->wbl <= 1) *reinterpret_cast<uint8_t*>(ap + 0x29) = 1;
-    if (preState->wbr <= 1) *reinterpret_cast<uint8_t*>(ap + 0x2A) = 1;
+static void* __cdecl GetSavedCallerRetAddr() {
+    return s_TlsPrePositions.callerRetAddr;
 }
 
 static void __declspec(naked) Hooked_GenerateAttributes() {
     __asm {
-        sub  esp, 8                  // allocate PrePositions (8 bytes) on stack
-        mov  edx, esp                // edx = &preState
-        push eax
-        push ecx
-        push edx                     // arg3: &preState
-        push dword ptr [esp + 0x14]  // arg2: callerRetAddr
-        push ecx                     // arg1: this (ACTUAL_PLAYER*)
+        pushfd
+        pushad
+        push dword ptr [esp + 0x24]  // callerRetAddr
+        push ecx                     // actualPlayer (ECX)
         call OnBeforeGenerateAttributes
-        add  esp, 12
-        pop  edx
-        pop  ecx
-        pop  eax
-
-        // Original_GenerateAttributes is __thiscall with 0 stack args (RET 0)
-        push ecx                     // save ACTUAL_PLAYER* across call
-        call Original_GenerateAttributes
-        pop  ecx                     // restore ACTUAL_PLAYER*
-
-        mov  edx, esp                // edx = &preState
-        push eax
-        push edx                     // arg2: &preState
-        push ecx                     // arg1: this (ACTUAL_PLAYER*)
-        call OnAfterGenerateAttributes
         add  esp, 8
-        pop  eax
+        popad
+        popfd
 
-        add  esp, 8                  // free PrePositions
-        ret
+        add  esp, 4                  // remove callerRetAddr so Original sees exact caller stack
+        call Original_GenerateAttributes
+
+        pushfd
+        pushad
+        call OnAfterGenerateAttributes
+        call GetSavedCallerRetAddr
+        mov  [esp + 0x1C], eax       // overwrite saved EAX in pushad frame? No, save in EDX slot [esp + 0x18]
+        popad
+        popfd
+        jmp  edx
     }
 }
 
