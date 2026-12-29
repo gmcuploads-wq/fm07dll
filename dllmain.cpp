@@ -401,12 +401,8 @@ static void* g_FinanceManager = nullptr;
 
 static COMP* ResolveDirectComp(void* ptr) {
     if (!IsReadablePtr(ptr, sizeof(COMP))) return nullptr;
-    COMP* direct = reinterpret_cast<COMP*>(ptr);
-    if (direct->reputation >= 1 && direct->reputation <= 10000 &&
-        (direct->parent_comp == nullptr || IsReadablePtr(direct->parent_comp, sizeof(COMP))) &&
-        (direct->nation == nullptr || IsReadablePtr(direct->nation, 0x20))) {
-        return direct;
-    }
+
+    // 1. Full COMP objects (leagues, cups, continental comps) embed COMP at +0xA0 (+0x10C rep)
     if (IsReadablePtr(ptr, 0xA0 + sizeof(COMP))) {
         COMP* embeddedA0 = reinterpret_cast<COMP*>(reinterpret_cast<uint8_t*>(ptr) + 0xA0);
         if (embeddedA0->reputation >= 1 && embeddedA0->reputation <= 10000 &&
@@ -415,6 +411,15 @@ static COMP* ResolveDirectComp(void* ptr) {
             return embeddedA0;
         }
     }
+
+    // 2. Fallback for compact COMP* structs
+    COMP* direct = reinterpret_cast<COMP*>(ptr);
+    if (direct->reputation >= 1 && direct->reputation <= 10000 &&
+        (direct->parent_comp == nullptr || IsReadablePtr(direct->parent_comp, sizeof(COMP))) &&
+        (direct->nation == nullptr || IsReadablePtr(direct->nation, 0x20))) {
+        return direct;
+    }
+
     return nullptr;
 }
 
@@ -760,10 +765,23 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
                 ++cupUpdatedCount;
 
                 if (logFile) {
-                    int32_t uid = Native_GetCompUID(comp, comp);
+                    uint8_t* outerPtr = reinterpret_cast<uint8_t*>(comp) - 0xA0;
+                    int32_t uid = 0;
+                    uint8_t realType = comp->comp_type;
+                    if (IsReadablePtr(outerPtr, 0xB0)) {
+                        realType = *(outerPtr + 0xA9);
+                        void** vt = *reinterpret_cast<void***>(outerPtr);
+                        if (IsReadablePtr(vt, 0x14)) {
+                            using GetUidFn = int32_t(__thiscall*)(void*);
+                            auto fn = reinterpret_cast<GetUidFn>(vt[0x10 / 4]);
+                            if (IsReadablePtr(reinterpret_cast<const void*>(fn), 4)) {
+                                uid = fn(outerPtr);
+                            }
+                        }
+                    }
                     fprintf(logFile,
                         "  [COMP UID %6d | Type %2d] %4d -> %4d (%+d) | 1-20: %.2f -> %.2f\n",
-                        uid, comp->comp_type, oldRep, finalRep, finalRep - oldRep,
+                        uid, realType, oldRep, finalRep, finalRep - oldRep,
                         oldRep / 500.0, finalRep / 500.0);
                 }
             }
