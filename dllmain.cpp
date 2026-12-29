@@ -570,14 +570,13 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
     fopen_s(&logFile, repLogPath.c_str(), "w");
 
     if (logFile) {
-        fprintf(logFile, "Total leagues updated: %d | Cups/Other comps found: %zu, updated: %d\n\n",
-                updatedCount, allComps.size(), cupUpdatedCount);
-        fclose(logFile);
+        fprintf(logFile, "=== Season Rollover %d (June 25) | Active Divisions: %zu ===\n",
+            currentYear, leagueClubs.size());
     }
     
     std::unordered_set<uint8_t*> updatedNations;
     int updatedCount = 0;
-}
+
     // ========================================================================
     // PASS 1: Active League Divisions & Nation Reputations / Youth Ratings
     // ========================================================================
@@ -769,11 +768,12 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
     }
 
     if (logFile) {
-        fprintf(logFile, "Total leagues updated: %d | Cups/Other comps updated: %d\n\n",
-                updatedCount, cupUpdatedCount);
+        fprintf(logFile, "Total leagues updated: %d | Cups/Other comps found: %zu, updated: %d\n\n",
+                updatedCount, allComps.size(), cupUpdatedCount);
         fclose(logFile);
     }
 }
+
 
 // ============================================================================
 // Hooks: CLUB_FINANCE Income Ledgers -> Dynamic TV, Prize & Sponsor Scaling
