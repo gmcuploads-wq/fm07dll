@@ -157,13 +157,13 @@ void __fastcall Hook_ProcessPersonContract(void* thisPtr, void* edx, void* perso
                 PersonCanReleaseContract(person, employer))
             {
                 const bool isHuman = PersonIsHuman(person);
+                // Inside Hook_ProcessPersonContract:
                 if (!isHuman || g_Config.ApplyContractExpiryToHuman) {
-                    // Match FUN_00755fb0 (0x007564B5): call with mode=0 and do NOT set *outHandled = 1
-                    // when *pContract is freed/nulled, so CONTRACT_MANAGER unlinks it from its save list!
+                    // mode = 0 frees *pContract inside CONTRACT_MANAGER and unlinks it,
+                    // without zeroing *pContract. Must ALWAYS return immediately afterward,
+                    // matching vanilla FUN_00755fb0 (0x007564E0).
                     fnReleaseExpiredContract(person, pContract, 0);
-                    if (*pContract == nullptr) {
-                        return;
-                    }
+                    return;
                 }
             }
         }
