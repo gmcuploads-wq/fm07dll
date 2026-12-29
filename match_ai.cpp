@@ -145,15 +145,17 @@ struct MatchCounters {
 };
 
 struct BaseSliders {
-    int8_t mentality   = 0;
-    int8_t directness  = 0;
-    int8_t width       = 0;
-    int8_t tempo       = 0;
-    int8_t creative    = 0;
-    int8_t timeWasting = 0;
-    int8_t pressing    = 0;
-    int    lastTick    = -1;
-    bool   captured    = false;
+    int8_t  mentality     = 0;
+    int8_t  directness    = 0;
+    int8_t  width         = 0;
+    int8_t  tempo         = 0;
+    int8_t  creative      = 0;
+    int8_t  timeWasting   = 0;
+    int8_t  pressing      = 0;
+    uint8_t primaryForm   = 0;
+    bool    hasPrimaryForm = false;
+    int     lastTick      = -1;
+    bool    captured      = false;
 };
 
 static std::unordered_map<int, MatchCounters> s_MatchTable;
@@ -404,26 +406,40 @@ static void __fastcall Hooked_UpdateTactics(void* team, void* /*edx*/) {
     EnforceFrozenSliders(t, matchPtr);
 }
 
-using AISetFormation_t = void(__thiscall*)(void* team, int param);
+using AISetFormation_t = void(__thiscall*)(void* team);
 static AISetFormation_t Original_AISetFormation = nullptr;
 
-static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/, int param) {
+static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/) {
     uintptr_t t = reinterpret_cast<uintptr_t>(team);
     if (!IsValidPtr(t, 0xF78)) {
-        Original_AISetFormation(team, param);
+        Original_AISetFormation(team);
         return;
     }
 
     uintptr_t matchPtr = *reinterpret_cast<uintptr_t*>(t + 0x64);
     if (!IsHumanInvolvedMatch(matchPtr, t)) {
-        Original_AISetFormation(team, param);
+        Original_AISetFormation(team);
         return;
     }
 
-    // Only intervene on in-match calls ((param & 1) == 0) for AI-controlled teams
-    if (g_Config.FreezeAITactics && (param & 1) == 0 &&
-        IsValidPtr(matchPtr, 0x653B0) &&
+    if (g_Config.FreezeAITactics && IsValidPtr(matchPtr, 0x653B0) &&
         ((*reinterpret_cast<uint8_t*>(t + 0x970)) & 3) == 0) {
+
+        int currentTick = *reinterpret_cast<int*>(matchPtr + 0x5F254);
+        uint8_t curPrimary = *reinterpret_cast<uint8_t*>(t + 0x969);
+
+        uint8_t savedPrimary = curPrimary;
+        {
+            ScopedLock lock;
+            BaseSliders& base = s_BaseSliders[MakeTeamKey(static_cast<int>(matchPtr), t)];
+            if (!base.hasPrimaryForm && curPrimary != 0) {
+                base.primaryForm    = curPrimary;
+                base.hasPrimaryForm = true;
+            }
+            if (base.hasPrimaryForm) {
+                savedPrimary = base.primaryForm;
+            }
+        }
 
         bool hasInjury  = (*reinterpret_cast<int8_t*>(t + 0x984) != 0);
         bool hasRedCard = (*reinterpret_cast<int8_t*>(t + 0x974) != 0);
@@ -436,19 +452,28 @@ static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/, int para
             }
         }
 
-        if (!hasRedCard && !hasInjury) {
-            // 1. Clear alternate attacking/defensive formation slots so AI sticks to primary (+0x969)
+        if (currentTick > 0 && !hasRedCard && !hasInjury && savedPrimary != 0) {
+            // Lock primary formation slot and wipe panic/alternate formation slots
+            *reinterpret_cast<uint8_t*>(t + 0x969) = savedPrimary;
             *reinterpret_cast<uint8_t*>(t + 0x96A) = 0;
             *reinterpret_cast<uint8_t*>(t + 0x96B) = 0;
             *reinterpret_cast<uint8_t*>(t + 0x96C) = 0;
 
-            // 2. Temporarily neutralize goal difference (+0x9E8) so urgency score never triggers panic 4-2-4 (0xcfd3)
-            int32_t savedGD = *reinterpret_cast<int32_t*>(t + 0x9E8);
+            // Temporarily neutralize urgency triggers (+0x967, +0x978 goals, +0x9E8 GD)
+            uint8_t savedFlag967 = *reinterpret_cast<uint8_t*>(t + 0x967);
+            int32_t savedGoals   = *reinterpret_cast<int32_t*>(t + 0x978);
+            int32_t savedGD      = *reinterpret_cast<int32_t*>(t + 0x9E8);
+
+            *reinterpret_cast<uint8_t*>(t + 0x967) = 1;
+            *reinterpret_cast<int32_t*>(t + 0x978) = 0;
             *reinterpret_cast<int32_t*>(t + 0x9E8) = 0;
 
-            Original_AISetFormation(team, param);
+            Original_AISetFormation(team);
 
+            *reinterpret_cast<uint8_t*>(t + 0x967) = savedFlag967;
+            *reinterpret_cast<int32_t*>(t + 0x978) = savedGoals;
             *reinterpret_cast<int32_t*>(t + 0x9E8) = savedGD;
+
             EnforceFrozenSliders(t, matchPtr);
 
             ScopedLock lock;
@@ -457,7 +482,7 @@ static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/, int para
         }
     }
 
-    Original_AISetFormation(team, param);
+    Original_AISetFormation(team);
     EnforceFrozenSliders(t, matchPtr);
 }
 
