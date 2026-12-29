@@ -11,6 +11,8 @@
 #include <deque>
 #include <string>
 #include <unordered_map>
+#include <intrin.h>
+#pragma intrinsic(_ReturnAddress)
 
 namespace MatchAI {
 
@@ -433,27 +435,14 @@ static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/) {
         return;
     }
 
-    if (g_Config.FreezeAITactics && IsValidPtr(matchPtr, 0x653B0) &&
+    uintptr_t retAddr = reinterpret_cast<uintptr_t>(_ReturnAddress());
+    bool isMatchSetupCaller = (retAddr >= 0x006AA1C0 && retAddr <= 0x006AD500);
+
+    if (g_Config.FreezeAITactics && !isMatchSetupCaller &&
+        IsValidPtr(matchPtr, 0x653B0) &&
         ((*reinterpret_cast<uint8_t*>(t + 0x970)) & 3) == 0) {
 
-        int currentTick    = *reinterpret_cast<int*>(matchPtr + 0x5F254);
-        uint8_t curPrimary = *reinterpret_cast<uint8_t*>(t + 0x969);
-
-        uint8_t savedPrimary = curPrimary;
-        {
-            ScopedLock lock;
-            BaseSliders& base = s_BaseSliders[MakeTeamKey(static_cast<int>(matchPtr), t)];
-            if (base.hasPrimaryForm && currentTick >= 0 && base.lastTick > currentTick + 240) {
-                base.hasPrimaryForm = false;
-            }
-            if (!base.hasPrimaryForm && curPrimary != 0) {
-                base.primaryForm    = curPrimary;
-                base.hasPrimaryForm = true;
-            }
-            if (base.hasPrimaryForm) {
-                savedPrimary = base.primaryForm;
-            }
-        }
+        int currentTick = *reinterpret_cast<int*>(matchPtr + 0x5F254);
 
         bool hasInjury  = (*reinterpret_cast<int8_t*>(t + 0x984) != 0);
         bool hasRedCard = (*reinterpret_cast<int8_t*>(t + 0x974) != 0);
@@ -466,12 +455,10 @@ static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/) {
             }
         }
 
-        if (currentTick > 0 && !hasRedCard && !hasInjury && savedPrimary != 0) {
-            *reinterpret_cast<uint8_t*>(t + 0x969) = savedPrimary;
-            *reinterpret_cast<uint8_t*>(t + 0x96A) = 0;
-            *reinterpret_cast<uint8_t*>(t + 0x96B) = 0;
-            *reinterpret_cast<uint8_t*>(t + 0x96C) = 0;
-
+        if (currentTick > 0 && !hasRedCard && !hasInjury) {
+            // Do NOT zero +0x96A..+0x96C (other match functions read those slots).
+            // Temporarily neutralize urgency triggers (+0x967, +0x978 goals, +0x9E8 GD)
+            // so FUN_00a75e00 keeps the team's primary formation without panic 4-2-4 flips.
             uint8_t savedFlag967 = *reinterpret_cast<uint8_t*>(t + 0x967);
             int32_t savedGoals   = *reinterpret_cast<int32_t*>(t + 0x978);
             int32_t savedGD      = *reinterpret_cast<int32_t*>(t + 0x9E8);
