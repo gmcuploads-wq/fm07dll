@@ -135,21 +135,6 @@ static inline int GetConfiguredCompressionLevel() {
     return lvl;
 }
 
-void InitSaveCrashGuard() {
-    MH_CreateHook(
-        reinterpret_cast<LPVOID>(ADDR_SERIALIZE_DB_OBJ_REF),
-        reinterpret_cast<LPVOID>(&Hooked_SerializeDbObjectRef),
-        reinterpret_cast<LPVOID*>(&Original_SerializeDbObjRef)
-    );
-}
-
-void RemoveSaveCrashGuard() {
-    if (Original_SerializeDbObjRef) {
-        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SERIALIZE_DB_OBJ_REF));
-        Original_SerializeDbObjRef = nullptr;
-    }
-}
-
 // ============================================================================
 // Hook 1: FUN_00de4fb0 -> Skip Packing .msa Match Replays During Save
 // ============================================================================
