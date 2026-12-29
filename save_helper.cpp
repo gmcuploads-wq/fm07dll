@@ -25,6 +25,7 @@ constexpr uintptr_t ADDR_GET_UNCOMP_SIZE         = 0x00DDFF00; // FUN_00ddff00
 constexpr uintptr_t ADDR_WRITE_UINT32            = 0x00DDC2B0; // FUN_00ddc2b0
 constexpr uintptr_t ADDR_READ_UINT32             = 0x00DDBEF0; // FUN_00ddbef0
 constexpr uintptr_t ADDR_SERIALIZE_DB_OBJ_REF    = 0x00B0FD30; // FUN_00b0fd30 (__stdcall, 2 args)
+constexpr uintptr_t ADDR_SAVE_NEWS_ITEM = 0x005FF7C0; // FUN_005ff7c0 (__thiscall, 1 arg -> RET 4)
 
 // Zstandard frame magic number (little-endian: 28 B5 2F FD)
 constexpr uint32_t ZSTD_MAGIC                    = 0xFD2FB528;
@@ -60,6 +61,7 @@ using GetUncompSize_t    = int32_t(__thiscall*)(SI_Stream* srcStream);
 using WriteUint32_t      = uint8_t(__thiscall*)(void* writeSubObj, uint32_t value);
 using ReadUint32_t       = uint8_t(__thiscall*)(SI_Stream* srcStream, uint32_t* outValue);
 using SerializeDbObjRef_t = uint8_t(__stdcall*)(void* dbObj, void* stream);
+using SaveNewsItem_t = uint8_t(__fastcall*)(uint8_t* newsItem, void* edx, void* stream);
 
 static WriteCompressed_t Original_WriteCompressed = nullptr;
 static ReadCompressed_t  Original_ReadCompressed  = nullptr;
@@ -69,6 +71,7 @@ static const GetUncompSize_t Native_GetUncompressedSize = reinterpret_cast<GetUn
 static const WriteUint32_t   Native_WriteUint32         = reinterpret_cast<WriteUint32_t>(ADDR_WRITE_UINT32);
 static const ReadUint32_t    Native_ReadUint32          = reinterpret_cast<ReadUint32_t>(ADDR_READ_UINT32);
 static SerializeDbObjRef_t Original_SerializeDbObjRef = nullptr;
+static SaveNewsItem_t Original_SaveNewsItem = nullptr;
 
 // ============================================================================
 // Stream & Native Call Helpers
@@ -383,6 +386,21 @@ static uint8_t __stdcall Hooked_SerializeDbObjectRef(void* dbObj, void* stream) 
     return Original_SerializeDbObjRef(dbObj, stream);
 }
 
+static uint8_t __fastcall Hooked_SaveNewsItem(uint8_t* newsItem, void* edx, void* stream) {
+    if (newsItem != nullptr) {
+        // Sanitize object pointer fields before FUN_005ff7c0 serializes them;
+        // uninitialized stack news items from FUN_0074e320 can leave garbage here.
+        constexpr size_t kPtrOffsets[] = { 0x13C, 0x148, 0x14C, 0x154, 0x164, 0x170 };
+        for (size_t off : kPtrOffsets) {
+            void** fieldPtr = reinterpret_cast<void**>(newsItem + off);
+            if (*fieldPtr != nullptr && !IsValidDbObjectPtr(*fieldPtr)) {
+                *fieldPtr = nullptr;
+            }
+        }
+    }
+    return Original_SaveNewsItem(newsItem, edx, stream);
+}
+
 // ============================================================================
 // Public Init / Cleanup
 // ============================================================================
@@ -423,13 +441,23 @@ void InitSaveCrashGuard() {
     MH_CreateHook(
         reinterpret_cast<LPVOID>(ADDR_SERIALIZE_DB_OBJ_REF),
         reinterpret_cast<LPVOID>(&Hooked_SerializeDbObjectRef),
-        reinterpret_cast<LPVOID*>(&Original_SerializeDbObjRef)
+        reinterpret_cast<LPVOID*>(&Original_SerializeDbObjectRef)
+    );
+    MH_CreateHook(
+        reinterpret_cast<LPVOID>(ADDR_SAVE_NEWS_ITEM),
+        reinterpret_cast<LPVOID>(&Hooked_SaveNewsItem),
+        reinterpret_cast<LPVOID*>(&Original_SaveNewsItem)
     );
 }
 
 void RemoveSaveCrashGuard() {
-    if (Original_SerializeDbObjRef) {
+    if (Original_SerializeDbObjectRef) {
         MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SERIALIZE_DB_OBJ_REF));
-        Original_SerializeDbObjRef = nullptr;
+        Original_SerializeDbObjectRef = nullptr;
+    }
+    if (Original_SaveNewsItem) {
+        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SAVE_NEWS_ITEM));
+        Original_SaveNewsItem = nullptr;
     }
 }
+
