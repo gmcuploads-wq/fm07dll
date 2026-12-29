@@ -422,48 +422,30 @@ static bool GetAllCompetitions(std::vector<COMP*>& outComps) {
     outComps.clear();
     if (*reinterpret_cast<uint8_t*>(ADDR_DB_INITIALIZED) == 0) return false;
 
+    uintptr_t compTable = *reinterpret_cast<uintptr_t*>(ADDR_G_DATABASE + 0x2C);
+    if (!IsReadablePtr(reinterpret_cast<void*>(compTable), 8)) return false;
+
+    uintptr_t compArray = *reinterpret_cast<uintptr_t*>(compTable + 0x04);
+    if (!IsReadablePtr(reinterpret_cast<void*>(compArray), 12)) return false;
+
+    void** rawComps = *reinterpret_cast<void***>(compArray + 0x04);
+    int    compCnt  = *reinterpret_cast<int*>(compArray + 0x08);
+    if (compCnt <= 0 || compCnt > 25000) return false;
+    if (!IsReadablePtr(rawComps, static_cast<size_t>(compCnt) * sizeof(void*))) return false;
+
     std::unordered_set<COMP*> seen;
+    for (int i = 0; i < compCnt; ++i) {
+        void* item = rawComps[i];
+        if (!IsReadablePtr(item, sizeof(COMP))) continue;
 
-    for (int dbOffset = 0x00; dbOffset <= 0x80; dbOffset += 4) {
-        if (dbOffset == 0x10) continue; // Skip ClubTable
-
-        uintptr_t table = *reinterpret_cast<uintptr_t*>(ADDR_G_DATABASE + dbOffset);
-        if (!IsReadablePtr(reinterpret_cast<void*>(table), 8)) continue;
-
-        void* arr = *reinterpret_cast<void**>(table + 0x04);
-        if (!IsReadablePtr(arr, 12)) continue;
-
-        void** vtable  = *reinterpret_cast<void***>(arr);
-        int    itemCnt = *reinterpret_cast<int*>(reinterpret_cast<uint8_t*>(arr) + 0x08);
-        if (!IsReadablePtr(vtable, 0x30) || itemCnt < 50 || itemCnt > 20000) continue;
-
-        using ArrayGetFn = void*(__thiscall*)(void*, int);
-        auto getItem = reinterpret_cast<ArrayGetFn>(vtable[0x2C / 4]);
-        if (!IsReadablePtr(reinterpret_cast<const void*>(getItem), 4)) continue;
-
-        int validCompHits = 0;
-        for (int i = 0; i < std::min(itemCnt, 30); ++i) {
-            void* item = getItem(arr, i);
-            COMP* c = ResolveDirectComp(item);
-            if (c && c->uid > 0 && c->uid < 20000000 &&
-                c->reputation >= 1 && c->reputation <= 10000) {
-                ++validCompHits;
+        COMP* c = ResolveCompBase(item);
+        if (c && c->reputation >= 500 && c->reputation <= 10000) {
+            if (seen.insert(c).second) {
+                outComps.push_back(c);
             }
-        }
-
-        if (validCompHits >= 15) {
-            for (int i = 0; i < itemCnt; ++i) {
-                COMP* c = ResolveDirectComp(getItem(arr, i));
-                if (c && c->reputation >= 500 && c->reputation <= 10000) {
-                    if (seen.insert(c).second) {
-                        outComps.push_back(c);
-                    }
-                }
-            }
-            if (!outComps.empty()) return true;
         }
     }
-    return false;
+    return !outComps.empty();
 }
 
 
