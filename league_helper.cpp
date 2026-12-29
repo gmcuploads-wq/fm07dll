@@ -152,21 +152,13 @@ namespace {
     }
 
     void __fastcall Hooked_StageAddPromo(void* stageDef, void* /*edx*/, uint32_t targetUid, int spots, int flags) {
-        if (stageDef != nullptr) {
-        void* compPtr = *reinterpret_cast<void**>(reinterpret_cast<uintptr_t>(stageDef) + 0x10);
-        if (compPtr != nullptr) {
-            using GetUid_t = uint32_t (__thiscall*)(void*);
-            uintptr_t vtable = *reinterpret_cast<uintptr_t*>(compPtr);
-            uint32_t compUid = (*reinterpret_cast<GetUid_t*>(vtable + 0x10))(compPtr);
-            if (compUid == 0x16 || compUid == 0x21AA1) {
-                char buf[256];
-                std::snprintf(buf, sizeof(buf),
-                    "[LeagueHelper] StageAddPromo comp=0x%X target=0x%X spots=%d flags=%d ret=0x%p\n",
-                    compUid, targetUid, spots, flags, _ReturnAddress());
-                OutputDebugStringA(buf);
-            }
+        FILE* f = nullptr;
+        if (fopen_s(&f, "league_debug.log", "a") == 0 && f) {
+            std::fprintf(f, "[LeagueHelper] StageAddPromo stage=0x%p target=0x%X spots=%d flags=%d ret=0x%p\n",
+                stageDef, targetUid, spots, flags, _ReturnAddress());
+            std::fclose(f);
         }
-    }
+
         if (g_BuildingSwiGroupStage && targetUid == 0x21AA1) {
             Original_StageAddPromo(stageDef, 0x21AA2, 1, flags);
             return;
@@ -177,6 +169,7 @@ namespace {
         }
         Original_StageAddPromo(stageDef, targetUid, spots, flags);
     }
+
 
     void __fastcall Hooked_StageAddReleg(void* stageDef, void* /*edx*/, uint32_t targetUid, int spots, int flags) {
         // Suppress circular relegation on unlocked lowest tiers
