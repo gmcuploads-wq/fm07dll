@@ -746,8 +746,8 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
                     targetRep = ClampVal(static_cast<double>(natRep) * cupCeiling, 500.0, 10000.0);
                 }
             }
-            // 3. Continental / International Tournament
-            else {
+            // 3. Continental / International Tournament (skip 1000-rep unloaded reserve shells)
+            else if (oldRep > 1000) {
                 targetRep = ClampVal(static_cast<double>(oldRep) + avgActiveCompShift, 500.0, 10000.0);
             }
 
