@@ -422,23 +422,24 @@ static bool GetAllCompetitions(std::vector<COMP*>& outComps) {
     outComps.clear();
     if (*reinterpret_cast<uint8_t*>(ADDR_DB_INITIALIZED) == 0) return false;
 
-    uintptr_t compTable = *reinterpret_cast<uintptr_t*>(ADDR_G_DATABASE + 0x2C);
-    if (!IsReadablePtr(reinterpret_cast<void*>(compTable), 8)) return false;
+    uintptr_t compMgr = *reinterpret_cast<uintptr_t*>(ADDR_G_DATABASE + 0x2C);
+    if (!IsReadablePtr(reinterpret_cast<void*>(compMgr), 8)) return false;
 
-    uintptr_t compArray = *reinterpret_cast<uintptr_t*>(compTable + 0x04);
-    if (!IsReadablePtr(reinterpret_cast<void*>(compArray), 12)) return false;
+    void* compArray = *reinterpret_cast<void**>(compMgr + 0x04);
+    if (!IsReadablePtr(compArray, 12)) return false;
 
-    void** rawComps = *reinterpret_cast<void***>(compArray + 0x04);
-    int    compCnt  = *reinterpret_cast<int*>(compArray + 0x08);
-    if (compCnt <= 0 || compCnt > 25000) return false;
-    if (!IsReadablePtr(rawComps, static_cast<size_t>(compCnt) * sizeof(void*))) return false;
+    void** vtable  = *reinterpret_cast<void***>(compArray);
+    int    itemCnt = *reinterpret_cast<int*>(reinterpret_cast<uint8_t*>(compArray) + 0x08);
+    if (!IsReadablePtr(vtable, 0x30) || itemCnt <= 0 || itemCnt > 25000) return false;
+
+    using ArrayGetFn = void*(__thiscall*)(void*, int);
+    auto getItem = reinterpret_cast<ArrayGetFn>(vtable[0x2C / 4]);
+    if (!IsReadablePtr(reinterpret_cast<const void*>(getItem), 4)) return false;
 
     std::unordered_set<COMP*> seen;
-    for (int i = 0; i < compCnt; ++i) {
-        void* item = rawComps[i];
-        if (!IsReadablePtr(item, sizeof(COMP))) continue;
-
-        COMP* c = ResolveCompBase(item);
+    for (int i = 0; i < itemCnt; ++i) {
+        void* item = getItem(compArray, i);
+        COMP* c = ResolveDirectComp(item);
         if (c && c->reputation >= 500 && c->reputation <= 10000) {
             if (seen.insert(c).second) {
                 outComps.push_back(c);
@@ -447,6 +448,7 @@ static bool GetAllCompetitions(std::vector<COMP*>& outComps) {
     }
     return !outComps.empty();
 }
+
 
 
 // ============================================================================
