@@ -31,13 +31,12 @@ namespace {
     constexpr uintptr_t ADDR_SWI_BUILD_STAGE_DEF  = 0x00D109D0; // __thiscall void* BuildStageDef(void* thisPtr, char stageId, int16_t* numTeams)
 
     constexpr uintptr_t VTABLE_PTR_SWI_PARENT     = 0x0139C654; // PTR_FUN_0139c654 (Swiss 1. Liga Parent 0x24734 vtable)
+    constexpr uintptr_t VTABLE_SWI_PARENT_1F0 = VTABLE_PTR_SWI_PARENT + 0x1F0; // 0x0139C844
     constexpr uintptr_t VTABLE_PTR_SWI_GROUP      = 0x0139C324; // PTR_FUN_0139c324 (Swiss 1. Liga Child Group vtable)
     constexpr uintptr_t VTABLE_SWI_PARENT_INIT    = 0x0139C78C; // +0x138 (vanilla: 0x00C97020 stub)
     constexpr uintptr_t ORIG_SWI_PARENT_INIT      = 0x00C97020;
     constexpr uintptr_t VTABLE_SWI_GROUP_STAGEDEF = 0x0139C464; // +0x140 (vanilla: 0x00EB3990 returns 0)
     constexpr uintptr_t ORIG_SWI_GROUP_STAGEDEF   = 0x00EB3990;
-    constexpr uintptr_t VTABLE_SWI_PARENT_1F0 = VTABLE_PTR_SWI_PARENT + 0x1F0; // 0x0139C844
-    constexpr uintptr_t VTABLE_GER_PARENT_1F0 = VTABLE_PTR_GER_PARENT + 0x1F0; // 0x013B8144
 
     // Germany hooks & vtable addresses
     constexpr uintptr_t ADDR_GER_GET_SETTINGS     = 0x00D5DDC0; // __cdecl void* ger_get_settings()
@@ -46,6 +45,7 @@ namespace {
     constexpr uintptr_t ADDR_GER_BUILD_STAGE_DEF  = 0x00D60400; // __thiscall void* BuildStageDef(void* thisPtr, char stageId, int16_t* numTeams)
 
     constexpr uintptr_t VTABLE_PTR_GER_PARENT     = 0x013B7F54; // PTR_FUN_013b7f54 (German Oberliga Parent 0x84C2F4 vtable)
+    constexpr uintptr_t VTABLE_GER_PARENT_1F0 = VTABLE_PTR_GER_PARENT + 0x1F0; // 0x013B8144
     constexpr uintptr_t VTABLE_PTR_GER_GROUP      = 0x013B75BC; // PTR_FUN_013b75bc (German Oberliga Child Group vtable)
     constexpr uintptr_t VTABLE_GER_PARENT_INIT    = 0x013B808C; // +0x138 (vanilla: 0x00C97020 stub)
     constexpr uintptr_t ORIG_GER_PARENT_INIT      = 0x00C97020;
