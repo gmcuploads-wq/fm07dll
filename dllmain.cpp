@@ -755,7 +755,7 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
             double updatedRep = static_cast<double>(oldRep) + diff * 0.15;
             int finalRep = ClampVal(static_cast<int>(updatedRep + 0.5), 500, 10000);
 
-            if (finalRep == oldRep && std::fabs(diff) >= 4.0) {
+            if (finalRep == oldRep && std::fabs(diff) >= 1.5) {
                 finalRep = ClampVal(oldRep + (diff > 0.0 ? 1 : -1), 500, 10000);
             }
 
