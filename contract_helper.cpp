@@ -17,7 +17,7 @@ constexpr uintptr_t ADDR_CURRENT_YEAR             = 0x0183FFDA; // uint16_t
 constexpr uint16_t  SENTINEL_ROLLING_YEAR         = 0x076C;     // 1900 = Month-to-Month / Rolling
 
 using ProcessPersonContract_t  = void(__fastcall*)(void* thisPtr, void* edx, void* person, void** pContract, uint8_t* outHandled);
-using ReleaseExpiredContract_t = void(__cdecl*)(void* person, void** pContract, int mode);
+using ReleaseExpiredContract_t = void(__cdecl*)(void* person, void** pContract);
 using ClubGetManager_t         = void*(__fastcall*)(void* thisPtr, void* edx, char recursiveFallback);
 
 ProcessPersonContract_t oProcessPersonContract   = nullptr;
@@ -157,12 +157,12 @@ void __fastcall Hook_ProcessPersonContract(void* thisPtr, void* edx, void* perso
                 PersonCanReleaseContract(person, employer))
             {
                 const bool isHuman = PersonIsHuman(person);
-                // Inside Hook_ProcessPersonContract:
                 if (!isHuman || g_Config.ApplyContractExpiryToHuman) {
-                    // mode = 0 frees *pContract inside CONTRACT_MANAGER and unlinks it,
-                    // without zeroing *pContract. Must ALWAYS return immediately afterward,
-                    // matching vanilla FUN_00755fb0 (0x007564E0).
-                    fnReleaseExpiredContract(person, pContract, 0);
+                    fnReleaseExpiredContract(person, pContract);
+                    // Path A (LAB_0074e88c) frees *pContract without setting *pContract = nullptr.
+                    // Zero it explicitly so CONTRACT_MANAGER unlinks the slot, and return immediately
+                    // just like vanilla FUN_00755fb0 (0x007564E0) so we never fall through on a freed contract.
+                    *pContract = nullptr;
                     return;
                 }
             }
