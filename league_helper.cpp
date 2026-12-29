@@ -1,9 +1,11 @@
+// ==================== PART 1 OF 4 ====================
 #include "league_helper.h"
 #include "config.h"
 #include "MinHook.h"
 #include <windows.h>
 #include <cstdint>
 #include <cstring>
+#include <unordered_set>
 
 namespace {
     // Shared engine functions (0x00400000 base)
@@ -11,6 +13,7 @@ namespace {
     constexpr uintptr_t ADDR_COMP_GET_DETAIL_LVL  = 0x00C1FF10; // __thiscall uint8_t GetDetailLevel(void* thisPtr, char checkTmdl, char flag)
     constexpr uintptr_t ADDR_ADD_PLAYABLE_COMP    = 0x00C3A060; // __thiscall void AddPlayableComp(void* settings, uint32_t uid, int tier, int flags)
     constexpr uintptr_t ADDR_COMP_ALLOC           = 0x00B862D0; // __cdecl void* CompAlloc(size_t bytes)
+    constexpr uintptr_t ADDR_COMP_FREE            = 0x00B860E0; // __cdecl void CompFree(void* ptr, size_t bytes)
 
     // Call sites inside FUN_00c3b240 that call FUN_00c1ff10 on top-level competitions:
     constexpr uintptr_t CALLSITE_DETAIL_LVL_1     = 0x00C3B2BC; // E8 4F 4C FE FF -> CALL 0x00C1FF10
@@ -61,6 +64,7 @@ namespace {
     using CompGetDetailLvl_t  = uint8_t (__thiscall*)(void* thisPtr, char checkTmdl, char flag);
     using AddPlayableComp_t   = void (__thiscall*)(void* settings, uint32_t uid, int tier, int flags);
     using CompAlloc_t         = void* (__cdecl*)(size_t bytes);
+    using CompFree_t          = void (__cdecl*)(void* ptr, size_t bytes);
     using SwiLoadGroupTeams_t = uint32_t (__thiscall*)(void* thisPtr, uint32_t stageId);
     using GerLoadGroupTeams_t = uint32_t (__fastcall*)(void* thisPtr);
     using GetSettings_t       = void* (__cdecl*)();
@@ -84,6 +88,7 @@ namespace {
     ContainerCtor_t   Original_GerOberligaCtor  = nullptr;
 
     CompAlloc_t       Original_CompAlloc        = nullptr;
+    CompFree_t        Original_CompFree         = nullptr;
     StageAddPromo_t   Original_StageAddPromo    = nullptr;
     StageAddReleg_t   Original_StageAddReleg    = nullptr;
     StageAddPlayoff_t Original_StageAddPlayoff  = nullptr;
@@ -97,6 +102,9 @@ namespace {
     thread_local bool g_BuildingGerGroupStage   = false;
     thread_local bool g_InGerOberligaCtor       = false;
 
+    SRWLOCK                   g_ExpandedCompLock = SRWLOCK_INIT;
+    std::unordered_set<void*> g_ExpandedCompPtrs;
+// ==================== PART 2 OF 4 ====================
     void WriteProtectedBytes(uintptr_t addr, const void* src, size_t len) {
         DWORD oldProt = 0;
         if (VirtualProtect(reinterpret_cast<LPVOID>(addr), len, PAGE_EXECUTE_READWRITE, &oldProt)) {
@@ -113,9 +121,34 @@ namespace {
 
     void* __cdecl Hooked_CompAlloc(size_t bytes) {
         if (g_InGerOberligaCtor && bytes == 0x1D8) {
-            bytes = 0x1E0;
+            void* ptr = Original_CompAlloc(0x1E0);
+            if (ptr != nullptr) {
+                AcquireSRWLockExclusive(&g_ExpandedCompLock);
+                g_ExpandedCompPtrs.insert(ptr);
+                ReleaseSRWLockExclusive(&g_ExpandedCompLock);
+            }
+            return ptr;
         }
         return Original_CompAlloc(bytes);
+    }
+
+    void __cdecl Hooked_CompFree(void* ptr, size_t bytes) {
+        if (ptr != nullptr && bytes == 0x1D8) {
+            bool wasExpanded = false;
+            AcquireSRWLockExclusive(&g_ExpandedCompLock);
+            auto it = g_ExpandedCompPtrs.find(ptr);
+            if (it != g_ExpandedCompPtrs.end()) {
+                g_ExpandedCompPtrs.erase(it);
+                wasExpanded = true;
+            }
+            ReleaseSRWLockExclusive(&g_ExpandedCompLock);
+
+            if (wasExpanded) {
+                Original_CompFree(ptr, 0x1E0);
+                return;
+            }
+        }
+        Original_CompFree(ptr, bytes);
     }
 
     void* __fastcall Safe_SubCompGetRegion1F0(void* /*thisPtr*/) {
@@ -149,6 +182,7 @@ namespace {
         }
         return 1; // All active groups finished!
     }
+
     void __fastcall Safe_PostInit2C4(void* compPtr) {
         if (compPtr == nullptr) return;
         uintptr_t vtable = *reinterpret_cast<uintptr_t*>(compPtr);
@@ -187,7 +221,7 @@ namespace {
         }
         return Native_CompGetDetailLvl(thisPtr, checkTmdl, flag);
     }
-
+// ==================== PART 3 OF 4 ====================
     void __fastcall Hooked_StageAddPromo(void* stageDef, void* /*edx*/, uint32_t targetUid, int spots, int flags) {
         if (g_BuildingSwiGroupStage && targetUid == 0x21AA1) {
             Original_StageAddPromo(stageDef, 0x21AA2, 1, flags);
@@ -260,6 +294,7 @@ namespace {
         }
         return stageDef;
     }
+
     // Virtual slot +0x138 on PTR_FUN_0139c654 (Swiss 1. Liga Parent Container 0x24734):
     void __fastcall SwiFirstLeague_InitTeams(void* parentPtr, void* /*edx*/, uint32_t /*flag*/) {
         if (parentPtr == nullptr) return;
@@ -373,10 +408,11 @@ namespace {
         uint8_t maxByte = enable ? 0x16 : 0xFF;
 
         for (int i = 0; i < 8; ++i) {
-            WriteProtectedBytes(kFirstMaxImmAddr + i * kBlockStride, &maxByte, sizeof(maxByte));
-        }
+        WriteProtectedBytes(kFirstMaxImmAddr + i * kBlockStride, &maxByte, sizeof(maxByte));
     }
+}
 
+// ==================== PART 4 OF 4 ====================
     // ========================================================================
     // Switzerland (Tier 3: Swiss First League Groups 1-3)
     // ========================================================================
@@ -444,27 +480,33 @@ namespace LeagueHelper {
             PatchGermanMinTeamsBytes(true);
             PatchGermanVtable(true);
             MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_COMP_ALLOC),        reinterpret_cast<LPVOID>(&Hooked_CompAlloc),        reinterpret_cast<LPVOID*>(&Original_CompAlloc));
+            MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_COMP_FREE),         reinterpret_cast<LPVOID>(&Hooked_CompFree),         reinterpret_cast<LPVOID*>(&Original_CompFree));
             MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_GER_GET_SETTINGS),  reinterpret_cast<LPVOID>(&Hooked_GerGetSettings),  reinterpret_cast<LPVOID*>(&Original_GerGetSettings));
             MH_CreateHook(reinterpret_cast<LPVOID>(ADDR_GER_OBERLIGA_CTOR), reinterpret_cast<LPVOID>(&Hooked_GerOberligaCtor), reinterpret_cast<LPVOID*>(&Original_GerOberligaCtor));
         }
     }
+
     void RemoveHooks() {
         bool anyEnabled = g_Config.EnableSwissFirstLeague || g_Config.EnableGermanOberliga;
         if (!anyEnabled) return;
-            PatchSharedCallSites(false);
-            MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_PROMO));
-            MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_RELEG));
-            MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_PLAYOFF));
+
+        PatchSharedCallSites(false);
+        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_PROMO));
+        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_RELEG));
+        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_STAGE_ADD_PLAYOFF));
+
         if (g_Config.EnableSwissFirstLeague) {
             PatchSwissVtable(false);
             PatchSwissMinTeamsBytes(false);
             MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SWI_GET_SETTINGS));
             MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SWI_FIRST_LEAGUE));
         }
+
         if (g_Config.EnableGermanOberliga) {
             PatchGermanVtable(false);
             PatchGermanMinTeamsBytes(false);
             MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_COMP_ALLOC));
+            MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_COMP_FREE));
             MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_GER_GET_SETTINGS));
             MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_GER_OBERLIGA_CTOR));
         }
