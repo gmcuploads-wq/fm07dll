@@ -689,7 +689,6 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
             }
         }
     }
-}
     // ========================================================================
     // PASS 2: Scale All Other Competitions (Domestic Cups, Continental, Parent)
     // ========================================================================
@@ -770,7 +769,7 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
             }
         }
     }
-
+}
 
 // ============================================================================
 // Hooks: CLUB_FINANCE Income Ledgers -> Dynamic TV, Prize & Sponsor Scaling
