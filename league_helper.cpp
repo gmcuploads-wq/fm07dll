@@ -222,30 +222,6 @@ namespace {
         return stageDef;
     }
 
-    // MinHook detour on 0x00D60400 to balance Regionalliga Nord (0x1A: 4 down) & Sud (0x1B: 3 down) = 7 total
-    void* __fastcall Hooked_RegionalligaBuildStageDef(void* thisPtr, void* /*edx*/, char stageId, int16_t* numTeams) {
-        if (!g_BuildingGerGroupStage && g_Config.EnableGermanOberliga && thisPtr != nullptr && stageId == 0) {
-            using GetUid_t = uint32_t (__thiscall*)(void*);
-            uintptr_t vtable = *reinterpret_cast<uintptr_t*>(thisPtr);
-            uint32_t uid = (*reinterpret_cast<GetUid_t*>(vtable + 0x10))(thisPtr);
-
-            if (uid == 0x1A) {
-                g_PendingGerRelegSpots = 4; // Regionalliga Nord: 4 down
-            } else if (uid == 0x1B) {
-                g_PendingGerRelegSpots = 3; // Regionalliga Sud: 3 down
-            }
-        }
-
-        void* stageDef = Original_GerBuildStageDef(thisPtr, stageId, numTeams);
-
-        if (g_PendingGerRelegSpots > 0 && stageDef != nullptr) {
-            // Sync table "R" shading rows (stageDef + 0x14) with the balanced relegation count
-            *reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(stageDef) + 0x14) = static_cast<uint8_t>(g_PendingGerRelegSpots);
-        }
-        g_PendingGerRelegSpots = -1;
-        return stageDef;
-    }
-
     // Virtual slot +0x138 on PTR_FUN_0139c654 (Swiss 1. Liga Parent Container 0x24734):
     void __fastcall SwiFirstLeague_InitTeams(void* parentPtr, void* /*edx*/, uint32_t /*flag*/) {
         if (parentPtr == nullptr) return;
