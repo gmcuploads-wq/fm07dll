@@ -32,8 +32,36 @@ static GenNewgenProfile_t Original_GenNewgenProfile = nullptr;
 // Pointer Validation & Thread Synchronization
 // ----------------------------------------------------------------------------
 static inline bool IsValidPtr(uintptr_t ptr, size_t size = 16) {
-    return (ptr >= 0x00100000 && ptr <= 0x7FFEFFFF && size > 0 && ptr <= UINTPTR_MAX - size);
+    if (ptr < 0x00100000 || ptr > 0x7FFEFFFF || size == 0 || ptr > UINTPTR_MAX - size) {
+        return false;
+    }
+
+    uintptr_t cur = ptr;
+    uintptr_t end = ptr + size;
+    while (cur < end) {
+        MEMORY_BASIC_INFORMATION mbi{};
+        if (VirtualQuery(reinterpret_cast<LPCVOID>(cur), &mbi, sizeof(mbi)) == 0) {
+            return false;
+        }
+        if (mbi.State != MEM_COMMIT) {
+            return false;
+        }
+        DWORD prot = mbi.Protect & 0xFF;
+        bool readable = (prot == PAGE_READONLY || prot == PAGE_READWRITE ||
+                         prot == PAGE_WRITECOPY || prot == PAGE_EXECUTE_READ ||
+                         prot == PAGE_EXECUTE_READWRITE || prot == PAGE_EXECUTE_WRITECOPY);
+        if (!readable) {
+            return false;
+        }
+        uintptr_t regionEnd = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+        if (regionEnd <= cur) {
+            return false;
+        }
+        cur = regionEnd;
+    }
+    return true;
 }
+
 
 static CRITICAL_SECTION s_Lock;
 static bool s_LockInit = false;
