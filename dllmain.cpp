@@ -399,26 +399,48 @@ static bool GetClubArray(void*** outRawClubs, int* outClubCnt) {
 
 static void* g_FinanceManager = nullptr;
 
+static COMP* ResolveDirectComp(void* ptr) {
+    if (!IsReadablePtr(ptr, sizeof(COMP))) return nullptr;
+    COMP* direct = reinterpret_cast<COMP*>(ptr);
+    if (direct->reputation >= 1 && direct->reputation <= 10000 &&
+        (direct->parent_comp == nullptr || IsReadablePtr(direct->parent_comp, sizeof(COMP))) &&
+        (direct->nation == nullptr || IsReadablePtr(direct->nation, 0x20))) {
+        return direct;
+    }
+    if (IsReadablePtr(ptr, 0xA0 + sizeof(COMP))) {
+        COMP* embeddedA0 = reinterpret_cast<COMP*>(reinterpret_cast<uint8_t*>(ptr) + 0xA0);
+        if (embeddedA0->reputation >= 1 && embeddedA0->reputation <= 10000 &&
+            (embeddedA0->parent_comp == nullptr || IsReadablePtr(embeddedA0->parent_comp, sizeof(COMP))) &&
+            (embeddedA0->nation == nullptr || IsReadablePtr(embeddedA0->nation, 0x20))) {
+            return embeddedA0;
+        }
+    }
+    return nullptr;
+}
+
 static bool GetAllCompetitions(std::vector<COMP*>& outComps) {
     outComps.clear();
     if (*reinterpret_cast<uint8_t*>(ADDR_DB_INITIALIZED) == 0) return false;
     if (!IsReadablePtr(g_FinanceManager, 0x10)) return false;
 
-    // FINANCE_MANAGER + 0x0C holds COMP_MANAGER* (verified from FUN_0076a3e0)
     void* compMgr = *reinterpret_cast<void**>(reinterpret_cast<uint8_t*>(g_FinanceManager) + 0x0C);
     if (!IsReadablePtr(compMgr, 8)) return false;
 
-    uintptr_t compArray = *reinterpret_cast<uintptr_t*>(reinterpret_cast<uint8_t*>(compMgr) + 0x04);
-    if (!IsReadablePtr(reinterpret_cast<void*>(compArray), 12)) return false;
+    void* compArray = *reinterpret_cast<void**>(reinterpret_cast<uint8_t*>(compMgr) + 0x04);
+    if (!IsReadablePtr(compArray, 12)) return false;
 
-    void** rawItems = *reinterpret_cast<void***>(compArray + 0x04);
-    int    itemCnt  = *reinterpret_cast<int*>(compArray + 0x08);
-    if (itemCnt <= 0 || itemCnt > 25000) return false;
-    if (!IsReadablePtr(rawItems, static_cast<size_t>(itemCnt) * sizeof(void*))) return false;
+    void** vtable = *reinterpret_cast<void***>(compArray);
+    int    itemCnt = *reinterpret_cast<int*>(reinterpret_cast<uint8_t*>(compArray) + 0x08);
+    if (!IsReadablePtr(vtable, 0x30) || itemCnt <= 0 || itemCnt > 25000) return false;
+
+    using ArrayGetFn = void*(__thiscall*)(void*, int);
+    auto getItem = reinterpret_cast<ArrayGetFn>(vtable[0x2C / 4]);
+    if (!IsReadablePtr(reinterpret_cast<const void*>(getItem), 4)) return false;
 
     std::unordered_set<COMP*> seen;
     for (int i = 0; i < itemCnt; ++i) {
-        COMP* c = ResolveCompBase(rawItems[i]);
+        void* item = getItem(compArray, i);
+        COMP* c = ResolveDirectComp(item);
         if (c && c->reputation >= 500 && c->reputation <= 10000) {
             if (seen.insert(c).second) {
                 outComps.push_back(c);
