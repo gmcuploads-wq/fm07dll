@@ -27,6 +27,7 @@ constexpr uintptr_t ADDR_READ_UINT32             = 0x00DDBEF0; // FUN_00ddbef0
 constexpr uintptr_t ADDR_SERIALIZE_DB_OBJ_REF    = 0x00B0FD30; // FUN_00b0fd30 (__stdcall, 2 args)
 constexpr uintptr_t ADDR_SERIALIZE_COMP_REF      = 0x00B23E60; // __thiscall uint32_t SerializeCompRef(void* thisPtr, void* compPtr, void* stream, uint8_t flags)
 constexpr uintptr_t ADDR_SAVE_NEWS_ITEM          = 0x005FF7C0; // FUN_005ff7c0 (__thiscall, 1 arg -> RET 4)
+constexpr uintptr_t ADDR_SEND_NEWS_TO_UNEMPLOYED = 0x007FFAE0; // FUN_007ffae0 (__thiscall, 1 stack arg -> RET 4)
 constexpr uintptr_t ADDR_SEND_NEWS_TO_HUMANS     = 0x00800990; // FUN_00800990 (__thiscall, 3 args -> RET 0x0C)
 constexpr uintptr_t VTABLE_MANAGER_APPT_NEWS     = 0x0104D614; // PTR_FUN_0104d614 (FUN_00609070 news class)
 
@@ -67,6 +68,7 @@ using SerializeDbObjRef_t = uint8_t(__stdcall*)(void* dbObj, void* stream);
 using SaveNewsItem_t      = uint8_t(__fastcall*)(uint8_t* newsItem, void* edx, void* stream);
 using SerializeCompRef_t  = uint32_t(__thiscall*)(void* thisPtr, void* compPtr, void* stream, uint8_t flags);
 using SendNewsToHumans_t  = uint8_t(__fastcall*)(void* thisPtr, void* edx, void* newsItem, void* club, char priority);
+using SendNewsToUnemployed_t = uint32_t(__fastcall*)(void* thisPtr, void* edx, void* newsItem);
 
 static WriteCompressed_t  Original_WriteCompressed  = nullptr;
 static ReadCompressed_t   Original_ReadCompressed   = nullptr;
@@ -78,6 +80,7 @@ static const ReadUint32_t    Native_ReadUint32          = reinterpret_cast<ReadU
 static SerializeDbObjRef_t Original_SerializeDbObjRef = nullptr;
 static SaveNewsItem_t      Original_SaveNewsItem      = nullptr;
 static SendNewsToHumans_t  Original_SendNewsToHumans  = nullptr;
+static SendNewsToUnemployed_t Original_SendNewsToUnemployed = nullptr;
 SerializeCompRef_t         Original_SerializeCompRef  = nullptr;
 
 // ============================================================================
@@ -442,6 +445,30 @@ static uint8_t __fastcall Hooked_SendNewsToHumans(
     return Original_SendNewsToHumans(thisPtr, nullptr, newsItem, club, priority);
 }
 
+static inline bool IsBrokenManagerApptNews(void* newsItem) {
+    if (newsItem == nullptr || !IsValidDbObjectPtr(newsItem)) {
+        return false;
+    }
+    uintptr_t vtable = *reinterpret_cast<uintptr_t*>(newsItem);
+    if (vtable != VTABLE_MANAGER_APPT_NEWS) {
+        return false;
+    }
+    void* newsClub   = *reinterpret_cast<void**>(reinterpret_cast<uintptr_t>(newsItem) + 0x28);
+    void* newsPerson = *reinterpret_cast<void**>(reinterpret_cast<uintptr_t>(newsItem) + 0x30);
+    return (newsClub == nullptr || newsPerson == nullptr);
+}
+
+static uint32_t __fastcall Hooked_SendNewsToUnemployed(
+    void* thisPtr,
+    void* /*edx*/,
+    void* newsItem)
+{
+    if (IsBrokenManagerApptNews(newsItem)) {
+        return 1; // Matches FUN_007ffae0 return value (AL = 1) without queuing to unemployed humans
+    }
+    return Original_SendNewsToUnemployed(thisPtr, nullptr, newsItem);
+}
+
 // ============================================================================
 // Public Init / Cleanup
 // ============================================================================
@@ -494,6 +521,11 @@ void InitSaveCrashGuard() {
         reinterpret_cast<LPVOID>(&Hooked_SendNewsToHumans),
         reinterpret_cast<LPVOID*>(&Original_SendNewsToHumans)
     );
+    MH_CreateHook(
+    reinterpret_cast<LPVOID>(ADDR_SEND_NEWS_TO_UNEMPLOYED),
+    reinterpret_cast<LPVOID>(&Hooked_SendNewsToUnemployed),
+    reinterpret_cast<LPVOID*>(&Original_SendNewsToUnemployed)
+    );
 }
 
 void RemoveSaveCrashGuard() {
@@ -508,5 +540,9 @@ void RemoveSaveCrashGuard() {
     if (Original_SendNewsToHumans) {
         MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SEND_NEWS_TO_HUMANS));
         Original_SendNewsToHumans = nullptr;
+    }
+    if (Original_SendNewsToUnemployed) {
+    MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SEND_NEWS_TO_UNEMPLOYED));
+    Original_SendNewsToUnemployed = nullptr;
     }
 }
