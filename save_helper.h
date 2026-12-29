@@ -3,3 +3,5 @@
 
 void InitSaveHelperHooks();
 void RemoveSaveHelperHooks();
+void InitSaveCrashGuard();
+void RemoveSaveCrashGuard();
