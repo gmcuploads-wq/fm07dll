@@ -147,17 +147,21 @@ struct MatchCounters {
 };
 
 struct BaseSliders {
-    int8_t  mentality      = 0;
-    int8_t  directness     = 0;
-    int8_t  width          = 0;
-    int8_t  tempo          = 0;
-    int8_t  creative       = 0;
-    int8_t  timeWasting    = 0;
-    int8_t  pressing       = 0;
-    uint8_t primaryForm    = 0;
-    bool    hasPrimaryForm = false;
-    int     lastTick       = -1;
-    bool    captured       = false;
+    int8_t   mentality      = 0;
+    int8_t   directness     = 0;
+    int8_t   width          = 0;
+    int8_t   tempo          = 0;
+    int8_t   creative       = 0;
+    int8_t   timeWasting    = 0;
+    int8_t   pressing       = 0;
+    int32_t  formationId    = 0;
+    uint8_t  formationSlot  = 0;
+    uint8_t  primaryForm    = 0;
+    uint16_t slotRoles[11]  = {};
+    uint16_t slotRoles2[11] = {};
+    bool     hasFormation   = false;
+    int      lastTick       = -1;
+    bool     captured       = false;
 };
 
 static std::unordered_map<int, MatchCounters> s_MatchTable;
@@ -435,11 +439,30 @@ static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/, int para
         return;
     }
 
-    // param == 1 is pre-match setup (from 0x006AC37D); param == 0 is in-match tactical re-eval!
-    if (g_Config.FreezeAITactics && (param & 1) == 0 &&
-        IsValidPtr(matchPtr, 0x653B0) &&
-        ((*reinterpret_cast<uint8_t*>(t + 0x970)) & 3) == 0) {
+    bool isAI = (((*reinterpret_cast<uint8_t*>(t + 0x970)) & 3) == 0);
 
+    // Pre-match setup (param & 1 != 0): run vanilla setup, then snapshot kickoff formation
+    if ((param & 1) != 0) {
+        Original_AISetFormation(team, param);
+        EnforceFrozenSliders(t, matchPtr);
+
+        if (isAI && IsValidPtr(matchPtr, 0x653B0)) {
+            ScopedLock lock;
+            BaseSliders& base = s_BaseSliders[MakeTeamKey(static_cast<int>(matchPtr), t)];
+            base.formationId   = *reinterpret_cast<int32_t*>(t + 0xF6C);
+            base.formationSlot = *reinterpret_cast<uint8_t*>(t + 0xF74);
+            base.primaryForm   = *reinterpret_cast<uint8_t*>(t + 0x969);
+            memcpy(base.slotRoles,  reinterpret_cast<void*>(t + 0x900), sizeof(base.slotRoles));
+            memcpy(base.slotRoles2, reinterpret_cast<void*>(t + 0x92E), sizeof(base.slotRoles2));
+            base.hasFormation  = (base.formationId != 0);
+        }
+        return;
+    }
+
+    // In-match tactical evaluation (param == 0)
+    Original_AISetFormation(team, param);
+
+    if (g_Config.FreezeAITactics && isAI && IsValidPtr(matchPtr, 0x653B0)) {
         bool hasInjury  = (*reinterpret_cast<int8_t*>(t + 0x984) != 0);
         bool hasRedCard = (*reinterpret_cast<int8_t*>(t + 0x974) != 0);
 
@@ -452,32 +475,33 @@ static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/, int para
         }
 
         if (!hasRedCard && !hasInjury) {
-            // Do NOT zero +0x96A..+0x96C (other match functions read those slots).
-            // Temporarily neutralize urgency triggers (+0x967, +0x978 goals, +0x9E8 GD)
-            // so FUN_00a75e00 keeps the team's primary formation without panic 4-2-4 flips.
-            uint8_t savedFlag967 = *reinterpret_cast<uint8_t*>(t + 0x967);
-            int32_t savedGoals   = *reinterpret_cast<int32_t*>(t + 0x978);
-            int32_t savedGD      = *reinterpret_cast<int32_t*>(t + 0x9E8);
-
-            *reinterpret_cast<uint8_t*>(t + 0x967) = 1;
-            *reinterpret_cast<int32_t*>(t + 0x978) = 0;
-            *reinterpret_cast<int32_t*>(t + 0x9E8) = 0;
-
-            Original_AISetFormation(team, param);
-
-            *reinterpret_cast<uint8_t*>(t + 0x967) = savedFlag967;
-            *reinterpret_cast<int32_t*>(t + 0x978) = savedGoals;
-            *reinterpret_cast<int32_t*>(t + 0x9E8) = savedGD;
-
-            EnforceFrozenSliders(t, matchPtr);
-
-            ScopedLock lock;
-            GetMatchCountersLocked(static_cast<int>(matchPtr)).rubberbandCapped++;
-            return;
+            bool restoredForm = false;
+            {
+                ScopedLock lock;
+                BaseSliders& base = s_BaseSliders[MakeTeamKey(static_cast<int>(matchPtr), t)];
+                if (base.hasFormation) {
+                    int32_t curForm = *reinterpret_cast<int32_t*>(t + 0xF6C);
+                    if (curForm != base.formationId) {
+                        *reinterpret_cast<int32_t*>(t + 0xF6C) = base.formationId;
+                        *reinterpret_cast<int32_t*>(t + 0xF70) = base.formationId;
+                        *reinterpret_cast<uint8_t*>(t + 0xF74) = base.formationSlot;
+                        if (base.primaryForm != 0) {
+                            *reinterpret_cast<uint8_t*>(t + 0x969) = base.primaryForm;
+                        }
+                        memcpy(reinterpret_cast<void*>(t + 0x900), base.slotRoles,  sizeof(base.slotRoles));
+                        memcpy(reinterpret_cast<void*>(t + 0x92E), base.slotRoles2, sizeof(base.slotRoles2));
+                        GetMatchCountersLocked(static_cast<int>(matchPtr)).rubberbandCapped++;
+                        restoredForm = true;
+                    }
+                }
+            }
+            if (restoredForm && Original_UpdateTactics) {
+                Hooked_UpdateTactics(team, nullptr);
+                return;
+            }
         }
     }
 
-    Original_AISetFormation(team, param);
     EnforceFrozenSliders(t, matchPtr);
 }
 
