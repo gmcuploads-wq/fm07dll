@@ -419,30 +419,26 @@ static void __fastcall Hooked_UpdateTactics(void* team, void* /*edx*/) {
     EnforceFrozenSliders(t, matchPtr);
 }
 
-using AISetFormation_t = void(__thiscall*)(void* team);
+using AISetFormation_t = void(__thiscall*)(void* team, int param);
 static AISetFormation_t Original_AISetFormation = nullptr;
 
-static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/) {
+static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/, int param) {
     uintptr_t t = reinterpret_cast<uintptr_t>(team);
     if (!IsValidPtr(t, 0xF78)) {
-        Original_AISetFormation(team);
+        Original_AISetFormation(team, param);
         return;
     }
 
     uintptr_t matchPtr = *reinterpret_cast<uintptr_t*>(t + 0x64);
     if (!IsHumanInvolvedMatch(matchPtr, t)) {
-        Original_AISetFormation(team);
+        Original_AISetFormation(team, param);
         return;
     }
 
-    uintptr_t retAddr = reinterpret_cast<uintptr_t>(_ReturnAddress());
-    bool isMatchSetupCaller = (retAddr >= 0x006AA1C0 && retAddr <= 0x006AD500);
-
-    if (g_Config.FreezeAITactics && !isMatchSetupCaller &&
+    // param == 1 is pre-match setup (from 0x006AC37D); param == 0 is in-match tactical re-eval!
+    if (g_Config.FreezeAITactics && (param & 1) == 0 &&
         IsValidPtr(matchPtr, 0x653B0) &&
         ((*reinterpret_cast<uint8_t*>(t + 0x970)) & 3) == 0) {
-
-        int currentTick = *reinterpret_cast<int*>(matchPtr + 0x5F254);
 
         bool hasInjury  = (*reinterpret_cast<int8_t*>(t + 0x984) != 0);
         bool hasRedCard = (*reinterpret_cast<int8_t*>(t + 0x974) != 0);
@@ -455,7 +451,7 @@ static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/) {
             }
         }
 
-        if (currentTick > 0 && !hasRedCard && !hasInjury) {
+        if (!hasRedCard && !hasInjury) {
             // Do NOT zero +0x96A..+0x96C (other match functions read those slots).
             // Temporarily neutralize urgency triggers (+0x967, +0x978 goals, +0x9E8 GD)
             // so FUN_00a75e00 keeps the team's primary formation without panic 4-2-4 flips.
@@ -467,7 +463,7 @@ static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/) {
             *reinterpret_cast<int32_t*>(t + 0x978) = 0;
             *reinterpret_cast<int32_t*>(t + 0x9E8) = 0;
 
-            Original_AISetFormation(team);
+            Original_AISetFormation(team, param);
 
             *reinterpret_cast<uint8_t*>(t + 0x967) = savedFlag967;
             *reinterpret_cast<int32_t*>(t + 0x978) = savedGoals;
@@ -481,7 +477,7 @@ static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/) {
         }
     }
 
-    Original_AISetFormation(team);
+    Original_AISetFormation(team, param);
     EnforceFrozenSliders(t, matchPtr);
 }
 
