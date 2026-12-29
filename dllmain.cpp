@@ -454,7 +454,6 @@ static bool GetAllCompetitions(std::vector<std::pair<void*, COMP*>>& outComps) {
     return !outComps.empty();
 }
 
-
 // ============================================================================
 // Save State Synchronization & Baseline Reputation Capture
 // ============================================================================
@@ -512,6 +511,7 @@ static void SyncDatabaseSession(int16_t currentYear) {
         }
     }
 }
+
 // ============================================================================
 // Hook: FUN_0076b520 -> Annual Dynamic League, Cup & Nation Reputation Engine
 // ============================================================================
@@ -519,6 +519,177 @@ template <typename T>
 static inline T ClampVal(T val, T lo, T hi) {
     return (val < lo) ? lo : ((val > hi) ? hi : val);
 }
+
+static void RecalculateLeagueReputations(int16_t currentYear) {
+    void** rawClubs = nullptr;
+    int    clubCnt  = 0;
+    if (!GetClubArray(&rawClubs, &clubCnt)) return;
+
+    struct ClubEntry {
+        void*   ptr;
+        int16_t rep;
+        int     delta;
+    };
+
+    std::unordered_map<COMP*, std::vector<ClubEntry>>           leagueClubs;
+    std::unordered_map<COMP*, void*>                            compToOuter;
+    std::unordered_map<COMP*, std::unordered_map<uint8_t*, int>> leagueNationVotes;
+
+    for (int i = 0; i < clubCnt; ++i) {
+        void* outerClub = rawClubs[i];
+        if (!IsReadablePtr(outerClub, 0x20)) continue;
+
+        int16_t clubRep = Native_GetClubReputation(outerClub);
+        int delta = 0;
+        if (clubRep > 0 && clubRep <= 10000) {
+            auto prevIt = g_PrevClubRep.find(outerClub);
+            if (prevIt != g_PrevClubRep.end()) {
+                delta = static_cast<int>(clubRep) - static_cast<int>(prevIt->second);
+            }
+            g_PrevClubRep[outerClub] = clubRep;
+        }
+
+        void* outerDiv   = Native_GetClubDivision(outerClub);
+        COMP* targetComp = ResolveCompBase(outerDiv);
+        if (!targetComp) continue;
+
+        compToOuter[targetComp] = outerDiv;
+
+        if (clubRep > 0 && clubRep <= 10000) {
+            leagueClubs[targetComp].push_back({ outerClub, clubRep, delta });
+        }
+
+        uint8_t* nat = GetClubNation(outerClub);
+        if (nat != nullptr) {
+            leagueNationVotes[targetComp][nat] += 1;
+        }
+    }
+
+    static std::string repLogPath = GetGameFolderPath("fm07_reputation.log");
+    FILE* logFile = nullptr;
+    fopen_s(&logFile, repLogPath.c_str(), "w");
+
+    if (logFile) {
+        fprintf(logFile, "=== Season Rollover %d (June 25) | Active Divisions: %zu ===\n",
+            currentYear, leagueClubs.size());
+        fflush(logFile);
+    }
+
+    std::unordered_set<uint8_t*> updatedNations;
+    int updatedCount = 0;
+
+    // ========================================================================
+    // PASS 1: Active League Divisions & Nation Reputations / Youth Ratings
+    // ========================================================================
+    for (auto& kv : leagueClubs) {
+        COMP* comp = kv.first;
+        std::vector<ClubEntry>& clubs = kv.second;
+        int count = static_cast<int>(clubs.size());
+        if (!IsReadablePtr(comp, sizeof(COMP)) || count < 6 || count > 32) continue;
+
+        int oldRep = comp->reputation;
+        if (oldRep < 500 || oldRep > 10000) continue;
+
+        if (g_BaselineCompRep.find(comp) == g_BaselineCompRep.end()) {
+            g_BaselineCompRep[comp] = oldRep;
+        }
+
+        void*   outerDiv = compToOuter[comp];
+        int32_t realUid  = Native_GetCompUID(outerDiv, comp);
+        int8_t  divLevel = IsReadablePtr(outerDiv, 0xE6)
+            ? *reinterpret_cast<int8_t*>(reinterpret_cast<uint8_t*>(outerDiv) + 0xE4)
+            : comp->division_level;
+
+        std::sort(clubs.begin(), clubs.end(), [](const ClubEntry& a, const ClubEntry& b) {
+            return a.rep > b.rep;
+        });
+
+        double weightedSum = 0.0;
+        double totalWeight = 0.0;
+        double topDeltaSum = 0.0;
+        int eliteCount = std::min(count, 6);
+
+        for (int j = 0; j < count; ++j) {
+            double w = (j < eliteCount) ? 3.5 : 1.0;
+            weightedSum += static_cast<double>(clubs[j].rep) * w;
+            totalWeight += w;
+            if (j < eliteCount) {
+                topDeltaSum += static_cast<double>(clubs[j].delta);
+            }
+        }
+
+        double prestigeOffset = (divLevel == 1 || oldRep >= 6500) ? 1350.0 : 850.0;
+        double targetRep  = std::min(10000.0, (weightedSum / totalWeight) + prestigeOffset);
+        double updatedRep = static_cast<double>(oldRep) + (targetRep - static_cast<double>(oldRep)) * 0.05;
+
+        int euroBonus = 0;
+        double avgTopGain = topDeltaSum / static_cast<double>(eliteCount);
+        if (avgTopGain > 20.0) {
+            double rawBonus = std::min(150.0, (avgTopGain - 20.0) * 1.25);
+            euroBonus = static_cast<int>(rawBonus + 0.5);
+            updatedRep += static_cast<double>(euroBonus);
+        }
+
+        int finalRep = ClampVal(static_cast<int>(updatedRep + 0.5), 500, 10000);
+        if (finalRep == oldRep) continue;
+
+        comp->reputation = static_cast<int16_t>(finalRep);
+        ++updatedCount;
+
+        uint8_t* nat = nullptr;
+        int bestVotes = 0;
+        for (const auto& nv : leagueNationVotes[comp]) {
+            if (nv.second > bestVotes) {
+                bestVotes = nv.second;
+                nat = nv.first;
+            }
+        }
+
+        int oldYouth = 0;
+        int newYouth = 0;
+
+        if ((divLevel == 1 || oldRep >= 6500) && nat != nullptr && updatedNations.insert(nat).second) {
+            int16_t* natRepPtr   = reinterpret_cast<int16_t*>(nat + 0x0E);
+            int16_t* natYouthPtr = reinterpret_cast<int16_t*>(nat + 0x14);
+
+            int oldNatRep = *natRepPtr;
+            double updatedNat = static_cast<double>(oldNatRep) +
+                                (static_cast<double>(finalRep) - static_cast<double>(oldNatRep)) * 0.10;
+            *natRepPtr = static_cast<int16_t>(ClampVal(static_cast<int>(updatedNat + 0.5), 100, 10000));
+
+            oldYouth = *natYouthPtr;
+            newYouth = oldYouth;
+            double targetYouth = 25.0 + (static_cast<double>(finalRep) / 10000.0) * 140.0;
+            double gap = targetYouth - static_cast<double>(oldYouth);
+
+            if (finalRep > oldRep && gap > 4.0) {
+                int step = ClampVal(static_cast<int>(gap * 0.06 + 0.5), 1, 2);
+                newYouth = ClampVal(oldYouth + step, 15, 195);
+            } else if (finalRep < oldRep && gap < -4.0) {
+                int step = ClampVal(static_cast<int>(gap * 0.06 - 0.5), -2, -1);
+                newYouth = ClampVal(oldYouth + step, 15, 195);
+            }
+            *natYouthPtr = static_cast<int16_t>(newYouth);
+        }
+
+        if (logFile) {
+            if (oldYouth > 0 && newYouth != oldYouth) {
+                                fprintf(
+                    logFile,
+                    "  [UID %6d | %2d clubs] %4d -> %4d (%+d, Surge +%d) | 1-20: %.2f -> %.2f | Youth: %3d -> %3d (%+d)\n",
+                    realUid, count, oldRep, finalRep, finalRep - oldRep, euroBonus,
+                    oldRep / 500.0, finalRep / 500.0, oldYouth, newYouth, newYouth - oldYouth
+                );
+            } else {
+                fprintf(
+                    logFile,
+                    "  [UID %6d | %2d clubs] %4d -> %4d (%+d, Surge +%d) | 1-20: %.2f -> %.2f\n",
+                    realUid, count, oldRep, finalRep, finalRep - oldRep, euroBonus,
+                    oldRep / 500.0, finalRep / 500.0
+                );
+            }
+        }
+    }
 
     // ========================================================================
     // PASS 2: Scale All Other Competitions (Domestic Cups, Continental, Parent)
@@ -606,47 +777,11 @@ static inline T ClampVal(T val, T lo, T hi) {
             }
         }
     }
-    // ========================================================================
-    // PASS 2: Scale All Other Competitions (Domestic Cups, Continental, Parent)
-    // ========================================================================
-    double leagueDeltaSum = 0.0;
-    int    leagueDeltaCnt = 0;
-    for (const auto& kv : leagueClubs) {
-        COMP* c = kv.first;
-        auto baseIt = g_BaselineCompRep.find(c);
-        if (baseIt != g_BaselineCompRep.end() && baseIt->second > 0) {
-            leagueDeltaSum += (static_cast<double>(c->reputation) - static_cast<double>(baseIt->second));
-            ++leagueDeltaCnt;
-        }
-    }
-    double avgActiveCompShift = (leagueDeltaCnt > 0) ? (leagueDeltaSum / static_cast<double>(leagueDeltaCnt)) : 0.0;
 
-    std::vector<std::pair<void*, COMP*>> allComps;
-    int cupUpdatedCount = 0;
-
-    if (GetAllCompetitions(allComps)) {
-        for (const auto& entry : allComps) {
-            void* outerItem = entry.first;
-            COMP* comp      = entry.second;
-            if (leagueClubs.find(comp) != leagueClubs.end()) continue;
-            // ... existing scaling math ...
-            if (finalRep != oldRep) {
-                comp->reputation = static_cast<int16_t>(finalRep);
-                ++cupUpdatedCount;
-
-                if (logFile) {
-                    int32_t uid = Native_GetCompUID(outerItem, comp);
-                    uint8_t realType = IsReadablePtr(outerItem, 0xAA)
-                        ? *reinterpret_cast<uint8_t*>(reinterpret_cast<uint8_t*>(outerItem) + 0xA9)
-                        : comp->comp_type;
-                    fprintf(logFile,
-                        "  [COMP UID %6d | Type %2d] %4d -> %4d (%+d) | 1-20: %.2f -> %.2f\n",
-                        uid, realType, oldRep, finalRep, finalRep - oldRep,
-                        oldRep / 500.0, finalRep / 500.0);
-                    fflush(logFile);
-                }
-            }
-        }
+    if (logFile) {
+        fprintf(logFile, "Total leagues updated: %d | Cups/Other comps found: %zu, updated: %d\n\n",
+                updatedCount, allComps.size(), cupUpdatedCount);
+        fclose(logFile);
     }
 }
 
