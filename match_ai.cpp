@@ -693,7 +693,13 @@ static uint32_t __fastcall Hooked_RollPotentialAbility(void* actualPlayer, void*
 // ----------------------------------------------------------------------------
 static void* Original_GenerateAttributes = nullptr;
 
-static void __cdecl PreGenerateAttributes(void* actualPlayer, uintptr_t callerRetAddr) {
+struct PrePositions {
+    uint8_t dl, dc, dr, wbl, wbr;
+    bool    wasRealFixedPlayer;
+};
+
+static void __cdecl OnBeforeGenerateAttributes(void* actualPlayer, uintptr_t callerRetAddr, PrePositions* outState) {
+    outState->wasRealFixedPlayer = false;
     if (!g_Config.NewgenPositionBalance) {
         return;
     }
@@ -726,13 +732,6 @@ static void __cdecl PreGenerateAttributes(void* actualPlayer, uintptr_t callerRe
 
     bool isNewgenProfile = (callerRetAddr >= 0x00B76AD0 && callerRetAddr <= 0x00B77200);
 
-    // ------------------------------------------------------------------------
-    // Real Database Players (New Game Init):
-    // If the player already has at least one fixed position (>= 15) in the DB
-    // (e.g. Bastian Schweinsteiger AML/C), lock any unset (0 = Random) defender
-    // slots (DL/DC/DR/WBL/WBR) to 1 (Ineffectual) so FUN_009da330 doesn't roll
-    // random defender positions onto real midfielders/attackers.
-    // ------------------------------------------------------------------------
     if (!isNewgenProfile) {
         bool hasFixedRole = false;
         for (uintptr_t off = 0x1C; off <= 0x2A; ++off) {
@@ -742,11 +741,12 @@ static void __cdecl PreGenerateAttributes(void* actualPlayer, uintptr_t callerRe
             }
         }
         if (hasFixedRole) {
-            if (*dl == 0)  *dl  = 1;
-            if (*dc == 0)  *dc  = 1;
-            if (*dr == 0)  *dr  = 1;
-            if (*wbl == 0) *wbl = 1;
-            if (*wbr == 0) *wbr = 1;
+            outState->dl  = *dl;
+            outState->dc  = *dc;
+            outState->dr  = *dr;
+            outState->wbl = *wbl;
+            outState->wbr = *wbr;
+            outState->wasRealFixedPlayer = true;
         }
         return;
     }
@@ -754,28 +754,19 @@ static void __cdecl PreGenerateAttributes(void* actualPlayer, uintptr_t callerRe
     ScopedLock lock;
     bool modified = false;
 
-    // ------------------------------------------------------------------------
-    // 1. Fix vanilla FUN_00bea790 bug where Striker templates (iStack_300 < 0x142)
-    //    hardcode ST=20 + DR=15..20 (or DL=15..18).
-    // ------------------------------------------------------------------------
     if (*st >= 15 && (*dr >= 14 || *wbr >= 14 || *dl >= 14 || *wbl >= 14)) {
         uint8_t bestFb = std::max({ *dl, *dr, *wbl, *wbr });
         if (*st > bestFb || (*st == bestFb && (NextRand() % 100) < 90)) {
-            // Keep as Striker (90% of ties): strip unnatural fullback/wingback ratings
             if (*dl >= 12)  *dl  = static_cast<uint8_t>(1 + (NextRand() % 5));
             if (*dr >= 12)  *dr  = static_cast<uint8_t>(1 + (NextRand() % 5));
             if (*wbl >= 12) *wbl = static_cast<uint8_t>(1 + (NextRand() % 5));
             if (*wbr >= 12) *wbr = static_cast<uint8_t>(1 + (NextRand() % 5));
         } else {
-            // Keep as Fullback/Wingback (10% of ties): strip Striker rating
             *st = static_cast<uint8_t>(1 + (NextRand() % 5));
         }
         modified = true;
     }
 
-    // ------------------------------------------------------------------------
-    // 2. Natural fullbacks (18+) gain wingback familiarity on their primary side
-    // ------------------------------------------------------------------------
     if (*dl >= 18 && *dl >= *dr && *wbl < 14) {
         *wbl = static_cast<uint8_t>(14 + (NextRand() % 5));
         modified = true;
@@ -784,28 +775,19 @@ static void __cdecl PreGenerateAttributes(void* actualPlayer, uintptr_t callerRe
         modified = true;
     }
 
-    // ------------------------------------------------------------------------
-    // 3. Convert only 8% of pure wide midfielders (ML/MR, not AML/AMR) into
-    //    fullbacks/wingbacks, and demote their ML/MR rating to secondary (12..14).
-    // ------------------------------------------------------------------------
     if (*ml >= 16 && *aml < 14 && *dl < 12 && *wbl < 12 && (NextRand() % 100) < 8) {
         *dl  = 20;
         *wbl = static_cast<uint8_t>(15 + (NextRand() % 4));
         *ml  = static_cast<uint8_t>(12 + (NextRand() % 3));
-        if (*st >= 12) {
-            *st = static_cast<uint8_t>(1 + (NextRand() % 5));
-        }
+        if (*st >= 12) *st = static_cast<uint8_t>(1 + (NextRand() % 5));
         modified = true;
     } else if (*mr >= 16 && *amr < 14 && *dr < 12 && *wbr < 12 && (NextRand() % 100) < 8) {
         *dr  = 20;
         *wbr = static_cast<uint8_t>(15 + (NextRand() % 4));
         *mr  = static_cast<uint8_t>(12 + (NextRand() % 3));
-        if (*st >= 12) {
-            *st = static_cast<uint8_t>(1 + (NextRand() % 5));
-        }
+        if (*st >= 12) *st = static_cast<uint8_t>(1 + (NextRand() % 5));
         modified = true;
     } else if (*dc == 20 && *dl < 10 && *dr < 10 && (NextRand() % 100) < 10) {
-        // 4. 10% of pure centre-backs gain secondary fullback capability
         if ((NextRand() & 1) == 0) {
             *dl  = static_cast<uint8_t>(15 + (NextRand() % 4));
             *wbl = std::max(*wbl, static_cast<uint8_t>(12));
@@ -821,21 +803,56 @@ static void __cdecl PreGenerateAttributes(void* actualPlayer, uintptr_t callerRe
     }
 }
 
+static void __cdecl OnAfterGenerateAttributes(void* actualPlayer, const PrePositions* preState) {
+    if (!preState->wasRealFixedPlayer) {
+        return;
+    }
+
+    uintptr_t ap = reinterpret_cast<uintptr_t>(actualPlayer);
+    if (!IsValidPtr(ap, 0x6C)) {
+        return;
+    }
+
+    // Any defender slot that was unset (0 = Random) or Ineffectual (1) in the DB
+    // before FUN_009da330 ran is clamped back to 1 (Ineffectual) afterward.
+    if (preState->dl <= 1)  *reinterpret_cast<uint8_t*>(ap + 0x1E) = 1;
+    if (preState->dc <= 1)  *reinterpret_cast<uint8_t*>(ap + 0x1F) = 1;
+    if (preState->dr <= 1)  *reinterpret_cast<uint8_t*>(ap + 0x20) = 1;
+    if (preState->wbl <= 1) *reinterpret_cast<uint8_t*>(ap + 0x29) = 1;
+    if (preState->wbr <= 1) *reinterpret_cast<uint8_t*>(ap + 0x2A) = 1;
+}
+
 static void __declspec(naked) Hooked_GenerateAttributes() {
     __asm {
-        pushfd
+        sub  esp, 8                  // allocate PrePositions (8 bytes) on stack
+        mov  edx, esp                // edx = &preState
         push eax
         push ecx
-        push edx
-        push dword ptr [esp + 0x10]  // arg2: callerRetAddr
+        push edx                     // arg3: &preState
+        push dword ptr [esp + 0x14]  // arg2: callerRetAddr
         push ecx                     // arg1: this (ACTUAL_PLAYER*)
-        call PreGenerateAttributes
-        add  esp, 8
+        call OnBeforeGenerateAttributes
+        add  esp, 12
         pop  edx
         pop  ecx
         pop  eax
-        popfd
-        jmp  Original_GenerateAttributes
+
+        // Save ACTUAL_PLAYER* (ecx) across Original_GenerateAttributes (which takes 1 stack arg, ret 4)
+        push ecx
+        push dword ptr [esp + 0x0C]  // forward original arg1 (PERSON*)
+        call Original_GenerateAttributes
+        pop  ecx                     // restore ACTUAL_PLAYER*
+
+        mov  edx, esp                // edx = &preState
+        push eax
+        push edx                     // arg2: &preState
+        push ecx                     // arg1: this (ACTUAL_PLAYER*)
+        call OnAfterGenerateAttributes
+        add  esp, 8
+        pop  eax
+
+        add  esp, 8                  // free PrePositions
+        ret  4
     }
 }
 
