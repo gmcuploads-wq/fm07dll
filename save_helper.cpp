@@ -226,8 +226,6 @@ static uint32_t __fastcall Hooked_WriteCompressed(
             size_t ret = ZSTD_compressStream2(cctx, &output, &input, mode);
             if (ZSTD_isError(ret)) {
                 success = false;
-            if (ZSTD_isError(ret)) {
-                success = false;
                 break;
             }
 
