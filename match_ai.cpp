@@ -452,7 +452,7 @@ static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/, int para
         return;
     }
 
-    // In-match evaluation (param == 0): let the engine's own loader keep primaryForm
+    // In-match evaluation (param == 0)
     if (g_Config.FreezeAITactics && isAI && currentTick > 0) {
         bool hasInjury  = (*reinterpret_cast<int8_t*>(t + 0x984) != 0);
         bool hasRedCard = (*reinterpret_cast<int8_t*>(t + 0x974) != 0);
@@ -480,14 +480,26 @@ static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/, int para
             }
 
             uint8_t savedFlag967 = *reinterpret_cast<uint8_t*>(t + 0x967);
+            uint8_t savedAltA    = *reinterpret_cast<uint8_t*>(t + 0x96A);
+            uint8_t savedAltB    = *reinterpret_cast<uint8_t*>(t + 0x96B);
+            uint8_t savedAltC    = *reinterpret_cast<uint8_t*>(t + 0x96C);
+            int32_t savedGoals   = *reinterpret_cast<int32_t*>(t + 0x978);
             int32_t savedGD      = *reinterpret_cast<int32_t*>(t + 0x9E8);
 
             *reinterpret_cast<uint8_t*>(t + 0x967) = 1;
+            *reinterpret_cast<uint8_t*>(t + 0x96A) = 0;
+            *reinterpret_cast<uint8_t*>(t + 0x96B) = 0;
+            *reinterpret_cast<uint8_t*>(t + 0x96C) = 0;
+            *reinterpret_cast<int32_t*>(t + 0x978) = 0;
             *reinterpret_cast<int32_t*>(t + 0x9E8) = 0;
 
             Original_AISetFormation(team, param);
 
             *reinterpret_cast<uint8_t*>(t + 0x967) = savedFlag967;
+            *reinterpret_cast<uint8_t*>(t + 0x96A) = savedAltA;
+            *reinterpret_cast<uint8_t*>(t + 0x96B) = savedAltB;
+            *reinterpret_cast<uint8_t*>(t + 0x96C) = savedAltC;
+            *reinterpret_cast<int32_t*>(t + 0x978) = savedGoals;
             *reinterpret_cast<int32_t*>(t + 0x9E8) = savedGD;
 
             EnforceFrozenSliders(t, matchPtr);
