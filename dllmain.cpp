@@ -340,22 +340,26 @@ static int16_t Native_GetClubReputation(void* outerClub) {
 }
 
 static COMP* ResolveCompBase(void* outer) {
-    if (!IsReadablePtr(outer, 0xA0 + sizeof(COMP))) return nullptr;
+    if (!IsReadablePtr(outer, sizeof(COMP))) return nullptr;
 
-    // Playable divisions embed COMP at +0xA0 (+0xA0 + 0x6C = +0x10C reputation)
-    COMP* embeddedA0 = reinterpret_cast<COMP*>(reinterpret_cast<uint8_t*>(outer) + 0xA0);
-    if (embeddedA0->reputation >= 1 && embeddedA0->reputation <= 10000 &&
-        (embeddedA0->parent_comp == nullptr || IsReadablePtr(embeddedA0->parent_comp, sizeof(COMP))) &&
-        (embeddedA0->nation == nullptr || IsReadablePtr(embeddedA0->nation, 0x20))) {
-        return embeddedA0;
-    }
-
-    // Fallback for non-playable base COMP* objects (cups, continental, parent leagues)
+    // 1. Check direct COMP* first (used by cups, continental comps, and base COMP pointers)
     COMP* direct = reinterpret_cast<COMP*>(outer);
-    if (direct->reputation >= 1 && direct->reputation <= 10000 &&
+    if (direct->uid > 0 && direct->uid < 20000000 &&
+        direct->reputation >= 1 && direct->reputation <= 10000 &&
         (direct->parent_comp == nullptr || IsReadablePtr(direct->parent_comp, sizeof(COMP))) &&
         (direct->nation == nullptr || IsReadablePtr(direct->nation, 0x20))) {
         return direct;
+    }
+
+    // 2. Check embedded COMP at +0xA0 (used by playable outer division wrappers)
+    if (IsReadablePtr(outer, 0xA0 + sizeof(COMP))) {
+        COMP* embeddedA0 = reinterpret_cast<COMP*>(reinterpret_cast<uint8_t*>(outer) + 0xA0);
+        if (embeddedA0->uid > 0 && embeddedA0->uid < 20000000 &&
+            embeddedA0->reputation >= 1 && embeddedA0->reputation <= 10000 &&
+            (embeddedA0->parent_comp == nullptr || IsReadablePtr(embeddedA0->parent_comp, sizeof(COMP))) &&
+            (embeddedA0->nation == nullptr || IsReadablePtr(embeddedA0->nation, 0x20))) {
+            return embeddedA0;
+        }
     }
 
     return nullptr;
