@@ -16,7 +16,7 @@ namespace MatchAI {
 
 // 100% Ghidra-verified function entry points & exact stack cleanups in fm.exe (0x00400000):
 constexpr uintptr_t ADDR_UPDATE_TACTICS         = 0x00A71F70; // __thiscall, 0 stack args
-constexpr uintptr_t ADDR_AI_SET_FORMATION       = 0x00A75E00; // __thiscall, 1 stack arg (RET 4)
+constexpr uintptr_t ADDR_AI_SET_FORMATION       = 0x00A75E00; // __thiscall on MATCH_TEAM*, 0 stack args (RET 0)
 constexpr uintptr_t ADDR_EVAL_SUBS              = 0x00A83FB0; // __thiscall on MATCH_TEAM*, 1 stack arg (RET 4)
 constexpr uintptr_t ADDR_EVAL_PASS_OPTIONS      = 0x00AB60D0; // __thiscall on MATCH_PLAYER*, 2 stack args (RET 8)
 constexpr uintptr_t ADDR_CHECK_OFFSIDE          = 0x00A62450; // __thiscall on BALL*, 8 stack args (RET 0x20)
@@ -145,17 +145,17 @@ struct MatchCounters {
 };
 
 struct BaseSliders {
-    int8_t  mentality     = 0;
-    int8_t  directness    = 0;
-    int8_t  width         = 0;
-    int8_t  tempo         = 0;
-    int8_t  creative      = 0;
-    int8_t  timeWasting   = 0;
-    int8_t  pressing      = 0;
-    uint8_t primaryForm   = 0;
+    int8_t  mentality      = 0;
+    int8_t  directness     = 0;
+    int8_t  width          = 0;
+    int8_t  tempo          = 0;
+    int8_t  creative       = 0;
+    int8_t  timeWasting    = 0;
+    int8_t  pressing       = 0;
+    uint8_t primaryForm    = 0;
     bool    hasPrimaryForm = false;
-    int     lastTick      = -1;
-    bool    captured      = false;
+    int     lastTick       = -1;
+    bool    captured       = false;
 };
 
 static std::unordered_map<int, MatchCounters> s_MatchTable;
@@ -425,13 +425,16 @@ static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/) {
     if (g_Config.FreezeAITactics && IsValidPtr(matchPtr, 0x653B0) &&
         ((*reinterpret_cast<uint8_t*>(t + 0x970)) & 3) == 0) {
 
-        int currentTick = *reinterpret_cast<int*>(matchPtr + 0x5F254);
+        int currentTick    = *reinterpret_cast<int*>(matchPtr + 0x5F254);
         uint8_t curPrimary = *reinterpret_cast<uint8_t*>(t + 0x969);
 
         uint8_t savedPrimary = curPrimary;
         {
             ScopedLock lock;
             BaseSliders& base = s_BaseSliders[MakeTeamKey(static_cast<int>(matchPtr), t)];
+            if (base.hasPrimaryForm && currentTick >= 0 && base.lastTick > currentTick + 240) {
+                base.hasPrimaryForm = false;
+            }
             if (!base.hasPrimaryForm && curPrimary != 0) {
                 base.primaryForm    = curPrimary;
                 base.hasPrimaryForm = true;
@@ -453,13 +456,11 @@ static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/) {
         }
 
         if (currentTick > 0 && !hasRedCard && !hasInjury && savedPrimary != 0) {
-            // Lock primary formation slot and wipe panic/alternate formation slots
             *reinterpret_cast<uint8_t*>(t + 0x969) = savedPrimary;
             *reinterpret_cast<uint8_t*>(t + 0x96A) = 0;
             *reinterpret_cast<uint8_t*>(t + 0x96B) = 0;
             *reinterpret_cast<uint8_t*>(t + 0x96C) = 0;
 
-            // Temporarily neutralize urgency triggers (+0x967, +0x978 goals, +0x9E8 GD)
             uint8_t savedFlag967 = *reinterpret_cast<uint8_t*>(t + 0x967);
             int32_t savedGoals   = *reinterpret_cast<int32_t*>(t + 0x978);
             int32_t savedGD      = *reinterpret_cast<int32_t*>(t + 0x9E8);
