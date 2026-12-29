@@ -733,6 +733,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
             }
 
             InitMediaCrashGuard();
+            InitSaveCrashGuard();
             if (g_Config.MediaHelper)                    InitMediaHelperHooks();
             if (g_Config.AutoSplitViewPlay)              InitMatchHelperHooks();
             if (g_Config.PromotedBoardFix)               InitBoardHelperHooks();
@@ -753,7 +754,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved) {
         if (g_Config.DisableNegativeTrainingEffects) RemoveTrainingHelperHooks();
         if (g_Config.UnifiedManagerHiring)           ManagerReputation::RemoveHooks();
         LeagueHelper::RemoveHooks();
-
+        RemoveSaveCrashGuard();
         RemoveUIHelperHooks();
         MatchAI::RemoveHooks();
         StartupProfiler::Shutdown();
