@@ -568,9 +568,11 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
     fopen_s(&logFile, repLogPath.c_str(), "w");
 
     if (logFile) {
-        fprintf(logFile, "=== Season Rollover %d (June 25) | Active Divisions: %zu ===\n",
-            currentYear, leagueClubs.size());
+        fprintf(logFile, "Total leagues updated: %d | Cups/Other comps found: %zu, updated: %d\n\n",
+                updatedCount, allComps.size(), cupUpdatedCount);
+        fclose(logFile);
     }
+
 
     std::unordered_set<uint8_t*> updatedNations;
     int updatedCount = 0;
