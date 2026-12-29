@@ -848,11 +848,13 @@ static void __declspec(naked) Hooked_GenerateAttributes() {
         pushfd
         pushad
         call OnAfterGenerateAttributes
-        call GetSavedCallerRetAddr
-        mov  [esp + 0x1C], eax       // overwrite saved EAX in pushad frame? No, save in EDX slot [esp + 0x18]
         popad
         popfd
-        jmp  edx
+
+        push eax                     // save return value EAX
+        call GetSavedCallerRetAddr   // EAX = callerRetAddr
+        xchg eax, [esp]              // restore EAX, put callerRetAddr on top of stack
+        ret                          // jump to callerRetAddr with all registers intact
     }
 }
 
