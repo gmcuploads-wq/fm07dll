@@ -342,7 +342,7 @@ static int16_t Native_GetClubReputation(void* outerClub) {
 static COMP* ResolveCompBase(void* outer) {
     if (!IsReadablePtr(outer, sizeof(COMP))) return nullptr;
 
-    // 1. Check embedded COMP at +0xA0 FIRST (used by playable outer division wrappers)
+    // 1. Playable divisions embed COMP at +0xA0 (+0x10C reputation)
     if (IsReadablePtr(outer, 0xA0 + sizeof(COMP))) {
         COMP* embeddedA0 = reinterpret_cast<COMP*>(reinterpret_cast<uint8_t*>(outer) + 0xA0);
         if (embeddedA0->reputation >= 1 && embeddedA0->reputation <= 10000 &&
@@ -352,7 +352,7 @@ static COMP* ResolveCompBase(void* outer) {
         }
     }
 
-    // 2. Fallback to direct COMP* (used by cups, continental comps, and base COMP pointers)
+    // 2. Cups, super cups, continental competitions, and parent leagues are direct COMP*
     COMP* direct = reinterpret_cast<COMP*>(outer);
     if (direct->reputation >= 1 && direct->reputation <= 10000 &&
         (direct->parent_comp == nullptr || IsReadablePtr(direct->parent_comp, sizeof(COMP))) &&
