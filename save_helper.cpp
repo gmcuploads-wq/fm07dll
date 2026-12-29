@@ -132,6 +132,48 @@ static inline int GetConfiguredCompressionLevel() {
     return lvl;
 }
 
+// 1. Add constant under FM 2007 Serialization & Compression Addresses:
+constexpr uintptr_t ADDR_SERIALIZE_DB_OBJ_REF    = 0x00B0FD30; // FUN_00b0fd30 (__stdcall, 2 args -> RET 0x8)
+
+// 2. Add typedef & original pointer:
+using SerializeDbObjRef_t = uint8_t(__stdcall*)(void* dbObj, void* stream);
+static SerializeDbObjRef_t Original_SerializeDbObjRef = nullptr;
+
+// 3. Add vtable validation helper & hook:
+static inline bool IsValidDbObjectPtr(void* obj) {
+    if (obj == nullptr) {
+        return false;
+    }
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (VirtualQuery(obj, &mbi, sizeof(mbi)) == 0 || mbi.State != MEM_COMMIT) {
+        return false;
+    }
+    // Check PAGE_READONLY / PAGE_READWRITE / PAGE_EXECUTE_READ / PAGE_EXECUTE_READWRITE
+    if ((mbi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY |
+                        PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) == 0 ||
+        (mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) != 0)
+    {
+        return false;
+    }
+    // Valid FM 2007 vtables live in .rdata (0x01000000..0x01600000)
+    uintptr_t vtable = *reinterpret_cast<uintptr_t*>(obj);
+    if (vtable < 0x01000000 || vtable > 0x01600000) {
+        return false;
+    }
+    // Slot +0x10 (GetUid) must point to valid code in .text (0x00401000..0x01000000)
+    uintptr_t getUidFn = *reinterpret_cast<uintptr_t*>(vtable + 0x10);
+    return (getUidFn >= 0x00401000 && getUidFn <= 0x01000000);
+}
+
+static uint8_t __stdcall Hooked_SerializeDbObjRef(void* dbObj, void* stream) {
+    if (dbObj != nullptr && !IsValidDbObjectPtr(dbObj)) {
+        // Passes nullptr to FUN_00b0fd30, which jumps to LAB_00b0fd65,
+        // writes -1 to the save stream, and returns 1 cleanly.
+        dbObj = nullptr;
+    }
+    return Original_SerializeDbObjRef(dbObj, stream);
+}
+
 // ============================================================================
 // Hook 1: FUN_00de4fb0 -> Skip Packing .msa Match Replays During Save
 // ============================================================================
@@ -371,6 +413,11 @@ void InitSaveHelperHooks() {
         reinterpret_cast<LPVOID>(&Hooked_ReadCompressed),
         reinterpret_cast<LPVOID*>(&Original_ReadCompressed)
     );
+        MH_CreateHook(
+        reinterpret_cast<LPVOID>(ADDR_SERIALIZE_DB_OBJ_REF),
+        reinterpret_cast<LPVOID>(&Hooked_SerializeDbObjRef),
+        reinterpret_cast<LPVOID*>(&Original_SerializeDbObjRef)
+    );
 }
 
 void RemoveSaveHelperHooks() {
@@ -385,5 +432,9 @@ void RemoveSaveHelperHooks() {
     if (Original_ReadCompressed) {
         MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_READ_COMPRESSED));
         Original_ReadCompressed = nullptr;
+    }
+    if (Original_SerializeDbObjRef) {
+    MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SERIALIZE_DB_OBJ_REF));
+    Original_SerializeDbObjRef = nullptr;
     }
 }
