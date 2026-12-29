@@ -223,35 +223,39 @@ static LONG CALLBACK Fm07VectoredCrashHandler(EXCEPTION_POINTERS* ep) {
 
         if (code == EXCEPTION_ACCESS_VIOLATION && ep->ExceptionRecord->NumberParameters >= 2) {
             len = _snprintf_s(buf, sizeof(buf), _TRUNCATE, "Access Type    : %s at 0x%08lX\r\n",
-            ep->ExceptionRecord->ExceptionInformation[0] == 1 ? "WRITE" : "READ",
-            static_cast(ep->ExceptionRecord->ExceptionInformation[1]));
-        if (len > 0) {
-            DWORD written = 0;
-            WriteFile(hFile, buf, static_cast(len), &written, nullptr);
+                ep->ExceptionRecord->ExceptionInformation[0] == 1 ? "WRITE" : "READ",
+                static_cast<unsigned long>(ep->ExceptionRecord->ExceptionInformation[1]));
+            if (len > 0) {
+                DWORD written = 0;
+                WriteFile(hFile, buf, static_cast<DWORD>(len), &written, nullptr);
             }
-            }
-            __try {
+        }
+
+        __try {
             const uint32_t* stack = reinterpret_cast<const uint32_t*>(ep->ContextRecord->Esp);
             for (int i = 0; i < 12; ++i) {
-            len = _snprintf_s(buf, sizeof(buf), _TRUNCATE, "  [ESP+0x%02X] = 0x%08X\r\n", i * 4, stack[i]);
-        if (len > 0) {
-            DWORD written = 0;
-            WriteFile(hFile, buf, static_cast(len), &written, nullptr);
+                len = _snprintf_s(buf, sizeof(buf), _TRUNCATE, "  [ESP+0x%02X] = 0x%08X\r\n", i * 4, stack[i]);
+                if (len > 0) {
+                    DWORD written = 0;
+                    WriteFile(hFile, buf, static_cast<DWORD>(len), &written, nullptr);
+                }
             }
-            }
-            } __except (EXCEPTION_EXECUTE_HANDLER) {
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
             len = _snprintf_s(buf, sizeof(buf), _TRUNCATE, "  [ESP unreadable]\r\n");
-        if (len > 0) {
-            DWORD written = 0;
-            WriteFile(hFile, buf, static_cast(len), &written, nullptr);
+            if (len > 0) {
+                DWORD written = 0;
+                WriteFile(hFile, buf, static_cast<DWORD>(len), &written, nullptr);
             }
-            }
-            FlushFileBuffers(hFile);
-            CloseHandle(hFile);
-            }
-            InterlockedExchange(&inHandler, 0);
-            return EXCEPTION_CONTINUE_SEARCH;
+        }
+
+        FlushFileBuffers(hFile);
+        CloseHandle(hFile);
+    }
+
+    InterlockedExchange(&inHandler, 0);
+    return EXCEPTION_CONTINUE_SEARCH;
 }
+
 // ============================================================================
 // Database Memory & Inspection Helpers
 // ============================================================================
