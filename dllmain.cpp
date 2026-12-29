@@ -397,14 +397,15 @@ static bool GetClubArray(void*** outRawClubs, int* outClubCnt) {
     return true;
 }
 
-constexpr uintptr_t ADDR_GET_COMP_MGR = 0x00637060; // COMP_MANAGER::instance()
+static void* g_FinanceManager = nullptr;
 
 static bool GetAllCompetitions(std::vector<COMP*>& outComps) {
     outComps.clear();
     if (*reinterpret_cast<uint8_t*>(ADDR_DB_INITIALIZED) == 0) return false;
+    if (!IsReadablePtr(g_FinanceManager, 0x10)) return false;
 
-    using GetCompMgrFn = void*(__cdecl*)();
-    void* compMgr = reinterpret_cast<GetCompMgrFn>(ADDR_GET_COMP_MGR)();
+    // FINANCE_MANAGER + 0x0C holds COMP_MANAGER* (verified from FUN_0076a3e0)
+    void* compMgr = *reinterpret_cast<void**>(reinterpret_cast<uint8_t*>(g_FinanceManager) + 0x0C);
     if (!IsReadablePtr(compMgr, 8)) return false;
 
     uintptr_t compArray = *reinterpret_cast<uintptr_t*>(reinterpret_cast<uint8_t*>(compMgr) + 0x04);
@@ -799,7 +800,8 @@ static void __fastcall Hooked_AddSponsor(void* thisFinance, void* edx, int32_t a
 }
 
 static void __fastcall Hooked_FinanceTick(void* thisPtr, void* edx, void* msgArg) {
-    g_LastHookStage = "Hooked_FinanceTick";
+    g_LastHookStage  = "Hooked_FinanceTick";
+    g_FinanceManager = thisPtr;
     Original_FinanceTick(thisPtr, edx, msgArg);
 
     int16_t currentYear = *reinterpret_cast<int16_t*>(ADDR_CURRENT_YEAR);
