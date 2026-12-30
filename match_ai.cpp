@@ -476,14 +476,17 @@ static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/, int para
                 return;
             }
 
-            // Temporarily neutralize goal difference (+0x9E8) and clear alt slots (+0x96A..0x96C)
-            // so Original_AISetFormation stays on its normal path, loads savedSlot (+0x969),
-            // and runs its own squad/injury UI sync cleanly.
-            int32_t savedGoalDiff = *reinterpret_cast<int32_t*>(t + 0x9E8);
-            uint8_t savedAltA     = *reinterpret_cast<uint8_t*>(t + 0x96A);
-            uint8_t savedAltB     = *reinterpret_cast<uint8_t*>(t + 0x96B);
-            uint8_t savedAltC     = *reinterpret_cast<uint8_t*>(t + 0x96C);
+            // Temporarily neutralize goalsFor (+0x978), goalsAgainst (+0x97C), and goalDiff (+0x9E8)
+            // alongside alt formation slots (+0x96A..0x96C) so post-goal evaluations stay on the normal path.
+            int32_t savedGoalsFor     = *reinterpret_cast<int32_t*>(t + 0x978);
+            int32_t savedGoalsAgainst = *reinterpret_cast<int32_t*>(t + 0x97C);
+            int32_t savedGoalDiff     = *reinterpret_cast<int32_t*>(t + 0x9E8);
+            uint8_t savedAltA         = *reinterpret_cast<uint8_t*>(t + 0x96A);
+            uint8_t savedAltB         = *reinterpret_cast<uint8_t*>(t + 0x96B);
+            uint8_t savedAltC         = *reinterpret_cast<uint8_t*>(t + 0x96C);
 
+            *reinterpret_cast<int32_t*>(t + 0x978) = 0;
+            *reinterpret_cast<int32_t*>(t + 0x97C) = 0;
             *reinterpret_cast<int32_t*>(t + 0x9E8) = 0;
             *reinterpret_cast<uint8_t*>(t + 0x969) = savedSlot;
             *reinterpret_cast<uint8_t*>(t + 0x96A) = 0;
@@ -492,6 +495,8 @@ static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/, int para
 
             Original_AISetFormation(team, param);
 
+            *reinterpret_cast<int32_t*>(t + 0x978) = savedGoalsFor;
+            *reinterpret_cast<int32_t*>(t + 0x97C) = savedGoalsAgainst;
             *reinterpret_cast<int32_t*>(t + 0x9E8) = savedGoalDiff;
             *reinterpret_cast<uint8_t*>(t + 0x96A) = savedAltA;
             *reinterpret_cast<uint8_t*>(t + 0x96B) = savedAltB;
