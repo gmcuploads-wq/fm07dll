@@ -427,6 +427,7 @@ static AISetFormation_t Original_AISetFormation = nullptr;
 
 static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/, int param) {
     uintptr_t t = reinterpret_cast<uintptr_t>(team);
+    
     if (!IsValidPtr(t, 0xF78)) {
         Original_AISetFormation(team, param);
         return;
@@ -483,18 +484,23 @@ static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/, int para
                 return;
             }
 
-            // Set primary slot (+0x969) BEFORE Original_AISetFormation runs so the engine
-            // loads savedSlot AND executes its own UI/injury sync cleanly!
+            // Temporarily neutralize goal difference (+0x9E8) and clear alt slots (+0x96A..0x96C)
+            // so Original_AISetFormation stays on its normal path, loads savedSlot (+0x969),
+            // and runs its own squad/injury UI sync cleanly.
+            int32_t savedGoalDiff = *reinterpret_cast<int32_t*>(t + 0x9E8);
+            uint8_t savedAltA     = *reinterpret_cast<uint8_t*>(t + 0x96A);
+            uint8_t savedAltB     = *reinterpret_cast<uint8_t*>(t + 0x96B);
+            uint8_t savedAltC     = *reinterpret_cast<uint8_t*>(t + 0x96C);
+
+            *reinterpret_cast<int32_t*>(t + 0x9E8) = 0;
             *reinterpret_cast<uint8_t*>(t + 0x969) = savedSlot;
-            uint8_t savedAltA = *reinterpret_cast<uint8_t*>(t + 0x96A);
-            uint8_t savedAltB = *reinterpret_cast<uint8_t*>(t + 0x96B);
-            uint8_t savedAltC = *reinterpret_cast<uint8_t*>(t + 0x96C);
             *reinterpret_cast<uint8_t*>(t + 0x96A) = 0;
             *reinterpret_cast<uint8_t*>(t + 0x96B) = 0;
             *reinterpret_cast<uint8_t*>(t + 0x96C) = 0;
 
             Original_AISetFormation(team, param);
 
+            *reinterpret_cast<int32_t*>(t + 0x9E8) = savedGoalDiff;
             *reinterpret_cast<uint8_t*>(t + 0x96A) = savedAltA;
             *reinterpret_cast<uint8_t*>(t + 0x96B) = savedAltB;
             *reinterpret_cast<uint8_t*>(t + 0x96C) = savedAltC;
