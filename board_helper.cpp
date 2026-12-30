@@ -122,13 +122,24 @@ void LogLine(const char* mode, const char* fmt, ...) {
 bool ResolveDivisionInfo(uintptr_t divAddr, int16_t& outRep, int8_t& outLevel) {
     if (!divAddr) return false;
 
-    // 1. Playable division: COMP is embedded at +0xA0 (rep at +0x10C, level at +0x110)
+    // 1. Playable division: COMP is embedded at +0xA0 (rep at +0x10C, level at +0xE4)
     int16_t repA0 = 0;
-    int8_t  lvlA0 = 0;
-    if (SafeRead(divAddr + 0xA0 + 0x6C, repA0) && repA0 >= 1 && repA0 <= 10000 &&
-        SafeRead(divAddr + 0xA0 + 0x70, lvlA0) && lvlA0 >= 0 && lvlA0 <= 20) {
+    if (SafeRead(divAddr + 0xA0 + 0x6C, repA0) && repA0 >= 1 && repA0 <= 10000) {
+        int8_t lvlA0 = 0;
+        // Verified REAL_COMP::division_level offset: outerDiv + 0xE4
+        if (SafeRead(divAddr + 0xE4, lvlA0) && lvlA0 >= 1 && lvlA0 <= 20) {
+            outRep   = repA0;
+            outLevel = lvlA0;
+            return true;
+        }
+        // Fallback: check embedded COMP + 0x70
+        if (SafeRead(divAddr + 0xA0 + 0x70, lvlA0) && lvlA0 >= 1 && lvlA0 <= 20) {
+            outRep   = repA0;
+            outLevel = lvlA0;
+            return true;
+        }
         outRep   = repA0;
-        outLevel = lvlA0;
+        outLevel = 0;
         return true;
     }
 
@@ -136,9 +147,12 @@ bool ResolveDivisionInfo(uintptr_t divAddr, int16_t& outRep, int8_t& outLevel) {
     int16_t repDirect = 0;
     int8_t  lvlDirect = 0;
     if (SafeRead(divAddr + 0x6C, repDirect) && repDirect >= 1 && repDirect <= 10000) {
-        SafeRead(divAddr + 0x70, lvlDirect);
-        outRep   = repDirect;
-        outLevel = lvlDirect;
+        if (SafeRead(divAddr + 0x70, lvlDirect) && lvlDirect >= 1 && lvlDirect <= 20) {
+            outLevel = lvlDirect;
+        } else {
+            outLevel = 0;
+        }
+        outRep = repDirect;
         return true;
     }
 
