@@ -422,7 +422,6 @@ static void __fastcall Hooked_UpdateTactics(void* team, void* /*edx*/) {
 }
 
 // Thread-local override so FUN_0084e370 always receives the AI's starting formation slot
-// with the engine's own valid `this` pointer in ECX.
 static thread_local uint8_t s_ForcedAIFormSlot = 0;
 
 using LoadFormationSlot_t = char(__thiscall*)(void* tacticsObj, uint32_t formSlot, uint32_t matchFlag);
@@ -455,18 +454,48 @@ static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/, int para
     bool matchStarted = IsValidPtr(matchPtr, 0x653B0) &&
                         (*reinterpret_cast<uint8_t*>(matchPtr + 0x5F191) != 0);
 
-    // Pre-match setup: let engine pick initial formation and capture slot + ID
-    if (!matchStarted || (param & 1) != 0) {
+    // 1. Pre-match setup (match + 0x5F191 == 0): let engine initialize normally
+    if (!matchStarted) {
+        Original_AISetFormation(team, param);
+        EnforceFrozenSliders(t, matchPtr);
+        return;
+    }
+
+    // 2. Check if we already captured the AI's starting formation slot & ID
+    uint8_t savedSlot = 0;
+    int32_t savedId   = 0;
+    bool    hasSaved  = false;
+
+    if (g_Config.FreezeAITactics && isAI) {
+        bool hasRedCard = (*reinterpret_cast<int8_t*>(t + 0x974) != 0);
+        uintptr_t clubPtr = *reinterpret_cast<uintptr_t*>(t + 0x68);
+        if (IsValidPtr(clubPtr, 0x708)) {
+            int onPitchCount = *reinterpret_cast<int*>(clubPtr + 0x704);
+            if (onPitchCount > 0 && onPitchCount < 11) {
+                hasRedCard = true;
+            }
+        }
+
+        if (!hasRedCard) {
+            ScopedLock lock;
+            BaseSliders& base = s_BaseSliders[MakeTeamKey(static_cast<int>(matchPtr), t)];
+            if (base.hasPrimaryForm) {
+                savedSlot = base.primaryForm;
+                savedId   = base.formationId;
+                hasSaved  = true;
+            }
+        }
+    }
+
+    // 3. If not yet captured (first call after match + 0x5F191 becomes 1), let the engine
+    //    compute its natural starting formation now and capture +0xF74 & +0xF6C!
+    if (!hasSaved) {
         Original_AISetFormation(team, param);
         EnforceFrozenSliders(t, matchPtr);
 
         if (isAI) {
             uint8_t activeSlot = *reinterpret_cast<uint8_t*>(t + 0xF74);
-            if (activeSlot == 0) {
-                activeSlot = *reinterpret_cast<uint8_t*>(t + 0x969);
-            }
-            int32_t activeId = *reinterpret_cast<int32_t*>(t + 0xF6C);
-
+            int32_t activeId   = *reinterpret_cast<int32_t*>(t + 0xF6C);
             if (activeSlot != 0 && activeId != 0) {
                 ScopedLock lock;
                 BaseSliders& base = s_BaseSliders[MakeTeamKey(static_cast<int>(matchPtr), t)];
@@ -478,41 +507,14 @@ static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/, int para
         return;
     }
 
-    // In-match evaluation: intercept FUN_0084e370 calls made inside FUN_00a75e00
-    uint8_t savedSlot = 0;
-    int32_t savedId   = 0;
-
-    if (g_Config.FreezeAITactics && isAI) {
-        bool hasInjury  = (*reinterpret_cast<int8_t*>(t + 0x984) != 0);
-        bool hasRedCard = (*reinterpret_cast<int8_t*>(t + 0x974) != 0);
-
-        uintptr_t clubPtr = *reinterpret_cast<uintptr_t*>(t + 0x68);
-        if (IsValidPtr(clubPtr, 0x708)) {
-            int onPitchCount = *reinterpret_cast<int*>(clubPtr + 0x704);
-            if (onPitchCount > 0 && onPitchCount < 11) {
-                hasRedCard = true;
-            }
-        }
-
-        if (!hasRedCard && !hasInjury) {
-            ScopedLock lock;
-            BaseSliders& base = s_BaseSliders[MakeTeamKey(static_cast<int>(matchPtr), t)];
-            if (base.hasPrimaryForm) {
-                savedSlot = base.primaryForm;
-                savedId   = base.formationId;
-            }
-        }
-    }
-
+    // 4. Subsequent in-match evaluations: force FUN_0084e370 to use savedSlot and lock +0xF6C
     s_ForcedAIFormSlot = savedSlot;
     Original_AISetFormation(team, param);
     s_ForcedAIFormSlot = 0;
 
-    if (savedSlot != 0 && savedId != 0) {
-        *reinterpret_cast<uint8_t*>(t + 0x969) = savedSlot;
-        *reinterpret_cast<uint8_t*>(t + 0xF74) = savedSlot;
-        *reinterpret_cast<int32_t*>(t + 0xF6C) = savedId;
-    }
+    *reinterpret_cast<uint8_t*>(t + 0x969) = savedSlot;
+    *reinterpret_cast<uint8_t*>(t + 0xF74) = savedSlot;
+    *reinterpret_cast<int32_t*>(t + 0xF6C) = savedId;
 
     EnforceFrozenSliders(t, matchPtr);
 }
