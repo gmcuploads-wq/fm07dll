@@ -147,18 +147,20 @@ struct MatchCounters {
 };
 
 struct BaseSliders {
-    int8_t  mentality      = 0;
-    int8_t  directness     = 0;
-    int8_t  width          = 0;
-    int8_t  tempo          = 0;
-    int8_t  creative       = 0;
-    int8_t  timeWasting    = 0;
-    int8_t  pressing       = 0;
-    uint8_t primaryForm    = 0;
-    bool    hasPrimaryForm = false;
-    int     lastTick       = -1;
-    bool    captured       = false;
+    int8_t   mentality      = 0;
+    int8_t   directness     = 0;
+    int8_t   width          = 0;
+    int8_t   tempo          = 0;
+    int8_t   creative       = 0;
+    int8_t   timeWasting    = 0;
+    int8_t   pressing       = 0;
+    uint8_t  primaryForm    = 0;
+    int32_t  formationId    = 0;
+    bool     hasPrimaryForm = false;
+    int      lastTick       = -1;
+    bool     captured       = false;
 };
+
 
 static std::unordered_map<int, MatchCounters> s_MatchTable;
 static std::deque<int> s_MatchOrder;
@@ -419,7 +421,11 @@ static void __fastcall Hooked_UpdateTactics(void* team, void* /*edx*/) {
     EnforceFrozenSliders(t, matchPtr);
 }
 
-// 0x00A75E00: __thiscall on MATCH_TEAM*, 1 stack arg (RET 4 — Ghidra shows arg1 as unaff_retaddr)
+// 0x0084E370: internal formation loader called by FUN_00a75e00
+using LoadFormationSlot_t = char(__thiscall*)(void* team, uint8_t formSlot, uint16_t matchFlag);
+static const LoadFormationSlot_t Native_LoadFormationSlot =
+    reinterpret_cast<LoadFormationSlot_t>(0x0084E370);
+
 using AISetFormation_t = void(__thiscall*)(void* team, int param);
 static AISetFormation_t Original_AISetFormation = nullptr;
 
@@ -440,25 +446,32 @@ static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/, int para
     bool matchStarted = IsValidPtr(matchPtr, 0x653B0) &&
                         (*reinterpret_cast<uint8_t*>(matchPtr + 0x5F191) != 0);
 
-    // Pre-match setup (match + 0x5F191 == 0 or (param & 1) != 0):
-    // Let engine pick initial formation and record primaryForm (+0x969)
+    // Pre-match setup: let engine choose initial formation and capture both slot & ID
     if (!matchStarted || (param & 1) != 0) {
         Original_AISetFormation(team, param);
         EnforceFrozenSliders(t, matchPtr);
 
         if (isAI) {
-            uint8_t formByte = *reinterpret_cast<uint8_t*>(t + 0x969);
-            if (formByte != 0) {
+            uint8_t activeSlot = *reinterpret_cast<uint8_t*>(t + 0xF74); // param_1[0x3dd]
+            if (activeSlot == 0) {
+                activeSlot = *reinterpret_cast<uint8_t*>(t + 0x969);
+            }
+            int32_t activeId = *reinterpret_cast<int32_t*>(t + 0xF6C);   // param_1[0x3db]
+
+            if (activeSlot != 0 && activeId != 0) {
                 ScopedLock lock;
                 BaseSliders& base = s_BaseSliders[MakeTeamKey(static_cast<int>(matchPtr), t)];
-                base.primaryForm    = formByte;
+                base.primaryForm    = activeSlot;
+                base.formationId    = activeId;
                 base.hasPrimaryForm = true;
             }
         }
         return;
     }
 
-    // In-match evaluation (match + 0x5F191 != 0 && (param & 1) == 0)
+    // In-match evaluation
+    Original_AISetFormation(team, param);
+
     if (g_Config.FreezeAITactics && isAI) {
         bool hasInjury  = (*reinterpret_cast<int8_t*>(t + 0x984) != 0);
         bool hasRedCard = (*reinterpret_cast<int8_t*>(t + 0x974) != 0);
@@ -472,41 +485,28 @@ static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/, int para
         }
 
         if (!hasRedCard && !hasInjury) {
-            uint8_t savedPrimary = 0;
+            uint8_t savedSlot = 0;
+            int32_t savedId   = 0;
             {
                 ScopedLock lock;
                 BaseSliders& base = s_BaseSliders[MakeTeamKey(static_cast<int>(matchPtr), t)];
                 if (base.hasPrimaryForm) {
-                    savedPrimary = base.primaryForm;
+                    savedSlot = base.primaryForm;
+                    savedId   = base.formationId;
                 }
             }
 
-            if (savedPrimary != 0) {
-                *reinterpret_cast<uint8_t*>(t + 0x969) = savedPrimary;
+            int32_t currentId = *reinterpret_cast<int32_t*>(t + 0xF6C);
+            if (savedSlot != 0 && savedId != 0 && currentId != savedId) {
+                uint16_t matchFlag = *reinterpret_cast<uint16_t*>(matchPtr + 0x5F194);
+                *reinterpret_cast<uint8_t*>(t + 0x969) = savedSlot;
+                *reinterpret_cast<uint8_t*>(t + 0xF74) = savedSlot;
+                Native_LoadFormationSlot(team, savedSlot, matchFlag);
+                *reinterpret_cast<int32_t*>(t + 0xF6C) = savedId;
             }
-
-            // Temporarily clear alternative/emergency formation slots (+0x96A, +0x96B, +0x96C)
-            // Leave +0x967 untouched so squad/injury UI sync runs normally.
-            uint8_t savedAltA = *reinterpret_cast<uint8_t*>(t + 0x96A);
-            uint8_t savedAltB = *reinterpret_cast<uint8_t*>(t + 0x96B);
-            uint8_t savedAltC = *reinterpret_cast<uint8_t*>(t + 0x96C);
-
-            *reinterpret_cast<uint8_t*>(t + 0x96A) = 0;
-            *reinterpret_cast<uint8_t*>(t + 0x96B) = 0;
-            *reinterpret_cast<uint8_t*>(t + 0x96C) = 0;
-
-            Original_AISetFormation(team, param);
-
-            *reinterpret_cast<uint8_t*>(t + 0x96A) = savedAltA;
-            *reinterpret_cast<uint8_t*>(t + 0x96B) = savedAltB;
-            *reinterpret_cast<uint8_t*>(t + 0x96C) = savedAltC;
-
-            EnforceFrozenSliders(t, matchPtr);
-            return;
         }
     }
 
-    Original_AISetFormation(team, param);
     EnforceFrozenSliders(t, matchPtr);
 }
 
