@@ -17,17 +17,18 @@
 namespace MatchAI {
 
 // 100% Ghidra-verified function entry points & exact stack cleanups in fm.exe (0x00400000):
-constexpr uintptr_t ADDR_UPDATE_TACTICS         = 0x00A71F70; // __thiscall, 0 stack args
-constexpr uintptr_t ADDR_AI_SET_FORMATION       = 0x00A75E00; // __thiscall on MATCH_TEAM*, 0 stack args (RET 0)
+constexpr uintptr_t ADDR_UPDATE_TACTICS         = 0x00A71F70; // __thiscall, 0 stack args (RET 0)
+constexpr uintptr_t ADDR_AI_SET_FORMATION       = 0x00A75E00; // __thiscall on MATCH_TEAM*, 1 stack arg (RET 4)
 constexpr uintptr_t ADDR_EVAL_SUBS              = 0x00A83FB0; // __thiscall on MATCH_TEAM*, 1 stack arg (RET 4)
 constexpr uintptr_t ADDR_EVAL_PASS_OPTIONS      = 0x00AB60D0; // __thiscall on MATCH_PLAYER*, 2 stack args (RET 8)
 constexpr uintptr_t ADDR_CHECK_OFFSIDE          = 0x00A62450; // __thiscall on BALL*, 8 stack args (RET 0x20)
 constexpr uintptr_t ADDR_CONSTRUCT_NON_PLAYER   = 0x00823990; // __fastcall, 0 stack args
 constexpr uintptr_t ADDR_ROLL_POTENTIAL_ABILITY = 0x00B73DE0; // __thiscall, 2 stack args (RET 8)
-constexpr uintptr_t ADDR_GEN_NEWGEN_PROFILE = 0x00B76AD0; // __thiscall void(void* actualPlayer, int p2, uint32_t p3, void* p4) -> RET 0x0C
+constexpr uintptr_t ADDR_GEN_NEWGEN_PROFILE     = 0x00B76AD0; // __thiscall on ACTUAL_PLAYER*, 3 stack args (RET 0x0C)
 constexpr uintptr_t ADDR_GET_YOUTH_SETUP_RATING = 0x00B582C0; // __fastcall, 0 stack args (1..100)
+constexpr uintptr_t ADDR_LOAD_PLAYER            = 0x00C06930; // __thiscall on PLAYER*, 1 stack arg (RET 4)
 
-using GenNewgenProfile_t = void(__fastcall*)(void* actualPlayer, void* edx, int p2, uint32_t p3, void* p4);
+using GenNewgenProfile_t = void(__thiscall*)(void* actualPlayer, int p2, uint32_t p3, void* p4);
 static GenNewgenProfile_t Original_GenNewgenProfile = nullptr;
 
 // ----------------------------------------------------------------------------
@@ -118,7 +119,6 @@ static inline bool IsHumanInvolvedMatch(uintptr_t matchPtr, uintptr_t knownTeamP
         humanFound = true;
     }
 
-    // Only cache once both homeTeam and awayTeam are initialized on matchPtr
     if (homeValid && awayValid) {
         s_CachedMatchPtr     = matchPtr;
         s_CachedIsHumanMatch = humanFound;
@@ -160,7 +160,6 @@ struct BaseSliders {
     int      lastTick       = -1;
     bool     captured       = false;
 };
-
 
 static std::unordered_map<int, MatchCounters> s_MatchTable;
 static std::deque<int> s_MatchOrder;
@@ -307,13 +306,7 @@ static void EnforceFrozenSliders(uintptr_t teamPtr, uintptr_t matchPtr) {
 }
 
 // ----------------------------------------------------------------------------
-// 1. SmartSubstitutions (0x00A83FB0 - __thiscall on MATCH_TEAM*)
-//    Verified from FUN_00a83fb0:
-//      this + 0x64  = MATCH*
-//      this + 0x68  = MATCH_CLUB*
-//      this + 0x970 = control flags
-//      this + 0xA08 = last sub clock tick (compared against match + 0x5F250)
-//      this + 0xF8C = remaining subs
+// 1. SmartSubstitutions (0x00A83FB0 - __thiscall on MATCH_TEAM*, RET 4)
 // ----------------------------------------------------------------------------
 using EvalSubs_t = void(__thiscall*)(void* matchTeam, uint8_t flags);
 static EvalSubs_t Original_EvalSubs = nullptr;
@@ -369,7 +362,6 @@ static void __fastcall Hooked_EvalSubs(void* matchTeam, void* /*edx*/, uint8_t f
                 uint64_t teamKey = MakeTeamKey(static_cast<int>(matchPtr), teamPtr);
                 int& lastNudge = s_LastSubNudgeTick[teamKey];
 
-                // Enforce at least 5 match minutes (1200 ticks) between nudges so AI spaces out subs
                 if (currentClock - lastNudge >= 1200 && *lastSubClock > 1200) {
                     int minAllowedClock = std::max(1200, currentClock - 3600);
                     int nudgedClock = std::max(minAllowedClock, *lastSubClock - 1800);
@@ -389,8 +381,8 @@ static void __fastcall Hooked_EvalSubs(void* matchTeam, void* /*edx*/, uint8_t f
 
 // ----------------------------------------------------------------------------
 // 2. Freeze AI Tactical Sliders & Block In-Match AI Formation Flips
-//    - 0x00A71F70: MATCH_TEAM::update_tactical_instructions
-//    - 0x00A75E00: MATCH_TEAM::apply_ai_formation
+//    - 0x00A71F70: MATCH_TEAM::update_tactical_instructions (RET 0)
+//    - 0x00A75E00: MATCH_TEAM::apply_ai_formation (RET 4)
 // ----------------------------------------------------------------------------
 using UpdateTactics_t = void(__thiscall*)(void* team);
 static UpdateTactics_t Original_UpdateTactics = nullptr;
@@ -413,7 +405,6 @@ static void __fastcall Hooked_UpdateTactics(void* team, void* /*edx*/) {
     EnforceFrozenSliders(t, matchPtr);
 }
 
-// 0x00A75E00: __thiscall on MATCH_TEAM*, 1 stack arg (RET 4)
 using AISetFormation_t = void(__thiscall*)(void* team, int param);
 static AISetFormation_t Original_AISetFormation = nullptr;
 
@@ -462,7 +453,6 @@ static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/, int para
             }
 
             if (savedSlot == 0) {
-                // First in-match call: let engine run normally and capture its starting slot (+0xF74)
                 Original_AISetFormation(team, param);
                 EnforceFrozenSliders(t, matchPtr);
 
@@ -476,8 +466,6 @@ static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/, int para
                 return;
             }
 
-            // Temporarily neutralize goalsFor (+0x978), goalsAgainst (+0x97C), and goalDiff (+0x9E8)
-            // alongside alt formation slots (+0x96A..0x96C) so post-goal evaluations stay on the normal path.
             int32_t savedGoalsFor     = *reinterpret_cast<int32_t*>(t + 0x978);
             int32_t savedGoalsAgainst = *reinterpret_cast<int32_t*>(t + 0x97C);
             int32_t savedGoalDiff     = *reinterpret_cast<int32_t*>(t + 0x9E8);
@@ -512,13 +500,6 @@ static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/, int para
 
 // ----------------------------------------------------------------------------
 // 3. Open-Play Pass, Cross, Long-Shot Discipline & Through-Ball Vision (0x00AB60D0)
-//    Verified from FUN_00ab60d0:
-//      MATCH_PLAYER + 0x64  = MATCH*
-//      MATCH_PLAYER + 0x68  = own MATCH_TEAM*
-//      MATCH_PLAYER + 0x6C  = opponent MATCH_TEAM* (+0x718 = offside line Y)
-//      MATCH_PLAYER + 0x70  = own MATCH_CLUB*
-//      outBestPass[0x00]    = actionId (0x68 = through-ball, 0x69 = cross)
-//      MATCH_PLAYER + 0xF48..0xFA4 = 1..100 attribute scale (1..20 * 5)
 // ----------------------------------------------------------------------------
 using EvalPassOptions_t = bool(__thiscall*)(void* player, int* outBestPass, uint8_t flags);
 static EvalPassOptions_t Original_EvalPassOptions = nullptr;
@@ -596,7 +577,7 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
         }
     }
 
-    // B. LongShotDiscipline (proportional boost for viable progressive passes)
+    // B. LongShotDiscipline
     if (g_Config.LongShotDiscipline && distToGoalLine >= 200 && distToGoalLine <= 380 && passScore >= 40) {
         int longShotsAttr   = *reinterpret_cast<int*>(p + 0xF48);
         int longShotsSlider = *reinterpret_cast<int*>(p + 0x1014);
@@ -625,7 +606,7 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
         }
     }
 
-    // D. BetterCrossTargeting (0x69 = open-play cross, verifies onside & unmarked target)
+    // D. BetterCrossTargeting (0x69 = open-play cross)
     if (g_Config.BetterCrossTargeting && actionId == 0x69) {
         uintptr_t clubPtr    = *reinterpret_cast<uintptr_t*>(p + 0x70);
         uintptr_t oppTeamPtr = *reinterpret_cast<uintptr_t*>(p + 0x6C);
@@ -651,25 +632,17 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
                 int tx = *reinterpret_cast<int*>(tmAddr + 0x44);
                 int ty = *reinterpret_cast<int*>(tmAddr + 0x48);
 
-                // Ensure target teammate is strictly onside
-                bool isOnside = (attackDir == 0)
-                    ? (ty >= offsideLineY)
-                    : (ty <= offsideLineY);
-                if (!isOnside) {
-                    continue;
-                }
+                bool isOnside = (attackDir == 0) ? (ty >= offsideLineY) : (ty <= offsideLineY);
+                if (!isOnside) continue;
 
                 int dx = tx - px;
                 int dy = ty - py;
-                if (dx * dx + dy * dy > 450 * 450) {
-                    continue;
-                }
+                if (dx * dx + dy * dy > 450 * 450) continue;
 
                 int tmDistToGoal = std::abs(ty - goalY);
                 if (tmDistToGoal < 180 && std::abs(tx - goalCenterX) < 155) {
                     int tmAerial = GetAerialScore(tmAddr);
                     if (tmAerial > currentAerial + 80) {
-                        // Verify no opposing defender is tightly marking/blocking within ~3.8m (38 units)
                         bool tightlyMarked = false;
                         for (uint8_t d = 0; d < oppCount && d < 11; ++d) {
                             uintptr_t oppAddr = static_cast<uintptr_t>(oppPlayers[d]);
@@ -683,11 +656,8 @@ static bool __fastcall Hooked_EvalPassOptions(void* player, void* /*edx*/, int* 
                                 break;
                             }
                         }
-                        if (tightlyMarked) {
-                            continue;
-                        }
+                        if (tightlyMarked) continue;
 
-                        // Lead the target slightly toward goal while staying onside
                         int leadY = (attackDir == 0)
                             ? std::max(offsideLineY, ty - 12)
                             : std::min(offsideLineY, ty + 12);
@@ -784,12 +754,8 @@ static uint32_t __fastcall Hooked_RollPotentialAbility(void* actualPlayer, void*
 }
 
 // ----------------------------------------------------------------------------
-// 6. NewgenPositionBalance (0x009DA330 - __thiscall(ACTUAL_PLAYER* this, PERSON* person))
-//    Verified from FUN_009da330, FUN_00b76ad0, and FUN_00bea790:
-//      ECX     = ACTUAL_PLAYER* (0x6C bytes; +0x1C..+0x2A are 15 positions)
-//      [ESP+4] = PERSON* (ret 4)
+// 6. NewgenPositionBalance (0x00B76AD0 - __thiscall on ACTUAL_PLAYER*, RET 0x0C)
 // ----------------------------------------------------------------------------
-
 static void __fastcall Hooked_GenerateNewgenProfile(void* actualPlayer, void* /*edx*/, int p2, uint32_t p3, void* p4) {
     uintptr_t ap = reinterpret_cast<uintptr_t>(actualPlayer);
     int16_t initialCA = 0;
@@ -797,10 +763,9 @@ static void __fastcall Hooked_GenerateNewgenProfile(void* actualPlayer, void* /*
         initialCA = *reinterpret_cast<int16_t*>(ap + 0x14);
     }
 
-    Original_GenNewgenProfile(actualPlayer, nullptr, p2, p3, p4);
+    // Call trampoline matching strict __thiscall calling convention (Rule #2)
+    Original_GenNewgenProfile(actualPlayer, p2, p3, p4);
 
-    // Real database players (like Bastian Schweinsteiger) already have initialCA > 0.
-    // Only rebalance positions for true newgens / youth intake players (initialCA <= 0).
     if (!g_Config.NewgenPositionBalance || initialCA > 0 || !IsValidPtr(ap, 0x6C)) {
         return;
     }
@@ -838,7 +803,7 @@ static void __fastcall Hooked_GenerateNewgenProfile(void* actualPlayer, void* /*
         modified = true;
     }
 
-    // 2. Natural fullbacks (18+) gain wingback familiarity on their primary side
+    // 2. Natural fullbacks (18+) gain wingback familiarity on primary side
     if (*dl >= 18 && *dl >= *dr && *wbl < 14) {
         *wbl = static_cast<uint8_t>(14 + (NextRand() % 5));
         modified = true;
@@ -847,7 +812,7 @@ static void __fastcall Hooked_GenerateNewgenProfile(void* actualPlayer, void* /*
         modified = true;
     }
 
-    // 3. Convert only 8% of pure ML/MR wide midfielders (not AML/AMR) into fullbacks
+    // 3. Convert a small portion of wide midfielders into natural fullbacks
     if (*ml >= 16 && *aml < 14 && *dl < 12 && *wbl < 12 && (NextRand() % 100) < 8) {
         *dl  = 20;
         *wbl = static_cast<uint8_t>(15 + (NextRand() % 4));
@@ -926,13 +891,11 @@ static void* __fastcall Hooked_CheckOffside(
         return offsidePlayer;
     }
 
-    // Only suppress passive offside during live open play (deadBall == 0 && matchPhase == 0)
     if (*reinterpret_cast<int*>(matchPtr + 0x653A0) != 0 ||
         *reinterpret_cast<int*>(matchPtr + 0x653A4) != 0) {
         return offsidePlayer;
     }
 
-    // Ensure 'ball' is the actual match ball and 'team' is one of the two MATCH_TEAM* instances
     if (ballPtr != *reinterpret_cast<uintptr_t*>(matchPtr + 0x5F21C) ||
         !IsValidMatchTeam(matchPtr, teamPtr)) {
         return offsidePlayer;
@@ -945,7 +908,6 @@ static void* __fastcall Hooked_CheckOffside(
     int ox = *reinterpret_cast<int*>(offPtr + 0x44);
     int oy = *reinterpret_cast<int*>(offPtr + 0x48);
 
-    // Distance from offside player to current ball position (95 units ~= 9.5m)
     int bx = *reinterpret_cast<int*>(ballPtr + 0x44);
     int by = *reinterpret_cast<int*>(ballPtr + 0x48);
     int dxBall = ox - bx;
@@ -954,8 +916,6 @@ static void* __fastcall Hooked_CheckOffside(
         return offsidePlayer;
     }
 
-    // Distance from offside player to pass/shot destination if trajectory is active,
-    // or to intended pass recipient when called at kick moment (trajectory == 0)
     if (trajectory != 0 && IsValidPtr(trajectory, 0x40)) {
         int tx = *reinterpret_cast<int*>(trajectory + 0x34);
         int ty = *reinterpret_cast<int*>(trajectory + 0x38);
@@ -977,7 +937,6 @@ static void* __fastcall Hooked_CheckOffside(
         }
     }
 
-    // Keep offside call if player is directly interfering in the 6-yard box near the goal
     int goalCenterX = *reinterpret_cast<int*>(offPtr + 0x80);
     int goalY = (*reinterpret_cast<int8_t*>(offPtr + 0x57) == 0)
         ? 0
@@ -995,21 +954,8 @@ static void* __fastcall Hooked_CheckOffside(
     return nullptr;
 }
 
-// Helper: shifts up to `maxShift` internal points (1..100 scale) from `src` to `dst`
-// while keeping both within realistic bounds [15..95].
-static inline void ShiftAttrPoints(uint8_t* src, uint8_t* dst, int maxShift) {
-    if (*src <= 20 || *dst >= 90) return;
-    int give = std::min({ maxShift, static_cast<int>(*src) - 15, 95 - static_cast<int>(*dst) });
-    if (give > 0) {
-        *src = static_cast<uint8_t>(*src - give);
-        *dst = static_cast<uint8_t>(*dst + give);
-    }
-}
-
 // ----------------------------------------------------------------------------
 // 8. SavegamePositionCleanup (0x00C06930 - __thiscall(PLAYER* this, SI_Stream* stream))
-//    Runs when loading a player from a savegame (.fm).
-//    Cleans up existing DR/DL + ST hybrids and rebalances their 1..100 attributes.
 // ----------------------------------------------------------------------------
 static void* Original_LoadPlayer = nullptr;
 
@@ -1023,7 +969,6 @@ static void __cdecl PostLoadPlayer(void* playerPtr, uint32_t loadResult) {
         return;
     }
 
-    // Verify vtable
     uintptr_t vtable = *reinterpret_cast<uintptr_t*>(ap);
     if (vtable < 0x00400000 || vtable > 0x01800000) {
         return;
@@ -1040,29 +985,19 @@ static void __cdecl PostLoadPlayer(void* playerPtr, uint32_t loadResult) {
     uint8_t* wbl = reinterpret_cast<uint8_t*>(ap + 0x29);
     uint8_t* wbr = reinterpret_cast<uint8_t*>(ap + 0x2A);
 
-    // Only target players with both Striker (15+) and Fullback/Wingback (14+)
     if (*st < 15 || (*dr < 14 && *wbr < 14 && *dl < 14 && *wbl < 14)) {
         return;
     }
-
-    // Internal attributes at ap + 0x1C + offset are stored on 1..100 scale!
-    // Map offsets from section 3 are relative to the attribute block (ap + 0x1C? Check +0x00 vs +0x1C):
-    // In FUN_009da330, the 0x4F array starts at ap + 0x1C:
-    //   +0x1C..+0x2A = 15 positions (indices 0..14)
-    //   +0x2B..+0x6A = 64 attributes (indices 15..78)
-    // Note: Crossing (+0x19 in map) = ap + 0x2B? Verify exact attribute offset before shifting!
 
     ScopedLock lock;
     uint8_t bestFb = std::max({ *dl, *dr, *wbl, *wbr });
 
     if (*st > bestFb || (*st == bestFb && (NextRand() % 100) < 80)) {
-        // Keep as Striker: strip unnatural fullback/wingback ratings
         if (*dl >= 12)  *dl  = static_cast<uint8_t>(1 + (NextRand() % 5));
         if (*dr >= 12)  *dr  = static_cast<uint8_t>(1 + (NextRand() % 5));
         if (*wbl >= 12) *wbl = static_cast<uint8_t>(1 + (NextRand() % 5));
         if (*wbr >= 12) *wbr = static_cast<uint8_t>(1 + (NextRand() % 5));
     } else {
-        // Keep as Fullback/Wingback: strip Striker rating
         *st = static_cast<uint8_t>(1 + (NextRand() % 5));
         if (*dl >= 18 && *wbl < 14) *wbl = static_cast<uint8_t>(14 + (NextRand() % 5));
         if (*dr >= 18 && *wbr < 14) *wbr = static_cast<uint8_t>(14 + (NextRand() % 5));
@@ -1071,7 +1006,6 @@ static void __cdecl PostLoadPlayer(void* playerPtr, uint32_t loadResult) {
 
 static void __declspec(naked) Hooked_LoadPlayer() {
     __asm {
-        // Save ECX (this = PLAYER*) across Original_LoadPlayer(stream) [__thiscall, ret 4]
         push ecx
         push dword ptr [esp + 8]     // arg1: SI_Stream* stream
         call Original_LoadPlayer     // cleans 4 bytes, returns bool in EAX
@@ -1092,9 +1026,6 @@ static void __declspec(naked) Hooked_LoadPlayer() {
         ret  4
     }
 }
-
-constexpr uintptr_t ADDR_LOAD_PLAYER = 0x00C06930;
-constexpr uintptr_t ADDR_LOAD_FORMATION_SLOT = 0x0084E370;
 
 // ----------------------------------------------------------------------------
 // Hook Registration
