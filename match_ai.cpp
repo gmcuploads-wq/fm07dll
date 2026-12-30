@@ -317,7 +317,6 @@ static void EnforceFrozenSliders(uintptr_t teamPtr, uintptr_t matchPtr) {
 // ----------------------------------------------------------------------------
 using EvalSubs_t = void(__thiscall*)(void* matchTeam, uint8_t flags);
 static EvalSubs_t Original_EvalSubs = nullptr;
-static thread_local uint8_t s_ForcedAIFormSlot = 0;
 
 static void __fastcall Hooked_EvalSubs(void* matchTeam, void* /*edx*/, uint8_t flags) {
     uintptr_t teamPtr = reinterpret_cast<uintptr_t>(matchTeam);
@@ -334,10 +333,9 @@ static void __fastcall Hooked_EvalSubs(void* matchTeam, void* /*edx*/, uint8_t f
         return;
     }
 
-    bool isAI = (((*reinterpret_cast<uint8_t*>(teamPtr + 0x970)) & 3) == 0);
-
     if (g_Config.SmartSubstitutions && flags == 0 &&
-        IsValidPtr(matchPtr, 0x653B0) && IsValidPtr(clubPtr, 0x708) && isAI) {
+        IsValidPtr(matchPtr, 0x653B0) && IsValidPtr(clubPtr, 0x708) &&
+        ((*reinterpret_cast<uint8_t*>(teamPtr + 0x970)) & 3) == 0) {
 
         int8_t subsLeft = *reinterpret_cast<int8_t*>(teamPtr + 0xF8C);
         int deadBall    = *reinterpret_cast<int*>(matchPtr + 0x653A0);
@@ -385,44 +383,7 @@ static void __fastcall Hooked_EvalSubs(void* matchTeam, void* /*edx*/, uint8_t f
         }
     }
 
-    // Lock AI starting formation across any substitution-triggered tactical recalculation
-    uint8_t savedSlot = 0;
-    int32_t savedId   = 0;
-
-    if (g_Config.FreezeAITactics && isAI && IsValidPtr(matchPtr, 0x653B0)) {
-        bool hasRedCard = (*reinterpret_cast<int8_t*>(teamPtr + 0x974) != 0);
-        if (IsValidPtr(clubPtr, 0x708)) {
-            int onPitchCount = *reinterpret_cast<int*>(clubPtr + 0x704);
-            if (onPitchCount > 0 && onPitchCount < 11) {
-                hasRedCard = true;
-            }
-        }
-
-        if (!hasRedCard) {
-            ScopedLock lock;
-            BaseSliders& base = s_BaseSliders[MakeTeamKey(static_cast<int>(matchPtr), teamPtr)];
-            if (base.hasPrimaryForm) {
-                savedSlot = base.primaryForm;
-                savedId   = base.formationId;
-            }
-        }
-    }
-
-    uint8_t prevForced = s_ForcedAIFormSlot;
-    if (savedSlot != 0) {
-        s_ForcedAIFormSlot = savedSlot;
-    }
-
     Original_EvalSubs(matchTeam, flags);
-
-    s_ForcedAIFormSlot = prevForced;
-
-    if (savedSlot != 0 && savedId != 0) {
-        *reinterpret_cast<uint8_t*>(teamPtr + 0x969) = savedSlot;
-        *reinterpret_cast<uint8_t*>(teamPtr + 0xF74) = savedSlot;
-        *reinterpret_cast<int32_t*>(teamPtr + 0xF6C) = savedId;
-    }
-
     EnforceFrozenSliders(teamPtr, matchPtr);
 }
 
