@@ -96,7 +96,7 @@ inline void* PersonGetNonPlayer(void* person) {
     uintptr_t* vtable = *reinterpret_cast<uintptr_t**>(baseObj);
     if (!IsReadableMemory(vtable, 0x28C)) return nullptr;
 
-    uintptr_t fnAddr = vtable[0x288 / 4];
+    uintptr_t fnAddr = vtable[0x29C / 4];
     if (fnAddr < 0x00400000 || fnAddr > 0x01800000) {
         return nullptr;
     }
