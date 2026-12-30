@@ -317,6 +317,7 @@ static void EnforceFrozenSliders(uintptr_t teamPtr, uintptr_t matchPtr) {
 // ----------------------------------------------------------------------------
 using EvalSubs_t = void(__thiscall*)(void* matchTeam, uint8_t flags);
 static EvalSubs_t Original_EvalSubs = nullptr;
+static thread_local uint8_t s_ForcedAIFormSlot = 0;
 
 static void __fastcall Hooked_EvalSubs(void* matchTeam, void* /*edx*/, uint8_t flags) {
     uintptr_t teamPtr = reinterpret_cast<uintptr_t>(matchTeam);
@@ -458,9 +459,6 @@ static void __fastcall Hooked_UpdateTactics(void* team, void* /*edx*/) {
     Original_UpdateTactics(team);
     EnforceFrozenSliders(t, matchPtr);
 }
-
-// Thread-local override so FUN_0084e370 always receives the AI's starting formation slot
-static thread_local uint8_t s_ForcedAIFormSlot = 0;
 
 using LoadFormationSlot_t = char(__thiscall*)(void* tacticsObj, uint32_t formSlot, uint32_t matchFlag);
 static LoadFormationSlot_t Original_LoadFormationSlot = nullptr;
