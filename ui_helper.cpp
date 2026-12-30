@@ -51,6 +51,8 @@ struct LastProfileSnapshot {
 };
 
 LastProfileSnapshot s_LastSerializedPlayer{};
+SRWLOCK             s_SnapshotLock = SRWLOCK_INIT;
+
 bool s_PatchedHeightStr   = false;
 bool s_PatchedWeightStr   = false;
 bool s_PatchedHeightLabel = false;
@@ -80,6 +82,20 @@ bool IsReadablePtr(const void* ptr, size_t size) {
         cur = regionEnd;
     }
     return true;
+}
+
+inline void* ResolvePersonBase(void* person) {
+    if (!person || !IsReadablePtr(person, 8)) return nullptr;
+    uintptr_t p = reinterpret_cast<uintptr_t>(person);
+    uintptr_t vbptr = *reinterpret_cast<uintptr_t*>(p + 4);
+    if (IsReadablePtr(reinterpret_cast<void*>(vbptr), 8)) {
+        int32_t offset = *reinterpret_cast<int32_t*>(vbptr + 4);
+        if (offset > 0 && offset <= 0x2000) {
+            void* baseObj = reinterpret_cast<void*>(p + 4 + offset);
+            if (IsReadablePtr(baseObj, 8)) return baseObj;
+        }
+    }
+    return person;
 }
 
 bool PatchStringChecked(uintptr_t addr, const char* expectedPrefix, const char* replacement) {
@@ -130,22 +146,25 @@ void WriteCAIntoVariant(void* outVariant, int16_t ca) {
     VariantDtor(tempVariant);
 }
 
+// Validates ACTUAL_PLAYER CA and PA. Height check is optional and decoupled.
 bool TryReadActualPlayerStats(uintptr_t actualPlayer, int16_t* outCA, int16_t* outPA = nullptr, int16_t* outHeight = nullptr) {
-    if (!IsReadablePtr(reinterpret_cast<const void*>(actualPlayer), 0x22)) return false;
+    if (!IsReadablePtr(reinterpret_cast<const void*>(actualPlayer), 0x20)) return false;
     uintptr_t vtable = *reinterpret_cast<uintptr_t*>(actualPlayer);
     if (vtable < 0x00400000 || vtable > 0x01800000) return false;
 
-    int16_t ca     = *reinterpret_cast<int16_t*>(actualPlayer + 0x14);
-    int16_t pa     = *reinterpret_cast<int16_t*>(actualPlayer + 0x16);
-    int16_t height = *reinterpret_cast<int16_t*>(actualPlayer + 0x1E);
+    int16_t ca = *reinterpret_cast<int16_t*>(actualPlayer + 0x14);
+    int16_t pa = *reinterpret_cast<int16_t*>(actualPlayer + 0x16);
 
-    if (ca <= 0 || ca > 200 || pa == 0 || pa < -10 || pa > 200 || height < 120 || height > 230) {
+    if (ca <= 0 || ca > 200 || pa == 0 || pa < -10 || pa > 200) {
         return false;
     }
 
-    if (outCA)     *outCA     = ca;
-    if (outPA)     *outPA     = pa;
-    if (outHeight) *outHeight = height;
+    if (outCA) *outCA = ca;
+    if (outPA) *outPA = pa;
+    if (outHeight) {
+        int16_t height = *reinterpret_cast<int16_t*>(actualPlayer + 0x1E);
+        *outHeight = (height >= 120 && height <= 230) ? height : 0;
+    }
     return true;
 }
 
@@ -166,18 +185,43 @@ bool __fastcall Hooked_ActualPlayerGetProp(int* propObj, void* /*edx*/, uint32_t
 }
 
 // 2. Server-Side Profile Serializer (0x0053C540)
-// Captures the live player's (height, pa, ca) right as the profile packet is serialized.
 uint8_t __cdecl Hooked_SerializeProfile(uint32_t param_1, int* person, uint32_t param_3, int param_4, uint32_t param_5) {
     using GetPtr_t = void*(__thiscall*)(void*);
 
-    if (IsReadablePtr(person, 0x08)) {
-        uintptr_t vtable = *reinterpret_cast<uintptr_t*>(person);
+    void* personBase = ResolvePersonBase(person);
+    if (personBase != nullptr && IsReadablePtr(personBase, 8)) {
+        uintptr_t vtable = *reinterpret_cast<uintptr_t*>(personBase);
+
+        void* playerObj = nullptr;
+        // Probe vtable + 0x284 (ACTUAL_PLAYER* getter)
         if (IsReadablePtr(reinterpret_cast<const void*>(vtable + 0x284), 4)) {
-            auto getActualPlayer = *reinterpret_cast<GetPtr_t*>(vtable + 0x284);
-            uintptr_t actualPlayer = reinterpret_cast<uintptr_t>(getActualPlayer(person));
+            uintptr_t fn = *reinterpret_cast<uintptr_t*>(vtable + 0x284);
+            if (fn >= 0x00400000 && fn <= 0x01800000) {
+                void* candidate = reinterpret_cast<GetPtr_t>(fn)(personBase);
+                int16_t testCA = 0;
+                if (candidate && TryReadActualPlayerStats(reinterpret_cast<uintptr_t>(candidate), &testCA)) {
+                    playerObj = candidate;
+                }
+            }
+        }
+        // Fallback: probe vtable + 0x290 (PLAYER* getter)
+        if (!playerObj && IsReadablePtr(reinterpret_cast<const void*>(vtable + 0x290), 4)) {
+            uintptr_t fn = *reinterpret_cast<uintptr_t*>(vtable + 0x290);
+            if (fn >= 0x00400000 && fn <= 0x01800000) {
+                void* candidate = reinterpret_cast<GetPtr_t>(fn)(personBase);
+                int16_t testCA = 0;
+                if (candidate && TryReadActualPlayerStats(reinterpret_cast<uintptr_t>(candidate), &testCA)) {
+                    playerObj = candidate;
+                }
+            }
+        }
+
+        if (playerObj != nullptr) {
             int16_t ca = 0, pa = 0, height = 0;
-            if (TryReadActualPlayerStats(actualPlayer, &ca, &pa, &height)) {
+            if (TryReadActualPlayerStats(reinterpret_cast<uintptr_t>(playerObj), &ca, &pa, &height)) {
+                AcquireSRWLockExclusive(&s_SnapshotLock);
                 s_LastSerializedPlayer = { height, pa, ca };
+                ReleaseSRWLockExclusive(&s_SnapshotLock);
             }
         }
     }
@@ -186,7 +230,6 @@ uint8_t __cdecl Hooked_SerializeProfile(uint32_t param_1, int* person, uint32_t 
 }
 
 // 3. Client-Side Profile Panel Deserializer (0x00546760)
-// Replaces panel Height (+0x1436) with the captured live CA when (height, pa) matches.
 void __fastcall Hooked_DeserializeProfile(void* panel, void* /*edx*/, int msg) {
     Original_DeserializeProfile(panel, msg);
 
@@ -200,10 +243,14 @@ void __fastcall Hooked_DeserializeProfile(void* panel, void* /*edx*/, int msg) {
     int16_t  height    = *heightPtr;
     int16_t  pa        = *reinterpret_cast<int16_t*>(p + 0x1438);
 
-    if (s_LastSerializedPlayer.ca > 0 &&
-        s_LastSerializedPlayer.height == height &&
-        s_LastSerializedPlayer.pa == pa) {
-        *heightPtr = s_LastSerializedPlayer.ca;
+    AcquireSRWLockShared(&s_SnapshotLock);
+    int16_t snapCA     = s_LastSerializedPlayer.ca;
+    int16_t snapPA     = s_LastSerializedPlayer.pa;
+    int16_t snapHeight = s_LastSerializedPlayer.height;
+    ReleaseSRWLockShared(&s_SnapshotLock);
+
+    if (snapCA > 0 && snapPA == pa && (snapHeight == 0 || snapHeight == height)) {
+        *heightPtr = snapCA;
     }
 }
 
@@ -246,5 +293,8 @@ void RemoveUIHelperHooks() {
         Original_DeserializeProfile = nullptr;
     }
     RestoreHeightAndWeightUnitStrings();
+
+    AcquireSRWLockExclusive(&s_SnapshotLock);
     s_LastSerializedPlayer = {};
+    ReleaseSRWLockExclusive(&s_SnapshotLock);
 }
