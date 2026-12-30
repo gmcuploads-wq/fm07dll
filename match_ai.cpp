@@ -421,16 +421,6 @@ static void __fastcall Hooked_UpdateTactics(void* team, void* /*edx*/) {
     EnforceFrozenSliders(t, matchPtr);
 }
 
-using LoadFormationSlot_t = char(__thiscall*)(void* tacticsObj, uint32_t formSlot, uint32_t matchFlag);
-static LoadFormationSlot_t Original_LoadFormationSlot = nullptr;
-
-static char __fastcall Hooked_LoadFormationSlot(void* tacticsObj, void* /*edx*/, uint32_t formSlot, uint32_t matchFlag) {
-    if (s_ForcedAIFormSlot != 0) {
-        formSlot = static_cast<uint32_t>(s_ForcedAIFormSlot);
-    }
-    return Original_LoadFormationSlot(tacticsObj, formSlot, matchFlag);
-}
-
 // 0x00A75E00: __thiscall on MATCH_TEAM*, 1 stack arg (RET 4)
 using AISetFormation_t = void(__thiscall*)(void* team, int param);
 static AISetFormation_t Original_AISetFormation = nullptr;
@@ -1159,11 +1149,6 @@ void InstallHooks() {
         reinterpret_cast<LPVOID>(&Hooked_LoadPlayer),
         reinterpret_cast<LPVOID*>(&Original_LoadPlayer)
     );
-    MH_CreateHook(
-    reinterpret_cast<LPVOID>(ADDR_LOAD_FORMATION_SLOT),
-    reinterpret_cast<LPVOID>(&Hooked_LoadFormationSlot),
-    reinterpret_cast<LPVOID*>(&Original_LoadFormationSlot)
-    );
 }
 
 void RemoveHooks() {
@@ -1202,10 +1187,6 @@ void RemoveHooks() {
     if (Original_LoadPlayer) {
         MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_LOAD_PLAYER));
         Original_LoadPlayer = nullptr;
-    }
-    if (Original_LoadFormationSlot) {
-        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_LOAD_FORMATION_SLOT));
-        Original_LoadFormationSlot = nullptr;
     }
 
     s_CachedMatchPtr     = 0;
