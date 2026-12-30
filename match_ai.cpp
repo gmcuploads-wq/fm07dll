@@ -333,9 +333,10 @@ static void __fastcall Hooked_EvalSubs(void* matchTeam, void* /*edx*/, uint8_t f
         return;
     }
 
+    bool isAI = (((*reinterpret_cast<uint8_t*>(teamPtr + 0x970)) & 3) == 0);
+
     if (g_Config.SmartSubstitutions && flags == 0 &&
-        IsValidPtr(matchPtr, 0x653B0) && IsValidPtr(clubPtr, 0x708) &&
-        ((*reinterpret_cast<uint8_t*>(teamPtr + 0x970)) & 3) == 0) {
+        IsValidPtr(matchPtr, 0x653B0) && IsValidPtr(clubPtr, 0x708) && isAI) {
 
         int8_t subsLeft = *reinterpret_cast<int8_t*>(teamPtr + 0xF8C);
         int deadBall    = *reinterpret_cast<int*>(matchPtr + 0x653A0);
@@ -383,7 +384,44 @@ static void __fastcall Hooked_EvalSubs(void* matchTeam, void* /*edx*/, uint8_t f
         }
     }
 
+    // Lock AI starting formation across any substitution-triggered tactical recalculation
+    uint8_t savedSlot = 0;
+    int32_t savedId   = 0;
+
+    if (g_Config.FreezeAITactics && isAI && IsValidPtr(matchPtr, 0x653B0)) {
+        bool hasRedCard = (*reinterpret_cast<int8_t*>(teamPtr + 0x974) != 0);
+        if (IsValidPtr(clubPtr, 0x708)) {
+            int onPitchCount = *reinterpret_cast<int*>(clubPtr + 0x704);
+            if (onPitchCount > 0 && onPitchCount < 11) {
+                hasRedCard = true;
+            }
+        }
+
+        if (!hasRedCard) {
+            ScopedLock lock;
+            BaseSliders& base = s_BaseSliders[MakeTeamKey(static_cast<int>(matchPtr), teamPtr)];
+            if (base.hasPrimaryForm) {
+                savedSlot = base.primaryForm;
+                savedId   = base.formationId;
+            }
+        }
+    }
+
+    uint8_t prevForced = s_ForcedAIFormSlot;
+    if (savedSlot != 0) {
+        s_ForcedAIFormSlot = savedSlot;
+    }
+
     Original_EvalSubs(matchTeam, flags);
+
+    s_ForcedAIFormSlot = prevForced;
+
+    if (savedSlot != 0 && savedId != 0) {
+        *reinterpret_cast<uint8_t*>(teamPtr + 0x969) = savedSlot;
+        *reinterpret_cast<uint8_t*>(teamPtr + 0xF74) = savedSlot;
+        *reinterpret_cast<int32_t*>(teamPtr + 0xF6C) = savedId;
+    }
+
     EnforceFrozenSliders(teamPtr, matchPtr);
 }
 
@@ -1103,6 +1141,7 @@ static void __declspec(naked) Hooked_LoadPlayer() {
 }
 
 constexpr uintptr_t ADDR_LOAD_PLAYER = 0x00C06930;
+constexpr uintptr_t ADDR_LOAD_FORMATION_SLOT = 0x0084E370;
 
 // ----------------------------------------------------------------------------
 // Hook Registration
@@ -1160,6 +1199,11 @@ void InstallHooks() {
         reinterpret_cast<LPVOID>(&Hooked_LoadPlayer),
         reinterpret_cast<LPVOID*>(&Original_LoadPlayer)
     );
+    MH_CreateHook(
+    reinterpret_cast<LPVOID>(ADDR_LOAD_FORMATION_SLOT),
+    reinterpret_cast<LPVOID>(&Hooked_LoadFormationSlot),
+    reinterpret_cast<LPVOID*>(&Original_LoadFormationSlot)
+    );
 }
 
 void RemoveHooks() {
@@ -1198,6 +1242,10 @@ void RemoveHooks() {
     if (Original_LoadPlayer) {
         MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_LOAD_PLAYER));
         Original_LoadPlayer = nullptr;
+    }
+    if (Original_LoadFormationSlot) {
+        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_LOAD_FORMATION_SLOT));
+        Original_LoadFormationSlot = nullptr;
     }
 
     s_CachedMatchPtr     = 0;
