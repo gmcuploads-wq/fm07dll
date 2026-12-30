@@ -421,8 +421,9 @@ static void __fastcall Hooked_UpdateTactics(void* team, void* /*edx*/) {
     EnforceFrozenSliders(t, matchPtr);
 }
 
-// 0x0084E370: internal formation loader called by FUN_00a75e00
-using LoadFormationSlot_t = char(__thiscall*)(void* team, uint8_t formSlot, uint16_t matchFlag);
+
+// 0x0084E370: char __thiscall FUN_0084e370(MATCH_TEAM* this, uint32_t formSlot, uint32_t matchFlag) -> RET 8
+using LoadFormationSlot_t = char(__thiscall*)(void* team, uint32_t formSlot, uint32_t matchFlag);
 static const LoadFormationSlot_t Native_LoadFormationSlot =
     reinterpret_cast<LoadFormationSlot_t>(0x0084E370);
 
@@ -498,10 +499,10 @@ static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/, int para
 
             int32_t currentId = *reinterpret_cast<int32_t*>(t + 0xF6C);
             if (savedSlot != 0 && savedId != 0 && currentId != savedId) {
-                uint16_t matchFlag = *reinterpret_cast<uint16_t*>(matchPtr + 0x5F194);
+                uint32_t matchFlag = static_cast<uint32_t>(*reinterpret_cast<uint16_t*>(matchPtr + 0x5F194));
                 *reinterpret_cast<uint8_t*>(t + 0x969) = savedSlot;
                 *reinterpret_cast<uint8_t*>(t + 0xF74) = savedSlot;
-                Native_LoadFormationSlot(team, savedSlot, matchFlag);
+                Native_LoadFormationSlot(team, static_cast<uint32_t>(savedSlot), matchFlag);
                 *reinterpret_cast<int32_t*>(t + 0xF6C) = savedId;
             }
         }
