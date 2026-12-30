@@ -107,7 +107,7 @@ struct CLUB {
 #pragma pack(pop)
 
 // ============================================================================
-// Global State & Trampolines
+// Global State, Synchronization & Trampolines
 // ============================================================================
 using FinanceTick_t = void(__fastcall*)(void* thisPtr, void* edx, void* msgArg);
 using AddIncome_t   = void(__fastcall*)(void* thisFinance, void* edx, int32_t amount);
@@ -126,6 +126,7 @@ static HMODULE              g_SelfModule           = nullptr;
 static PVOID                g_VehHandle            = nullptr;
 static char                 g_CrashLogPath[MAX_PATH] = { 0 };
 
+static SRWLOCK                            g_FinanceRepLock = SRWLOCK_INIT;
 static std::unordered_map<COMP*, int>     g_BaselineCompRep;
 static std::unordered_map<void*, int16_t> g_PrevClubRep;
 static std::unordered_map<uint8_t*, int>  g_BaselineNationRep;
@@ -342,7 +343,6 @@ static int16_t Native_GetClubReputation(void* outerClub) {
 static COMP* ResolveCompBase(void* outer) {
     if (!IsReadablePtr(outer, sizeof(COMP))) return nullptr;
 
-    // 1. Playable divisions embed COMP at +0xA0 (+0x10C reputation)
     if (IsReadablePtr(outer, 0xA0 + sizeof(COMP))) {
         COMP* embeddedA0 = reinterpret_cast<COMP*>(reinterpret_cast<uint8_t*>(outer) + 0xA0);
         if (embeddedA0->reputation >= 1 && embeddedA0->reputation <= 10000 &&
@@ -352,7 +352,6 @@ static COMP* ResolveCompBase(void* outer) {
         }
     }
 
-    // 2. Cups, super cups, continental competitions, and parent leagues are direct COMP*
     COMP* direct = reinterpret_cast<COMP*>(outer);
     if (direct->reputation >= 1 && direct->reputation <= 10000 &&
         (direct->parent_comp == nullptr || IsReadablePtr(direct->parent_comp, sizeof(COMP))) &&
@@ -364,7 +363,6 @@ static COMP* ResolveCompBase(void* outer) {
 }
 
 static int32_t Native_GetCompUID(void* outerComp, COMP* baseComp) {
-    // Check baseComp->uid (+0x10 on COMP, which is +0xB0 on outerDiv) FIRST
     if (baseComp != nullptr && IsReadablePtr(baseComp, sizeof(COMP))) {
         if (baseComp->uid > 0 && baseComp->uid < 20000000) {
             return baseComp->uid;
@@ -402,7 +400,6 @@ static void* g_FinanceManager = nullptr;
 static COMP* ResolveDirectComp(void* ptr) {
     if (!IsReadablePtr(ptr, sizeof(COMP))) return nullptr;
 
-    // 1. Full COMP objects (leagues, cups, continental comps) embed COMP at +0xA0 (+0x10C rep)
     if (IsReadablePtr(ptr, 0xA0 + sizeof(COMP))) {
         COMP* embeddedA0 = reinterpret_cast<COMP*>(reinterpret_cast<uint8_t*>(ptr) + 0xA0);
         if (embeddedA0->reputation >= 1 && embeddedA0->reputation <= 10000 &&
@@ -412,7 +409,6 @@ static COMP* ResolveDirectComp(void* ptr) {
         }
     }
 
-    // 2. Fallback for compact COMP* structs
     COMP* direct = reinterpret_cast<COMP*>(ptr);
     if (direct->reputation >= 1 && direct->reputation <= 10000 &&
         (direct->parent_comp == nullptr || IsReadablePtr(direct->parent_comp, sizeof(COMP))) &&
@@ -455,10 +451,11 @@ static bool GetAllCompetitions(std::vector<std::pair<void*, COMP*>>& outComps) {
 }
 
 // ============================================================================
-// Save State Synchronization & Baseline Reputation Capture
+// Save State Synchronization & Baseline Reputation Capture (Thread-Safe)
 // ============================================================================
 static void SyncDatabaseSession(int16_t currentYear) {
     if (*reinterpret_cast<uint8_t*>(ADDR_DB_INITIALIZED) == 0) {
+        AcquireSRWLockExclusive(&g_FinanceRepLock);
         if (g_TrackedClubArray != nullptr || !g_BaselineCompRep.empty()) {
             g_BaselineCompRep.clear();
             g_BaselineNationRep.clear();
@@ -467,12 +464,15 @@ static void SyncDatabaseSession(int16_t currentYear) {
             g_TrackedClubCount  = 0;
             g_LastProcessedYear = -1;
         }
+        ReleaseSRWLockExclusive(&g_FinanceRepLock);
         return;
     }
 
     void** rawClubs = nullptr;
     int    clubCnt  = 0;
     if (!GetClubArray(&rawClubs, &clubCnt)) return;
+
+    AcquireSRWLockExclusive(&g_FinanceRepLock);
 
     bool sessionChanged = (rawClubs != g_TrackedClubArray) ||
                           (clubCnt != g_TrackedClubCount) ||
@@ -510,6 +510,8 @@ static void SyncDatabaseSession(int16_t currentYear) {
             }
         }
     }
+
+    ReleaseSRWLockExclusive(&g_FinanceRepLock);
 }
 
 // ============================================================================
@@ -534,6 +536,8 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
     std::unordered_map<COMP*, std::vector<ClubEntry>>           leagueClubs;
     std::unordered_map<COMP*, void*>                            compToOuter;
     std::unordered_map<COMP*, std::unordered_map<uint8_t*, int>> leagueNationVotes;
+
+    AcquireSRWLockExclusive(&g_FinanceRepLock);
 
     for (int i = 0; i < clubCnt; ++i) {
         void* outerClub = rawClubs[i];
@@ -674,7 +678,7 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
 
         if (logFile) {
             if (oldYouth > 0 && newYouth != oldYouth) {
-                                fprintf(
+                fprintf(
                     logFile,
                     "  [UID %6d | %2d clubs] %4d -> %4d (%+d, Surge +%d) | 1-20: %.2f -> %.2f | Youth: %3d -> %3d (%+d)\n",
                     realUid, count, oldRep, finalRep, finalRep - oldRep, euroBonus,
@@ -746,7 +750,7 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
                     targetRep = ClampVal(static_cast<double>(natRep) * cupCeiling, 500.0, 10000.0);
                 }
             }
-            // 3. Continental / International Tournament (skip 1000-rep unloaded reserve shells)
+            // 3. Continental / International Tournament
             else if (oldRep > 1000) {
                 targetRep = ClampVal(static_cast<double>(oldRep) + avgActiveCompShift, 500.0, 10000.0);
             }
@@ -783,6 +787,8 @@ static void RecalculateLeagueReputations(int16_t currentYear) {
                 updatedCount, allComps.size(), cupUpdatedCount);
         fclose(logFile);
     }
+
+    ReleaseSRWLockExclusive(&g_FinanceRepLock);
 }
 
 // ============================================================================
@@ -804,9 +810,16 @@ static int32_t ScaleClubIncome(void* thisFinance, int32_t amount) {
     COMP* comp     = ResolveCompBase(outerDiv);
     if (!IsReadablePtr(comp, sizeof(COMP))) return amount;
 
+    int baseline = -1;
+    AcquireSRWLockShared(&g_FinanceRepLock);
     auto it = g_BaselineCompRep.find(comp);
-    if (it != g_BaselineCompRep.end() && it->second >= 500) {
-        double ratio = static_cast<double>(comp->reputation) / static_cast<double>(it->second);
+    if (it != g_BaselineCompRep.end()) {
+        baseline = it->second;
+    }
+    ReleaseSRWLockShared(&g_FinanceRepLock);
+
+    if (baseline >= 500) {
+        double ratio = static_cast<double>(comp->reputation) / static_cast<double>(baseline);
         double mult  = ClampVal(ratio * ratio, 0.50, 4.00);
         if (std::fabs(mult - 1.0) >= 0.02) {
             return static_cast<int32_t>(static_cast<double>(amount) * mult + 0.5);
