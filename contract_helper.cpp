@@ -9,7 +9,7 @@
 namespace {
 
 constexpr uintptr_t ADDR_PROCESS_PERSON_CONTRACT  = 0x00755FB0; // void __thiscall(CONTRACT_MANAGER*, void* person, void** pContract, uint8_t* outHandled)
-constexpr uintptr_t ADDR_RELEASE_EXPIRED_CONTRACT = 0x0074E320; // void __cdecl(void* person, void** pContract, int mode)
+constexpr uintptr_t ADDR_RELEASE_EXPIRED_CONTRACT = 0x0074E320; // void __cdecl(void* person, void** pContract)
 constexpr uintptr_t ADDR_CLUB_GET_MANAGER         = 0x00B4DE50; // void* __thiscall(CLUB*, char recursiveFallback)
 
 constexpr uintptr_t ADDR_CURRENT_DAY_OF_YEAR      = 0x0183FFD8; // int16_t
@@ -60,6 +60,23 @@ inline void* PersonGetPlayer(void* person) {
     return reinterpret_cast<GetPlayer_t>(fnAddr)(baseObj);
 }
 
+inline void* PersonGetNonPlayer(void* person) {
+    void* baseObj = GetPersonBaseSubobject(person);
+    if (!baseObj) return nullptr;
+
+    uintptr_t* vtable = *reinterpret_cast<uintptr_t**>(baseObj);
+    if (!IsReadableMemory(vtable, 0x2A0)) return nullptr;
+
+    // vtable + 0x29C is ACTUAL_NON_PLAYER* GetNonPlayer() (0x288 was LeaveClub)
+    uintptr_t fnAddr = vtable[0x29C / 4];
+    if (fnAddr < 0x00400000 || fnAddr > 0x01800000) {
+        return nullptr;
+    }
+
+    using GetNonPlayer_t = void*(__thiscall*)(void*);
+    return reinterpret_cast<GetNonPlayer_t>(fnAddr)(baseObj);
+}
+
 inline bool PersonIsHuman(void* person) {
     void* baseObj = GetPersonBaseSubobject(person);
     if (!baseObj) return false;
@@ -89,42 +106,23 @@ void* __fastcall Hook_ClubGetManager(void* thisPtr, void* edx, char recursiveFal
     return oClubGetManager(thisPtr, edx, recursiveFallback);
 }
 
-inline void* PersonGetNonPlayer(void* person) {
-    void* baseObj = GetPersonBaseSubobject(person);
-    if (!baseObj) return nullptr;
-
-    uintptr_t* vtable = *reinterpret_cast<uintptr_t**>(baseObj);
-    if (!IsReadableMemory(vtable, 0x28C)) return nullptr;
-
-    uintptr_t fnAddr = vtable[0x288 / 4];
-    if (fnAddr < 0x00400000 || fnAddr > 0x01800000) {
-        return nullptr;
-    }
-
-    using GetNonPlayer_t = void*(__thiscall*)(void*);
-    return reinterpret_cast<GetNonPlayer_t>(fnAddr)(baseObj);
-}
-
 inline bool PersonCanReleaseContract(void* person, void* employer) {
     if (!employer) return true;
-    void* nonPlayer = PersonGetNonPlayer(person);
-    if (!nonPlayer) return true;
+    void* baseObj = GetPersonBaseSubobject(person);
+    if (!baseObj) return false;
 
-    void* npBase = GetPersonBaseSubobject(nonPlayer);
-    if (!npBase) return false;
-
-    uintptr_t* vtable = *reinterpret_cast<uintptr_t**>(npBase);
+    uintptr_t* vtable = *reinterpret_cast<uintptr_t**>(baseObj);
     if (!IsReadableMemory(vtable, 0x150)) return false;
 
+    // vtable + 0x14C on PERSON virtual base evaluates employer negotiations/commitments
     uintptr_t fnAddr = vtable[0x14C / 4];
     if (fnAddr < 0x00400000 || fnAddr > 0x01800000) {
         return false;
     }
 
     using CheckBusy_t = int(__thiscall*)(void*, void*, int, int, int);
-    return reinterpret_cast<CheckBusy_t>(fnAddr)(npBase, employer, 0, 0, 0) == 0;
+    return reinterpret_cast<CheckBusy_t>(fnAddr)(baseObj, employer, 0, 0, 0) == 0;
 }
-
 
 void __fastcall Hook_ProcessPersonContract(void* thisPtr, void* edx, void* person, void** pContract, uint8_t* outHandled) {
     if (g_Config.ForceContractExpiryRelease &&
@@ -159,9 +157,6 @@ void __fastcall Hook_ProcessPersonContract(void* thisPtr, void* edx, void* perso
                 const bool isHuman = PersonIsHuman(person);
                 if (!isHuman || g_Config.ApplyContractExpiryToHuman) {
                     fnReleaseExpiredContract(person, pContract);
-                    // Path A (LAB_0074e88c) frees *pContract without setting *pContract = nullptr.
-                    // Zero it explicitly so CONTRACT_MANAGER unlinks the slot, and return immediately
-                    // just like vanilla FUN_00755fb0 (0x007564E0) so we never fall through on a freed contract.
                     *pContract = nullptr;
                     return;
                 }
