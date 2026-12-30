@@ -173,12 +173,12 @@ namespace {
 
             uintptr_t grpBase   = reinterpret_cast<uintptr_t>(grp);
             uint8_t   numStages = *reinterpret_cast<uint8_t*>(grpBase + 0x94);
-            if (numStages == 0) continue; // Skip inactive/legacy groups
+            if (numStages == 0) continue;
 
             uintptr_t grpVtable = *reinterpret_cast<uintptr_t*>(grp);
             auto fnIsFinished   = *reinterpret_cast<IsFinished_t*>(grpVtable + 0x248);
             if (fnIsFinished != nullptr && fnIsFinished(grp, a1, a2, a3, a4, a5) == 0) {
-                return 0; // At least one active group is still playing
+                return 0;
             }
         }
         return 1;
@@ -228,7 +228,7 @@ namespace {
             Original_StageAddPromo(stageDef, 0x21AA2, 1, flags);
             return;
         }
-        // Redirect Tier 4 Oberliga champion promotion to Regionalliga (0x23E0D)
+        // Redirect German Oberliga promotion to Regionalliga Parent (0x23E0D) with exactly 1 champion spot
         if (g_BuildingGerGroupStage && targetUid == 0x17) {
             Original_StageAddPromo(stageDef, 0x23E0D, 1, flags);
             return;
@@ -237,7 +237,7 @@ namespace {
     }
 
     void __fastcall Hooked_StageAddReleg(void* stageDef, void* /*edx*/, uint32_t targetUid, int spots, int flags) {
-        // Suppress circular relegation on lowest playable tiers
+        // Suppress circular relegation on bottom playable tiers
         if (g_BuildingSwiGroupStage || g_BuildingGerGroupStage) {
             if (stageDef != nullptr) {
                 *reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(stageDef) + 0x14) = 0;
@@ -245,7 +245,7 @@ namespace {
             return;
         }
 
-        // Balance Swiss Challenge League (0x21AA2 -> 0x24734): 3 down to match 3 up
+        // Balance Swiss Challenge League (0x21AA2 -> 0x24734): 3 down to match 3 champions up
         if (g_Config.EnableSwissFirstLeague && targetUid == 0x24734 && spots > 0) {
             Original_StageAddReleg(stageDef, targetUid, 3, flags);
             if (stageDef != nullptr) {
@@ -254,10 +254,18 @@ namespace {
             return;
         }
 
-        // Balance German Regionalliga (0x23E0D -> 0x84C2F4): 4 from Nord + 3 from Sud = 7 total
+        // GEOGRAPHICAL HARMONIZATION FOR GERMAN REGIONALLIGA (0x23E0D -> 0x84C2F4):
+        // 4 Oberligen feed South (Hessen, Sudwest, Baden-Wurttemberg, Bayern) -> Regionalliga Sud MUST relegate 4!
+        // 3 Oberligen feed North (Nord, Nordrhein, Westfalen) -> Regionalliga Nord relegates 3 (or 4 in Season 1)!
         if (g_Config.EnableGermanOberliga && targetUid == 0x84C2F4 && spots > 0) {
-            static int s_gerRelegDivToggle = 0;
-            int balancedSpots = ((s_gerRelegDivToggle++ & 1) == 0) ? 4 : 3;
+            static int s_gerRelegGroupCounter = 0;
+            bool isFirstDivisionNord = ((s_gerRelegGroupCounter++ & 1) == 0);
+            int year = GetCurrentCalendarYear();
+
+            // First group is Nord (relegates 4 in Season 1 to trim 19->18 teams, 3 thereafter)
+            // Second group is Sud (relegates 4 ALWAYS so all 4 Southern champions fit!)
+            int balancedSpots = isFirstDivisionNord ? ((year <= 2006) ? 4 : 3) : 4;
+
             Original_StageAddReleg(stageDef, targetUid, balancedSpots, flags);
             if (stageDef != nullptr) {
                 *reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(stageDef) + 0x14) = static_cast<uint8_t>(balancedSpots);
@@ -294,8 +302,8 @@ namespace {
         g_BuildingGerGroupStage = false;
 
         if (stageDef != nullptr) {
-            // CRITICAL FIX: 0x00D60400 originally writes 2 to +0x10 (from Regionalliga).
-            // German Oberliga MUST clamp +0x10 to 1 so ONLY the 1st place champion is promoted (7 total)!
+            // CRITICAL FIX: Clamp +0x10 to 1 so ONLY 1st place promotes (7 champions total)!
+            // Zero +0x12 (playoffs) and +0x14 (relegation)
             *reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(stageDef) + 0x10) = 1;
             *reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(stageDef) + 0x12) = 0;
             *reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(stageDef) + 0x14) = 0;
@@ -303,7 +311,6 @@ namespace {
         return stageDef;
     }
 
-    // Virtual slot +0x138 on Swiss 1. Liga Parent Container (0x24734):
     void __fastcall SwiFirstLeague_InitTeams(void* parentPtr, void* /*edx*/, uint32_t /*flag*/) {
         if (parentPtr == nullptr) return;
         uintptr_t base   = reinterpret_cast<uintptr_t>(parentPtr);
@@ -327,7 +334,6 @@ namespace {
         }
     }
 
-    // Virtual slot +0x138 on German Oberliga Parent Container (0x84C2F4):
     void __fastcall GerOberliga_InitTeams(void* parentPtr, void* /*edx*/, uint32_t /*flag*/) {
         if (parentPtr == nullptr) return;
         uintptr_t base   = reinterpret_cast<uintptr_t>(parentPtr);
@@ -344,7 +350,6 @@ namespace {
                 uintptr_t grpVtable = *reinterpret_cast<uintptr_t*>(groups[i]);
                 uint32_t uid = (*reinterpret_cast<GetUid_t*>(grpVtable + 0x10))(groups[i]);
 
-                // Skip inactive legacy UIDs (0x84c064, 0x84c069, 0x84c06a, 0x84f90a)
                 if (uid == 0x84C064 || uid == 0x84C069 || uid == 0x84C06A || uid == 0x84F90A) {
                     continue;
                 }
@@ -352,10 +357,10 @@ namespace {
                 uintptr_t grpBase = reinterpret_cast<uintptr_t>(groups[i]);
                 *reinterpret_cast<uint8_t*>(grpBase + 0x7D) = 3;
                 *reinterpret_cast<uint8_t*>(grpBase + 0x84) = 1;
-                // NOTE: DO NOT write to grpBase + 0xB0 — +0xB0 is the competition UID!
+                // NEVER write to grpBase + 0xB0 — +0xB0 is the competition UID!
                 Native_CompSetPlayable(groups[i], 1);
 
-                // ONLY load initial DB teams on Day 1 (Season 1). Multi-season transfers are preserved!
+                // ONLY load DB rosters on Day 1. Multi-season promotion/relegation rosters are preserved!
                 if (isFirstSeason) {
                     Native_GerLoadGroupTeams(groups[i]);
                 }
@@ -428,7 +433,6 @@ namespace {
         }
     }
 
-    // Switzerland (Tier 3: Swiss First League Groups 1-3)
     void* __cdecl Hooked_SwiGetSettings() {
         void* settings = Original_SwiGetSettings();
         if (settings != nullptr && g_Config.EnableSwissFirstLeague) {
@@ -446,7 +450,6 @@ namespace {
         return obj;
     }
 
-    // Germany (Tier 4: German Oberliga Regional Divisions)
     void* __cdecl Hooked_GerGetSettings() {
         void* settings = Original_GerGetSettings();
         if (settings != nullptr && g_Config.EnableGermanOberliga) {
@@ -462,7 +465,7 @@ namespace {
 
         if (obj != nullptr && g_Config.EnableGermanOberliga) {
             uintptr_t base = reinterpret_cast<uintptr_t>(obj);
-            // NOTE: DO NOT write to base + 0xB0 — +0xB0 is the competition UID (0x84C2F4)!
+            // NEVER overwrite base + 0xB0 — +0xB0 is the competition UID (0x84C2F4)!
             *reinterpret_cast<uint8_t*>(base + 0x7D) = 3;
             Native_CompSetPlayable(obj, 1);
         }
