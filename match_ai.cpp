@@ -419,20 +419,20 @@ static void __fastcall Hooked_UpdateTactics(void* team, void* /*edx*/) {
     EnforceFrozenSliders(t, matchPtr);
 }
 
-// 0x00A75E00: __thiscall on MATCH_TEAM*, 0 stack args (RET 0)
-using AISetFormation_t = void(__thiscall*)(void* team);
+// 0x00A75E00: __thiscall on MATCH_TEAM*, 1 stack arg (RET 4 — Ghidra shows arg1 as unaff_retaddr)
+using AISetFormation_t = void(__thiscall*)(void* team, int param);
 static AISetFormation_t Original_AISetFormation = nullptr;
 
-static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/) {
+static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/, int param) {
     uintptr_t t = reinterpret_cast<uintptr_t>(team);
     if (!IsValidPtr(t, 0xF78)) {
-        Original_AISetFormation(team);
+        Original_AISetFormation(team, param);
         return;
     }
 
     uintptr_t matchPtr = *reinterpret_cast<uintptr_t*>(t + 0x64);
     if (!IsHumanInvolvedMatch(matchPtr, t)) {
-        Original_AISetFormation(team);
+        Original_AISetFormation(team, param);
         return;
     }
 
@@ -440,9 +440,10 @@ static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/) {
     bool matchStarted = IsValidPtr(matchPtr, 0x653B0) &&
                         (*reinterpret_cast<uint8_t*>(matchPtr + 0x5F191) != 0);
 
-    // Pre-match setup (match + 0x5F191 == 0): let engine pick initial formation and record it
-    if (!matchStarted) {
-        Original_AISetFormation(team);
+    // Pre-match setup (match + 0x5F191 == 0 or (param & 1) != 0):
+    // Let engine pick initial formation and record primaryForm (+0x969)
+    if (!matchStarted || (param & 1) != 0) {
+        Original_AISetFormation(team, param);
         EnforceFrozenSliders(t, matchPtr);
 
         if (isAI) {
@@ -457,7 +458,7 @@ static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/) {
         return;
     }
 
-    // In-match evaluation (match + 0x5F191 != 0)
+    // In-match evaluation (match + 0x5F191 != 0 && (param & 1) == 0)
     if (g_Config.FreezeAITactics && isAI) {
         bool hasInjury  = (*reinterpret_cast<int8_t*>(t + 0x984) != 0);
         bool hasRedCard = (*reinterpret_cast<int8_t*>(t + 0x974) != 0);
@@ -484,8 +485,8 @@ static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/) {
                 *reinterpret_cast<uint8_t*>(t + 0x969) = savedPrimary;
             }
 
-            // Temporarily hide alternative/emergency formation slots (+0x96A, +0x96B, +0x96C)
-            // Do NOT modify +0x967, so squad/injury UI sync (FUN_00a042b0) runs normally.
+            // Temporarily clear alternative/emergency formation slots (+0x96A, +0x96B, +0x96C)
+            // Leave +0x967 untouched so squad/injury UI sync runs normally.
             uint8_t savedAltA = *reinterpret_cast<uint8_t*>(t + 0x96A);
             uint8_t savedAltB = *reinterpret_cast<uint8_t*>(t + 0x96B);
             uint8_t savedAltC = *reinterpret_cast<uint8_t*>(t + 0x96C);
@@ -494,7 +495,7 @@ static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/) {
             *reinterpret_cast<uint8_t*>(t + 0x96B) = 0;
             *reinterpret_cast<uint8_t*>(t + 0x96C) = 0;
 
-            Original_AISetFormation(team);
+            Original_AISetFormation(team, param);
 
             *reinterpret_cast<uint8_t*>(t + 0x96A) = savedAltA;
             *reinterpret_cast<uint8_t*>(t + 0x96B) = savedAltB;
@@ -505,7 +506,7 @@ static void __fastcall Hooked_AISetFormation(void* team, void* /*edx*/) {
         }
     }
 
-    Original_AISetFormation(team);
+    Original_AISetFormation(team, param);
     EnforceFrozenSliders(t, matchPtr);
 }
 
