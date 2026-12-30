@@ -18,8 +18,23 @@ jobs:
         shell: cmd
         run: cl /O2 /MT /LD /EHsc dllmain.cpp save_helper.cpp config.cpp media_helper.cpp match_helper.cpp board_helper.cpp ui_helper.cpp startup_profiler.cpp match_ai.cpp contract_helper.cpp training_helper.cpp manager_reputation.cpp league_helper.cpp /I "C:\vcpkg\installed\x86-windows-static\include" /link "C:\vcpkg\installed\x86-windows-static\lib\*.lib" /OUT:dsound.dll
 
-      - name: Upload compiled dsound.dll
+      - name: Generate fm07dll_context.txt
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem -Recurse -Include *.h,*.cpp,*.md | Where-Object { $_.FullName -notmatch '\\\.git\\' -and $_.Name -ne 'fm07dll_context.txt' }
+          $out = foreach ($f in $files) {
+            "================================================================================"
+            "FILE: $($f.FullName.Substring($PWD.Path.Length + 1))"
+            "================================================================================"
+            Get-Content $f.FullName -Raw
+            ""
+          }
+          $out | Set-Content -Path fm07dll_context.txt -Encoding UTF8
+
+      - name: Upload compiled dsound.dll and context bundle
         uses: actions/upload-artifact@v7
         with:
           name: fm2007-zstd-dll
-          path: dsound.dll
+          path: |
+            dsound.dll
+            fm07dll_context.txt
