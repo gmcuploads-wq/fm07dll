@@ -397,22 +397,14 @@ static UpdateTactics_t Original_UpdateTactics = nullptr;
 
 static void __fastcall Hooked_UpdateTactics(void* team, void* /*edx*/) {
     uintptr_t t = reinterpret_cast<uintptr_t>(team);
-    if (!IsValidPtr(t, 0xEC0)) return;
-    uintptr_t matchPtr = *reinterpret_cast<uintptr_t*>(t + 0x64);
-
-    if (!IsHumanInvolvedMatch(matchPtr, t)) {
+    if (!IsValidPtr(t, 0xEC0)) {
         Original_UpdateTactics(team);
         return;
     }
 
-    if (g_Config.FreezeAITactics && ((*reinterpret_cast<uint8_t*>(t + 0x970)) & 3) == 0) {
-        uint8_t savedFlag967 = *reinterpret_cast<uint8_t*>(t + 0x967);
-        *reinterpret_cast<uint8_t*>(t + 0x967) = 1;
-
+    uintptr_t matchPtr = *reinterpret_cast<uintptr_t*>(t + 0x64);
+    if (!IsHumanInvolvedMatch(matchPtr, t)) {
         Original_UpdateTactics(team);
-
-        *reinterpret_cast<uint8_t*>(t + 0x967) = savedFlag967;
-        EnforceFrozenSliders(t, matchPtr);
         return;
     }
 
