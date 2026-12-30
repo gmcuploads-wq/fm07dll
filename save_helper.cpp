@@ -57,31 +57,30 @@ struct SI_Stream {
 };
 #pragma pack(pop)
 
-using WriteCompressed_t   = uint32_t(__thiscall*)(SI_CompressorContext*, SI_Stream*, SI_Stream*);
-using ReadCompressed_t    = bool(__thiscall*)(SI_CompressorContext*, SI_Stream*, SI_Stream*);
-// Verified from disassembly at 0x00DE4FF2: RET 0x18 (6 stack arguments)
-using CollectFiles_t      = void(__thiscall*)(void* thisPtr, uint32_t* outOk, void* ext, int* list, int p4, int p5, uint8_t p6);
-using GetUncompSize_t     = int32_t(__thiscall*)(SI_Stream* srcStream);
-using WriteUint32_t       = uint8_t(__thiscall*)(void* writeSubObj, uint32_t value);
-using ReadUint32_t        = uint8_t(__thiscall*)(SI_Stream* srcStream, uint32_t* outValue);
-using SerializeDbObjRef_t = uint8_t(__stdcall*)(void* dbObj, void* stream);
-using SaveNewsItem_t      = uint8_t(__fastcall*)(uint8_t* newsItem, void* edx, void* stream);
-using SerializeCompRef_t  = uint32_t(__thiscall*)(void* thisPtr, void* compPtr, void* stream, uint8_t flags);
-using SendNewsToHumans_t  = uint8_t(__fastcall*)(void* thisPtr, void* edx, void* newsItem, void* club, char priority);
-using SendNewsToUnemployed_t = uint32_t(__fastcall*)(void* thisPtr, void* edx, void* newsItem);
+using WriteCompressed_t      = uint32_t(__thiscall*)(SI_CompressorContext*, SI_Stream*, SI_Stream*);
+using ReadCompressed_t       = bool(__thiscall*)(SI_CompressorContext*, SI_Stream*, SI_Stream*);
+using CollectFiles_t         = void(__thiscall*)(void* thisPtr, uint32_t* outOk, void* ext, int* list, int p4, int p5, uint8_t p6);
+using GetUncompSize_t        = int32_t(__thiscall*)(SI_Stream* srcStream);
+using WriteUint32_t          = uint8_t(__thiscall*)(void* writeSubObj, uint32_t value);
+using ReadUint32_t           = uint8_t(__thiscall*)(SI_Stream* srcStream, uint32_t* outValue);
+using SerializeDbObjRef_t    = uint8_t(__stdcall*)(void* dbObj, void* stream);
+using SerializeCompRef_t     = uint32_t(__thiscall*)(void* thisPtr, void* compPtr, void* stream, uint8_t flags);
+using SaveNewsItem_t         = uint8_t(__thiscall*)(uint8_t* newsItem, void* stream);
+using SendNewsToHumans_t     = uint8_t(__thiscall*)(void* thisPtr, void* newsItem, void* club, char priority);
+using SendNewsToUnemployed_t = uint32_t(__thiscall*)(void* thisPtr, void* newsItem);
 
-static WriteCompressed_t  Original_WriteCompressed  = nullptr;
-static ReadCompressed_t   Original_ReadCompressed   = nullptr;
-static CollectFiles_t     Original_CollectFiles     = nullptr;
+static WriteCompressed_t      Original_WriteCompressed      = nullptr;
+static ReadCompressed_t       Original_ReadCompressed       = nullptr;
+static CollectFiles_t         Original_CollectFiles         = nullptr;
+static SerializeDbObjRef_t    Original_SerializeDbObjRef    = nullptr;
+static SerializeCompRef_t     Original_SerializeCompRef     = nullptr;
+static SaveNewsItem_t         Original_SaveNewsItem         = nullptr;
+static SendNewsToHumans_t     Original_SendNewsToHumans     = nullptr;
+static SendNewsToUnemployed_t Original_SendNewsToUnemployed = nullptr;
 
 static const GetUncompSize_t Native_GetUncompressedSize = reinterpret_cast<GetUncompSize_t>(ADDR_GET_UNCOMP_SIZE);
 static const WriteUint32_t   Native_WriteUint32         = reinterpret_cast<WriteUint32_t>(ADDR_WRITE_UINT32);
 static const ReadUint32_t    Native_ReadUint32          = reinterpret_cast<ReadUint32_t>(ADDR_READ_UINT32);
-static SerializeDbObjRef_t Original_SerializeDbObjRef = nullptr;
-static SaveNewsItem_t      Original_SaveNewsItem      = nullptr;
-static SendNewsToHumans_t  Original_SendNewsToHumans  = nullptr;
-static SendNewsToUnemployed_t Original_SendNewsToUnemployed = nullptr;
-SerializeCompRef_t         Original_SerializeCompRef  = nullptr;
 
 // ============================================================================
 // Stream & Native Call Helpers
@@ -166,9 +165,9 @@ static void __fastcall Hooked_CollectFiles(
         reinterpret_cast<uintptr_t>(ext) == ADDR_EXT_MSA)
     {
         if (outOk != nullptr) {
-            *outOk = 1; // Matches 00de4fdd: MOV dword ptr [EAX], 0x1
+            *outOk = 1;
         }
-        return; // Skip collecting .msa match replay archives during save stage '%'
+        return;
     }
 
     Original_CollectFiles(thisPtr, outOk, ext, list, p4, p5, p6);
@@ -351,7 +350,7 @@ static bool __fastcall Hooked_ReadCompressed(
                 }
             }
             if (input.pos == prevInPos && output.pos == 0) {
-                success = false; // Prevent infinite loop on stalled stream
+                success = false;
                 break;
             }
         }
@@ -363,8 +362,6 @@ static bool __fastcall Hooked_ReadCompressed(
     }
 
     ZSTD_freeDCtx(dctx);
-
-    // Ensure the Zstd frame actually reached its end-of-frame marker (lastRet == 0)
     return success && (lastRet == 0);
 }
 
@@ -409,7 +406,7 @@ static uint32_t __fastcall Hooked_SerializeCompRef(
     return Original_SerializeCompRef(thisPtr, compPtr, stream, flags);
 }
 
-static uint8_t __fastcall Hooked_SaveNewsItem(uint8_t* newsItem, void* edx, void* stream) {
+static uint8_t __fastcall Hooked_SaveNewsItem(uint8_t* newsItem, void* /*edx*/, void* stream) {
     if (newsItem != nullptr && IsValidDbObjectPtr(newsItem)) {
         uintptr_t vtable = *reinterpret_cast<uintptr_t*>(newsItem);
         if (vtable == VTABLE_MANAGER_APPT_NEWS) {
@@ -422,7 +419,7 @@ static uint8_t __fastcall Hooked_SaveNewsItem(uint8_t* newsItem, void* edx, void
             }
         }
     }
-    return Original_SaveNewsItem(newsItem, edx, stream);
+    return Original_SaveNewsItem(newsItem, stream);
 }
 
 static uint8_t __fastcall Hooked_SendNewsToHumans(
@@ -438,11 +435,11 @@ static uint8_t __fastcall Hooked_SendNewsToHumans(
             void* newsClub   = *reinterpret_cast<void**>(reinterpret_cast<uintptr_t>(newsItem) + 0x28);
             void* newsPerson = *reinterpret_cast<void**>(reinterpret_cast<uintptr_t>(newsItem) + 0x30);
             if (newsClub == nullptr || newsPerson == nullptr) {
-                return 0; // Suppress uninitialized ManagerAppointmentNews when FUN_0060c800 aborted early
+                return 0;
             }
         }
     }
-    return Original_SendNewsToHumans(thisPtr, nullptr, newsItem, club, priority);
+    return Original_SendNewsToHumans(thisPtr, newsItem, club, priority);
 }
 
 static inline bool IsBrokenManagerApptNews(void* newsItem) {
@@ -464,9 +461,9 @@ static uint32_t __fastcall Hooked_SendNewsToUnemployed(
     void* newsItem)
 {
     if (IsBrokenManagerApptNews(newsItem)) {
-        return 1; // Matches FUN_007ffae0 return value (AL = 1) without queuing to unemployed humans
+        return 1;
     }
-    return Original_SendNewsToUnemployed(thisPtr, nullptr, newsItem);
+    return Original_SendNewsToUnemployed(thisPtr, newsItem);
 }
 
 // ============================================================================
@@ -522,9 +519,9 @@ void InitSaveCrashGuard() {
         reinterpret_cast<LPVOID*>(&Original_SendNewsToHumans)
     );
     MH_CreateHook(
-    reinterpret_cast<LPVOID>(ADDR_SEND_NEWS_TO_UNEMPLOYED),
-    reinterpret_cast<LPVOID>(&Hooked_SendNewsToUnemployed),
-    reinterpret_cast<LPVOID*>(&Original_SendNewsToUnemployed)
+        reinterpret_cast<LPVOID>(ADDR_SEND_NEWS_TO_UNEMPLOYED),
+        reinterpret_cast<LPVOID>(&Hooked_SendNewsToUnemployed),
+        reinterpret_cast<LPVOID*>(&Original_SendNewsToUnemployed)
     );
 }
 
@@ -542,7 +539,7 @@ void RemoveSaveCrashGuard() {
         Original_SendNewsToHumans = nullptr;
     }
     if (Original_SendNewsToUnemployed) {
-    MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SEND_NEWS_TO_UNEMPLOYED));
-    Original_SendNewsToUnemployed = nullptr;
+        MH_RemoveHook(reinterpret_cast<LPVOID>(ADDR_SEND_NEWS_TO_UNEMPLOYED));
+        Original_SendNewsToUnemployed = nullptr;
     }
 }
